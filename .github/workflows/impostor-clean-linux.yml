@@ -150,27 +150,51 @@ jobs:
           if cmp -s qa/01-original-warning.png qa/02-opening.png; then
             echo "The original warning did not respond to the touch target." >&2; exit 1
           fi
-          sleep 14
-          adb exec-out screencap -p >qa/03-after-video.png
-          adb shell pidof "$PKG"
-          adb logcat -b all -d >qa/startup.txt
-          grep -F '[v4-qa] title controls constructed' qa/startup.txt
-          for i in 1 2; do adb shell input touchscreen swipe 480 425 480 425 300; sleep 3; done
+          wait_for_game() {
+            local marker="$1" output="$2" attempts="$3"
+            for ((attempt=0; attempt<attempts; attempt++)); do
+              adb logcat -b all -d >"$output"
+              if grep -F "$marker" "$output" | tail -n 1; then return 0; fi
+              if ! adb shell pidof "$PKG"; then
+                echo "Game process exited before: $marker" >&2
+                return 1
+              fi
+              sleep 4
+            done
+            echo "Game did not log: $marker" >&2
+            return 1
+          }
+          tap() { adb shell input touchscreen swipe "$1" "$2" "$1" "$2" 320; }
+          wait_for_game '[v4-qa] title controls constructed' qa/startup.txt 20 || {
+            adb exec-out screencap -p >qa/03-after-video.png; exit 1;
+          }
+          sleep 10
+          tap 480 465
+          sleep 9
+          adb exec-out screencap -p >qa/03-title-screen.png
+          tap 480 465
+          wait_for_game '[v4-qa] main menu constructed' qa/menu.txt 20 || {
+            adb exec-out screencap -p >qa/04-menu-attempt.png; exit 1;
+          }
+          sleep 8
           adb exec-out screencap -p >qa/04-main-menu.png
-          adb shell pidof "$PKG"
-          adb logcat -b all -d >qa/menu.txt
-          grep -F '[v4-qa] main menu constructed' qa/menu.txt
-          adb shell input touchscreen swipe 367 386 367 386 300
-          sleep 4
+          tap 367 386
+          sleep 15
           adb exec-out screencap -p >qa/05-story-menu.png
-          adb shell input keyboard keyevent KEYCODE_DPAD_RIGHT
-          sleep 2
-          for i in 1 2; do adb shell input keyboard keyevent KEYCODE_ENTER; sleep 3; done
-          sleep 5
-          adb exec-out screencap -p >qa/06-level-attempt.png
-          adb shell pidof "$PKG"
+          adb shell input touchscreen swipe 390 280 570 280 420
+          sleep 9
+          adb exec-out screencap -p >qa/06-story-week-selected.png
+          tap 480 315
+          sleep 14
           adb logcat -b all -d >qa/level.txt
-          grep -F '[v4-qa] song started:' qa/level.txt
+          if ! grep -Fq '[v4-qa] song started:' qa/level.txt; then tap 480 315; fi
+          wait_for_game '[v4-qa] song started:' qa/level.txt 20 || {
+            adb exec-out screencap -p >qa/07-level-attempt.png; exit 1;
+          }
+          adb exec-out screencap -p >qa/07-gameplay.png
+          sleep 3
+          adb exec-out screencap -p >qa/08-gameplay.png
+          adb shell pidof "$PKG"
       - name: Save real emulator screenshots and logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
