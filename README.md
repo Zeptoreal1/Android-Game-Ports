@@ -1,59 +1,45 @@
 # Android Game Ports
 
-Private downloads and build notes for Android game ports. This repository hosts signed APKs for personal testing. Each game has its own release, compatibility notes and download. These are unofficial ports, not upstream releases.
+![Android Game Ports: private build and download hub](docs/port-hub.svg)
 
-## Downloads
+Unofficial Android ports, signed test APKs, and honest notes on what actually runs. This repository is private. Sign into the GitHub account with access before opening downloads.
 
-Sign in to GitHub, open a release below, and download the **.apk** under **Assets**. The automatically generated “Source code” archives are not installers.
+[**Current Impostor V4 test**](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47707020668) · [**GitHub Releases**](https://github.com/Zeptoreal1/Android-Game-Ports/releases) · [**Phone install help**](docs/install.md) · [**Build and test guide**](docs/build-and-test.md)
 
-| Game | Start here | Notes |
-| --- | --- | --- |
-| **VS Impostor V4** | [Tap to Skip Opening](https://github.com/Zeptoreal1/Android-Game-Ports/releases/tag/impostor-v4-android-tap-skip6) | Original 2023 V4, not Legacy. Original opening with tap-anywhere skip, animated warning choices, invisible touch lanes and optional V-Slice notes. ARM64 test build; phone playback is not yet verified. |
-| **QT Rewired 2.1.0** | [Android Compatibility](https://github.com/Zeptoreal1/Android-Game-Ports/releases/tag/v2.1.0-android-compat) | ARM64, Android 9 or newer. Installs separately from the original build. The original is [still available](https://github.com/Zeptoreal1/Android-Game-Ports/releases/tag/v2.1.0-android). |
+## Current project: VS Impostor V4
 
-[All releases](https://github.com/Zeptoreal1/Android-Game-Ports/releases) · [Touch Fix 2 archive](https://github.com/Zeptoreal1/Android-Game-Ports/releases/tag/impostor-v4-android-touch-fix2) · [Impostor V4 Test 1 archive](https://github.com/Zeptoreal1/Android-Game-Ports/releases/tag/impostor-v4-android-test1)
+This port is based on the original 2023 **VS Impostor V4**, not Impostor Legacy or a different mod. It uses the original game’s screens, fonts, animations, music, charts, and cutscenes. Android-specific work focuses on touch input, audio and video playback, and making the original assets load reliably.
 
-## Install on Android
+| What you want | Where to look |
+| :--- | :--- |
+| See the current crash-fix build | [GitHub Actions run](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47707020668). If it is still building, there won’t be a download yet. |
+| Install a one-file APK | [GitHub Releases](https://github.com/Zeptoreal1/Android-Game-Ports/releases). Pick the named `.apk` under **Assets**, not either **Source code** archive. Check the release notes for known crashes first. |
+| Try a build before it reaches Releases | Open a successful Actions run and get **impostor-v4-clean-arm64-candidate** under **Artifacts**. Extract the single APK from the ZIP. |
+| See what’s actually fixed | Look at the verification table below and the matching run’s emulator results. A successful compile does not mean a playable port. |
 
-1. Download the APK to internal storage. These are single-file builds, so there is nothing to unzip.
-2. Open the file from Downloads or your file manager. If Android asks, allow that app to install unknown apps for this install. You can turn the permission back off afterward.
-3. Install and open the game. For the current Impostor release, the icon is named **VS Impostor: V4 (Touch Fix)**. Install the newest update over your existing Touch Fix build. Tap anywhere on the opening video to skip it.
-4. On first launch in Impostor, tap the **top choice** to keep flashing on or the **bottom choice** to disable it. During songs, the lower half is divided into four invisible lanes. The note style can be switched in **Options → Preferences → V-Slice Notes**.
+> [!IMPORTANT]
+> **No gameplay-verified release has been published yet.** The older test APK can open the main menu, but Story and Freeplay both failed in testing. The current rebuild targets those crashes. Don’t reinstall an older test expecting a fix.
 
-If Android says “App not installed,” check that the download finished, the file ends in `.apk`, and the phone has enough free **internal** storage to install it. Use the release labeled **Compatibility** if another QT Rewired install conflicts. Don't uninstall an old copy without backing up saves you want to keep.
+### Latest verified baseline
 
-## Verify or install from a computer
+| Check | Result |
+| :--- | :--- |
+| Installs on a Samsung Galaxy A07 4G | An earlier test APK installed, but the phone reproduced both menu failures. |
+| Original title and main menu | Confirmed on the Android emulator. Red is back in the main menu. |
+| Story Mode | The old test crashed after building its difficulty UI. The replacement reads the original week and chart files directly from the APK. |
+| Freeplay | The old test closed when Android rejected its portrait shader. The replacement fixes the shader without removing the lighting effect. |
+| First level, Voting Time, and mobile hitboxes | Not verified in gameplay yet. Gameplay screenshots will be labeled separately from main-menu and emulator setup screenshots. |
 
-You do not need a computer for the steps above. For optional desktop testing, the scripts need Python 3 and Bash. The install script also needs [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) and an Android device that has approved USB debugging.
+### What’s next
 
-```sh
-SHA=f0e2bdd761852b3485f7ca579993222fb9781113d685307334b62770fa1382be
-python3 verify-apk.py VS-Impostor-V4-Android-Tap-to-Skip-arm64.apk --sha256 "$SHA"
-bash install-apk.sh VS-Impostor-V4-Android-Tap-to-Skip-arm64.apk "$SHA"
-```
-
-For a release that does not have a built-in key, copy the SHA-256 next to its GitHub asset and pass it with `--sha256` to the verifier. The install helper also accepts the exact digest in place of the build key. These checks verify the downloaded bytes, not device performance.
-
-## Source patches
-
-The files here are patches, not a full checkout or a replacement for the original game assets. They target the original [Impostor V4 source](https://github.com/Clowfoe/IMPOSTOR-UPDATE) at commit `56e5fed954e8b3688529338422484c7a6896fd0c`.
-
-- [Android source patch](impostor-v4-android.patch): native ARM64 configuration, touch input, optional V-Slice notes and Android media adapters.
-- [Warning touch patch](impostor-v4-warning-touch.patch): two touch choices, a smooth highlight, and release-to-confirm without changing desktop controls.
-- [Patch helper](apply-v4-patches.sh): checks the upstream commit and applies both patches to a clean source checkout.
-
-```sh
-bash apply-v4-patches.sh /path/to/clean-impostor-v4-checkout
-```
-
-The [opening-video source ZIP](https://github.com/Zeptoreal1/Android-Game-Ports/releases/download/impostor-v4-android-video-fix4/Impostor-V4-Android-Opening-Video-Source.zip) adds the Android player bridge and larger warning choice. Apply its patch after the two base patches.
-
-See `ANDROID-PATCH.md` in the patched source for the dependencies. Building the complete APK also requires the original assets, the Android SDK and NDK, Haxe/Lime/hxcpp, and a signing key. No signing keys are stored in this repository. Release notes distinguish signed builds, simulated tests, and physical-device testing.
+- Verify Story and Freeplay open, stay on screen, and launch an actual song.
+- Capture Story, Freeplay, the first song, Voting Time, and a gameplay screenshot with the invisible touch zones marked on the **image only**.
+- Improve navigation without redesigning menus: reuse the game’s X, support Android Back, and make Credits swipe without opening links accidentally.
+- Once the full port is ready, add the buildable Android source under **`Impostor V4 Source/`** along with setup, build, and asset instructions. For now, the repository has build scripts and patch files, not a complete source checkout.
 
 ## Credits
 
-- **VS Impostor V4:** [the original Impostor team and contributors](https://github.com/Clowfoe/IMPOSTOR-UPDATE).
-- **QT Rewired:** [RewiredCrew](https://github.com/RewiredCrew/QT-Rewired).
-- **Friday Night Funkin' and V-Slice:** [The Funkin' Crew](https://github.com/FunkinCrew/Funkin) and the original artists, musicians and contributors.
+- [VS Impostor V4](https://github.com/Clowfoe/IMPOSTOR-UPDATE) by the original Impostor team, artists, musicians, and contributors.
+- [Friday Night Funkin’ and V-Slice](https://github.com/FunkinCrew/Funkin) by The Funkin’ Crew and contributors.
 
-Original code and assets remain under their respective upstream terms. Keep these private test builds private.
+These are unofficial private builds. Keep the APKs within their intended audience and follow each upstream project’s code and asset terms.

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1050" height="220" viewBox="0 0 1050 220" role="img" aria-labelledby="title desc">
+  <title id="title">Android Game Ports</title>
+  <desc id="desc">Private builds, source, and test evidence.</desc>
+  <path fill="#171b20" d="M0 0h1050v220H0z"/>
+  <path fill="none" stroke="#4b535d" d="M21.5 21.5h1007v177h-1007z"/>
+  <path fill="#e06c58" d="M42 35h12v24H42z"/>
+  <path fill="none" stroke="#333d48" d="M756 22v176m21-176v176m21-176v176m21-176v176m21-176v176m21-176v176m21-176v176m21-176v176m21-176v176m21-176v176m21-176v176m21-176v176m21-176v176M756 52h272M756 86h272M756 120h272M756 154h272"/>
+  <text x="66" y="54" fill="#e6a395" font-family="monospace" font-size="19" letter-spacing="3">PRIVATE BUILD AND DOWNLOAD HUB</text>
+  <text x="42" y="121" fill="#f5f1e9" font-family="system-ui, sans-serif" font-size="53" font-weight="750">Android Game Ports</text>
+  <text x="44" y="167" fill="#c9cdd2" font-family="system-ui, sans-serif" font-size="23">Signed builds, original assets, and verified test notes.</text>
+  <path fill="#e06c58" d="M942 54h61v4h-61zM978 58h4v54h-4zM964 99l16 16 16-16 3 3-19 19-19-19z"/>
+  <path fill="none" stroke="#d5d9dd" stroke-width="3" d="M953 128v22h54v-22"/>
+</svg>
