@@ -11,10 +11,12 @@
 
 [Android test run 47703819538](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47703819538) reached the main menu with both Red and Green. Story exited after building its difficulty UI. Freeplay rendered no verified frame; Android rejected the rimlight shader, and the real screenshot was the launcher despite a misleading job success. The follow-up build reads original weeks/charts from APK assets and fixes the shader’s float literal; the results are not inferred from the source change.
 
+[Android test run 47707020668](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47707020668) visibly reached Story Week 1 and Freeplay, and physical phone feedback also confirms those menus open. Story loaded the original Sussus Moogus chart and began loading the Polus stage, then hit an SDL-thread null-pointer crash before song start. No song, Voting Time, or hitbox screenshot has yet been verified. The next candidate adds stage/Lua phase traces and repairs Android file and graphic loading without removing original content.
+
 ## Next decisions
 
 1. Verify that Story Mode and Freeplay stay on screen and start a song. Capture real screenshots for both screens, the first level, Voting Time, and the invisible lanes annotated on a gameplay screenshot. Report unavailable screenshots honestly.
-2. After the crash-fix APK, add missing Back controls using the original X art. Android Back should exit menus or pause gameplay, and Credits needs a swipe that does not open links accidentally. Keep flashing-warning changes out of the current crash-only build.
+2. Verify the new original-X controls in Credits and Settings, Android Back in gameplay, and Story ship swipes away from the ship. Latest request: skip the blocking flashing warning and leave flashing off for a fresh install; cap gameplay at 90 FPS with VSync.
 3. Add verified buildable source under `Impostor V4 Source/` only after the full port is ready. Keep original credits and upstream asset terms.
 
 ## Keeping this accurate
