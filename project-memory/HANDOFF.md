@@ -15,7 +15,7 @@
 
 ## Current signed candidate
 
-[Run 47711690788](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47711690788) compiled signed ARM64 candidate `clean11` from commit `d11f8a9337480c38eebb70ea4548e06b23de019a`. APK SHA-256: `8b8ef6a15f836b3c06eacb5023e12629bb23f2cdfc8d83328c9658e0db007ee1`. Compilation does not verify the crash fix. The two emulator jobs are running against that exact APK.
+[Run 47711690788](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47711690788) compiled signed ARM64 candidate `clean11` from commit `d11f8a9337480c38eebb70ea4548e06b23de019a`. APK SHA-256: `8b8ef6a15f836b3c06eacb5023e12629bb23f2cdfc8d83328c9658e0db007ee1`. The emulator verified the Freeplay menu. Story loaded the original stage metadata and Polus textures, then hit an SDL-thread segmentation fault during the first Lua script's startup, before song start. This candidate should not be distributed. [Run 47717828633](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47717828633) rebuilds the Android LuaJIT interpreter with matching headers and separates original Lua script compilation from execution in its logs. Gameplay is unverified.
 
 ## Next decisions
 
