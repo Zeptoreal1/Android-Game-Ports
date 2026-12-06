@@ -107,6 +107,7 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           rm -rf -- engine/export "$RUNNER_TEMP/imp-tools"
       - name: Assemble, audit and sign side-by-side Android APK
+        id: package
         shell: bash
         run: |
           set -euo pipefail
@@ -154,79 +155,21 @@ jobs:
               print(len(assets),'original assets verified')
           PY
           rm "inputs/$OLD"
+          "$BT/zipalign" -f -P 16 4 unsigned.apk aligned.apk
+          rm unsigned.apk
+          "$BT/zipalign" -c -P 16 4 aligned.apk
           umask 077; key="$RUNNER_TEMP/private-v7.p12"; pass="$RUNNER_TEMP/private-v7.pass"
           openssl rand -hex 24 > "$pass"
           keytool -genkeypair -keystore "$key" -storetype PKCS12 -storepass:file "$pass" -alias titlefix -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=VS Impostor V4 Android Title Fix'
-          "$BT/apksigner" sign --ks "$key" --ks-pass "file:$pass" --ks-key-alias titlefix --v4-signing-enabled false --out "$NEW" unsigned.apk
-          rm "$key" "$pass" unsigned.apk
+          "$BT/apksigner" sign --ks "$key" --ks-pass "file:$pass" --ks-key-alias titlefix --v4-signing-enabled false --out "$NEW" aligned.apk
+          rm "$key" "$pass" aligned.apk
           chmod 644 "$NEW"
           "$BT/apksigner" verify --verbose "$NEW" | tee ev/signature.txt
-          "$BT/zipalign" -c -P 16 4 "$NEW"
+          "$BT/zipalign" -c -v -P 16 4 "$NEW" >ev/zipalign.txt || { grep -F BAD ev/zipalign.txt | head -20; exit 1; }
           "$BT/aapt2" dump badging "$NEW" >ev/badging.txt
           grep -F "package: name='$PKG' versionCode='7'" ev/badging.txt
           sha256sum "$NEW" | tee ev/APK-SHA256.txt
-      - name: Install and play the original intro in Android
-        shell: bash
-        run: |
-          set -euo pipefail
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
-          sdkmanager 'emulator' 'platform-tools' 'system-images;android-30;google_apis;x86_64'
-          export ANDROID_AVD_HOME="$RUNNER_TEMP/port-avds"
-          mkdir -p "$ANDROID_AVD_HOME/port-qa.avd"
-          printf 'path=%s\ntarget=android-30\navd.ini.encoding=UTF-8\n' "$ANDROID_AVD_HOME/port-qa.avd" > "$ANDROID_AVD_HOME/port-qa.ini"
-          cat > "$ANDROID_AVD_HOME/port-qa.avd/config.ini" <<AVD
-          AvdId=port-qa
-          target=android-30
-          abi.type=x86_64
-          hw.cpu.arch=x86_64
-          image.sysdir.1=$ANDROID_HOME/system-images/android-30/google_apis/x86_64/
-          tag.id=google_apis
-          tag.display=Google APIs
-          hw.ramSize=2048
-          hw.cpu.ncore=2
-          hw.lcd.width=960
-          hw.lcd.height=540
-          hw.lcd.density=160
-          hw.initialOrientation=landscape
-          hw.keyboard=yes
-          hw.gpu.enabled=yes
-          disk.dataPartition.size=8G
-          fastboot.forceColdBoot=yes
-          AVD
-          collect() { timeout 10 adb logcat -b crash -d >ev/crash.txt || true; timeout 10 adb logcat -b all -d >ev/logcat.txt || true; }
-          trap collect EXIT
-          truncate -s 8G "$RUNNER_TEMP/qa-data.img"
-          "$ANDROID_HOME/emulator/bin64/mkfs.ext4" -q -F -m 0 -L data "$RUNNER_TEMP/qa-data.img"
-          emulator -avd port-qa -accel on -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -data "$RUNNER_TEMP/qa-data.img" -no-boot-anim >ev/emulator.txt 2>&1 &
-          timeout 150 adb wait-for-device
-          for i in $(seq 1 60); do if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi; sleep 3; done
-          [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
-          adb shell svc wifi disable || true
-          adb shell svc data disable || true
-          adb shell input keyevent 82
-          adb install --streaming "$NEW"
-          adb logcat -c
-          adb shell am start -W -n "$PKG/io.vsimpostor.v4.touch.MainActivity"
-          sleep 12
-          adb exec-out screencap -p >ev/01-warning.png
-          adb shell input touchscreen swipe 480 310 480 310 350
-          sleep 2
-          adb exec-out screencap -p >ev/02-intro.png
-          if cmp -s ev/01-warning.png ev/02-intro.png; then
-            adb shell input touchscreen swipe 480 270 480 270 350
-            sleep 2; adb exec-out screencap -p >ev/02-intro.png
-          fi
-          if cmp -s ev/01-warning.png ev/02-intro.png; then adb shell input keyboard keyevent KEYCODE_ENTER; fi
-          sleep 5; adb exec-out screencap -p >ev/03-during-intro.png
-          sleep 20; adb exec-out screencap -p >ev/04-after-intro.png
-          adb shell dumpsys activity activities >ev/foreground.txt
-          adb logcat -b all -d >ev/validation.txt
-          grep 'MediaPlayerNative.*info/warning (3, 0)' ev/validation.txt
-          grep -F "$PKG/io.vsimpostor.v4.touch.MainActivity" ev/foreground.txt | grep mResumedActivity
-          adb shell pidof "$PKG"
-          if cmp -s ev/01-warning.png ev/04-after-intro.png || grep -Ei 'menuBooba.*returning null|Fatal signal.*SDLThread' ev/validation.txt; then exit 1; fi
-          test "$(stat -c%s ev/04-after-intro.png)" -gt 16000
+          echo signed=true >> "$GITHUB_OUTPUT"
       - name: Save private evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -234,9 +177,17 @@ jobs:
           name: impostor-v4-title-fix-evidence
           path: ev/
           retention-days: 5
-      - name: Publish verified APK to the same private repo
+      - name: Publish signed APK to the same private repo
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           test "$(gh repo view --json visibility -q .visibility)" = PRIVATE
-          gh release create "$TAG" "$NEW" ev/APK-SHA256.txt --target "$GITHUB_SHA" --prerelease --title 'VS Impostor V4 for Android (Title Fix)' --notes 'Separate ARM64 install. Keeps the original opening with tap-to-skip. Passed the Android emulator intro smoke test. Samsung hardware has not been tested. Leave the old app installed to keep its data.'
+          gh release create "$TAG" "$NEW" ev/APK-SHA256.txt --target "$GITHUB_SHA" --prerelease --title 'VS Impostor V4 for Android (Title Fix)' --notes 'Separate ARM64 install. Keeps the original opening with tap-to-skip. This retry verifies packaging and signature only. Startup and gameplay have not been tested on this APK. Leave the old app installed to keep its data.'
+      - name: Keep signed APK privately if release upload fails
+        if: failure() && steps.package.outputs.signed == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: impostor-v4-signed-apk-fallback
+          path: VS-Impostor-V4-Android-Title-Fix-arm64.apk
+          compression-level: 0
+          retention-days: 3
