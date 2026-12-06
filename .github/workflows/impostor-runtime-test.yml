@@ -8,15 +8,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     env:
-      APK: VS-Impostor-V4-Android-Tap-to-Skip-arm64.apk
-      PKG: io.vsimpostor.v4.taps2
+      APK: VS-Impostor-V4-Android-Title-Fix-arm64.apk
+      PKG: io.vsimpostor.v4.taps8
     steps:
       - name: Download the exact existing private release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download impostor-v4-android-tap-skip6 --repo "$GITHUB_REPOSITORY" --pattern "$APK"
-          echo "f0e2bdd761852b3485f7ca579993222fb9781113d685307334b62770fa1382be  $APK" | sha256sum -c -
+          gh release download impostor-v4-android-title-fix8 --repo "$GITHUB_REPOSITORY" --pattern "$APK"
+          echo "4cafe20ccd02fda02769ebbaee91421fad0cc3db479bebc9843faaad35d4473e  $APK" | sha256sum -c -
       - name: Boot Android and capture what happens after the video
         shell: bash
         run: |
@@ -30,7 +30,7 @@ jobs:
             timeout 10 adb shell dumpsys activity exit-info "$PKG" > qa-evidence/exits.txt
             tail -65 qa-evidence/emulator.txt || true
             tail -90 qa-evidence/crash.txt || true
-            grep -E "io[.]vsimpostor[.]v4[.]taps2|ImpostorIntro|libApplicationMain[.]so" qa-evidence/logcat.txt | tail -100 || true
+            grep -E "io[.]vsimpostor[.]v4[.]taps8|ImpostorIntro|libApplicationMain[.]so" qa-evidence/logcat.txt | tail -100 || true
           }
           trap collect EXIT
           test -e /dev/kvm
@@ -111,13 +111,13 @@ jobs:
             echo 'Warning did not close; intro not tested.' >&2
             exit 1
           fi
-          grep -E 'mResumedActivity.*io[.]vsimpostor[.]v4[.]taps2' qa-evidence/foreground.txt
+          grep -E 'mResumedActivity.*io[.]vsimpostor[.]v4[.]taps8' qa-evidence/foreground.txt
           adb shell pidof "$PKG"
       - name: Save private runtime evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: impostor-v4-runtime-evidence
+          name: impostor-v4-v8-runtime-evidence
           path: qa-evidence/
           if-no-files-found: warn
           retention-days: 3
