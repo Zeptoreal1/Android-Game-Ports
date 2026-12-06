@@ -4,6 +4,61 @@
   "branch": "impostor-v4-menu-repair",
   "runs": [
     {
+      "run_id": 47711690788,
+      "head_sha": "d11f8a9337480c38eebb70ea4548e06b23de019a",
+      "status": "failure",
+      "run_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47711690788",
+      "jobs": {
+        "build": {
+          "job_id": 146278614864,
+          "status": "success",
+          "job_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47711690788/job/146278614864",
+          "checks": {
+            "compile_android": "success",
+            "save_signed_candidate": "success"
+          }
+        },
+        "freeplay": {
+          "job_id": 146287860444,
+          "status": "success",
+          "job_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47711690788/job/146287860444",
+          "checks": {
+            "fetch_candidate": "success",
+            "inspect_package": "success",
+            "save_emulator_evidence": "success"
+          }
+        },
+        "story": {
+          "job_id": 146287860469,
+          "status": "failure",
+          "job_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47711690788/job/146287860469",
+          "checks": {
+            "fetch_candidate": "success",
+            "inspect_package": "success",
+            "save_emulator_evidence": "success"
+          }
+        }
+      },
+      "artifacts": {
+        "freeplay_evidence": {
+          "artifact_id": 16015041891,
+          "bytes": 1661980
+        },
+        "story_evidence": {
+          "artifact_id": 16014703166,
+          "bytes": 1958832
+        },
+        "compiler_evidence": {
+          "artifact_id": 16014367637,
+          "bytes": 83309
+        },
+        "signed_apk_zip": {
+          "artifact_id": 16014198146,
+          "bytes": 1901925966
+        }
+      }
+    },
+    {
       "run_id": 47707020668,
       "head_sha": "6904baf185c1c7bd3b1ee7d117c5ff1b3991cac9",
       "status": "failure",
