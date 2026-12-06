@@ -1,0 +1,23 @@
+{
+  "interface": {
+    "capabilities": [
+      "Interactive"
+    ],
+    "category": "Productivity",
+    "defaultPrompt": "Catch me up on the Android port from the private GitHub handoff.",
+    "developerName": "Aliou",
+    "displayName": "Port Memory",
+    "longDescription": "Check the active Android APK, explain specific failed tests, resume work from verified decisions, or save an evidence-linked project note. Uses the existing private GitHub connection.",
+    "shortDescription": "Private port project handoff"
+  },
+  "name": "port-memory",
+  "version": "0.2.0",
+  "description": "Read private Android port decisions, exact build evidence, and safe installation handoffs.",
+  "author": {
+    "name": "Aliou",
+    "email": "williamsywg66.7@gmail.com"
+  },
+  "keywords": [],
+  "repository": "https://github.com/Zeptoreal1/Android-Game-Ports",
+  "skills": "./skills"
+}
