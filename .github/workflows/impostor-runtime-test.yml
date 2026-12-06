@@ -89,12 +89,28 @@ jobs:
           sleep 12
           adb exec-out screencap -p >qa-evidence/01-warning.png
           read -r X Y < <(python3 -c 'import struct; p=open("qa-evidence/01-warning.png","rb"); p.seek(16); w,h=struct.unpack(">II",p.read(8)); print(w//2,h//2)')
-          adb shell input tap "$X" "$Y"
-          sleep 4
+          adb shell input touchscreen swipe "$X" "$((Y + 40))" "$X" "$((Y + 40))" 350
+          sleep 2
           adb exec-out screencap -p >qa-evidence/02-opening.png
-          sleep 16
+          if cmp -s qa-evidence/01-warning.png qa-evidence/02-opening.png; then
+            adb shell input touchscreen swipe "$X" "$Y" "$X" "$Y" 350
+            sleep 2
+            adb exec-out screencap -p >qa-evidence/02-opening.png
+          fi
+          if cmp -s qa-evidence/01-warning.png qa-evidence/02-opening.png; then
+            adb shell input keyboard keyevent KEYCODE_ENTER
+            sleep 2
+            adb exec-out screencap -p >qa-evidence/02-opening.png
+          fi
+          sleep 3
+          adb exec-out screencap -p >qa-evidence/02b-opening-later.png
+          sleep 15
           adb exec-out screencap -p >qa-evidence/03-after-opening.png
           adb shell dumpsys activity activities >qa-evidence/foreground.txt
+          if cmp -s qa-evidence/01-warning.png qa-evidence/03-after-opening.png; then
+            echo 'Warning did not close; intro not tested.' >&2
+            exit 1
+          fi
           grep -E 'mResumedActivity.*io[.]vsimpostor[.]v4[.]taps2' qa-evidence/foreground.txt
           adb shell pidof "$PKG"
       - name: Save private runtime evidence
