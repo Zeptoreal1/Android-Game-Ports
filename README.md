@@ -8,7 +8,7 @@ Sign in to GitHub, open a release below, and download the **.apk** under **Asset
 
 | Game | Start here | Notes |
 | --- | --- | --- |
-| **VS Impostor V4** | [Opening Video Fix](https://github.com/Zeptoreal1/Android-Game-Ports/releases/tag/impostor-v4-android-video-fix4) | Original 2023 V4, not Legacy. Original opening via Android’s video player, animated warning choices, invisible touch lanes and optional V-Slice notes. ARM64 test build; phone playback is not yet verified. |
+| **VS Impostor V4** | [Title Handoff Fix](https://github.com/Zeptoreal1/Android-Game-Ports/releases/tag/impostor-v4-android-title-fix5) | Original 2023 V4, not Legacy. Original opening via Android’s video player, animated warning choices, invisible touch lanes and optional V-Slice notes. ARM64 test build; phone playback is not yet verified. |
 | **QT Rewired 2.1.0** | [Android Compatibility](https://github.com/Zeptoreal1/Android-Game-Ports/releases/tag/v2.1.0-android-compat) | ARM64, Android 9 or newer. Installs separately from the original build. The original is [still available](https://github.com/Zeptoreal1/Android-Game-Ports/releases/tag/v2.1.0-android). |
 
 [All releases](https://github.com/Zeptoreal1/Android-Game-Ports/releases) · [Touch Fix 2 archive](https://github.com/Zeptoreal1/Android-Game-Ports/releases/tag/impostor-v4-android-touch-fix2) · [Impostor V4 Test 1 archive](https://github.com/Zeptoreal1/Android-Game-Ports/releases/tag/impostor-v4-android-test1)
@@ -27,9 +27,9 @@ If Android says “App not installed,” check that the download finished, the f
 You do not need a computer for the steps above. For optional desktop testing, the scripts need Python 3 and Bash. The install script also needs [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) and an Android device that has approved USB debugging.
 
 ```sh
-SHA=7190b465f3f4bfb98006de4be087c024d3c06d10533a9c793b313379a7c8c5c2
-python3 verify-apk.py VS-Impostor-V4-Android-Video-Fix-arm64.apk --sha256 "$SHA"
-bash install-apk.sh VS-Impostor-V4-Android-Video-Fix-arm64.apk "$SHA"
+SHA=ad9a1f8999971c65c4c1ba4e1dfe1373958d6f20521c4638276c7e60a77a2e1e
+python3 verify-apk.py VS-Impostor-V4-Android-Title-Handoff-arm64.apk --sha256 "$SHA"
+bash install-apk.sh VS-Impostor-V4-Android-Title-Handoff-arm64.apk "$SHA"
 ```
 
 For a release that does not have a built-in key, copy the SHA-256 next to its GitHub asset and pass it with `--sha256` to the verifier. The install helper also accepts the exact digest in place of the build key. These checks verify the downloaded bytes, not device performance.
