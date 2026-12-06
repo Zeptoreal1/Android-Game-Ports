@@ -1,0 +1,45 @@
+name: Publish Impostor V4 private title test
+on: workflow_dispatch
+permissions:
+  actions: read
+  contents: write
+concurrency: private-impostor-title-test9-release
+jobs:
+  release:
+    if: github.event.repository.private && github.repository == 'Zeptoreal1/Android-Game-Ports' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Download the exact signed run 5 candidate
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: impostor-v4-clean-arm64-candidate
+          github-token: ${{ github.token }}
+          run-id: 47684990281
+      - name: Verify unchanged bytes and publish one APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo=Zeptoreal1/Android-Game-Ports
+          tag=impostor-v4-android-title-test9
+          apk=VS-Impostor-V4-Clean-Android-arm64.apk
+          test "$(gh api "repos/$repo" --jq .private)" = true
+          sha256sum -c SHA256.txt
+          sum=$(sha256sum "$apk" | cut -d' ' -f1)
+          size=$(stat -c %s "$apk")
+          cat > notes.txt <<'NOTES'
+          Private test build for the original VS Impostor V4 Android port, ARM64 only.
+
+          The Android emulator verified the original warning responds to touch, the post-intro title crash is fixed, and the main menu loads. The latest emulator test crashed when entering Story Mode. No levels or Samsung phone playtest are verified. This is not a finished release.
+
+          Original game and assets by the VS Impostor team. Unofficial private test port. The APK is the unchanged signed candidate from Actions run 47684990281.
+          NOTES
+          printf '\nSHA-256: %s\n' "$sum" >> notes.txt
+          if ! gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
+            gh release create "$tag" "$apk" --repo "$repo" --target 742116ea06944599476a3b2988af2317f152539e --title 'VS Impostor V4 Android: title fix private test' --notes-file notes.txt --prerelease --draft --latest=false
+          fi
+          gh api --paginate "repos/$repo/releases" | jq -er --arg tag "$tag" --arg file "$apk" --arg sha "sha256:$sum" --argjson size "$size" '.[] | select(.tag_name == $tag and .prerelease) | .assets[] | select(.name == $file and .state == "uploaded" and .size == $size and .digest == $sha) | .browser_download_url'
+          gh release edit "$tag" --repo "$repo" --draft=false --prerelease --latest=false
+          gh api "repos/$repo/releases/tags/$tag" --jq '{draft,prerelease,assets:[.assets[]|{name,size,digest,browser_download_url}]}'
