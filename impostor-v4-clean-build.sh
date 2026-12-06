@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+set -euo pipefail
+base="$PWD"; d="$RUNNER_TEMP/v4-tools"; ref=56e5fed954e8b3688529338422484c7a6896fd0c
+mkdir -p "$d"/{haxe,neko,libs} "$base"/{evidence,output}
+export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+sdkmanager 'ndk;27.2.12479018' 'build-tools;36.0.0' 'platforms;android-35'
+curl -fsSL --retry 2 https://github.com/HaxeFoundation/haxe/releases/download/4.3.7/haxe-4.3.7-linux64.tar.gz | tar -xz --strip-components=1 -C "$d/haxe"
+curl -fsSL --retry 2 https://github.com/HaxeFoundation/neko/releases/download/v2-4-0/neko-2.4.0-linux64.tar.gz | tar -xz --strip-components=1 -C "$d/neko"
+export PATH="$d/haxe:$d/neko:$PATH" LD_LIBRARY_PATH="$d/neko" NEKOPATH="$d/neko"
+export ANDROID_SDK="$ANDROID_HOME" ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/27.2.12479018" ANDROID_SETUP=true HXCPP_COMPILE_THREADS=4 HXCPP_EXIT_ON_ERROR=1
+export JAVA_HOME="$(printenv JAVA_HOME_17_X64 || printenv JAVA_HOME)"; export PATH="$JAVA_HOME/bin:$PATH"
+haxelib setup "$d/libs"
+for p in flixel/6.1.2 flixel-addons/4.0.1 flixel-ui/2.6.4 hscript/2.7.0 lime/8.1.3 openfl/9.5.0 hxvlc/2.3.4; do
+ curl -fsSL --retry 2 "https://lib.haxe.org/p/$p/download/" -o "$d/pkg.zip"
+ haxelib install "$d/pkg.zip" --skip-dependencies --quiet
+ rm "$d/pkg.zip"
+done
+for spec in 'HaxeFoundation/hxcpp 4cff17a5a5e2076750f00a1bf74379a9f1ee57e9 hxcpp' 'superpowers04/linc_luajit daf0664aee99aa8b8d6bdd1eda993a1c3a399067 luajit'; do
+ read -r repo pin lib <<< "$spec"
+ mkdir -p "$d/$lib"
+ curl -fsSL --retry 2 "https://codeload.github.com/$repo/tar.gz/$pin" | tar -xz --strip-components=1 -C "$d/$lib"
+done
+(cd "$d/hxcpp/tools/hxcpp"; haxe compile.hxml)
+haxelib dev hxcpp "$d/hxcpp"; haxelib dev linc_luajit "$d/luajit"
+git init -q engine
+git -C engine remote add origin https://github.com/Clowfoe/IMPOSTOR-UPDATE.git
+git -C engine sparse-checkout init --cone
+git -C engine sparse-checkout set source art assets
+git -C engine fetch --filter=blob:none --depth 1 origin "$ref"
+git -C engine checkout --detach "$ref"
+cd engine
+git apply "$base/impostor-v4-clean.patch"
+python3 - "$base/evidence/original-assets.json" <<'PY'
+import hashlib,json,pathlib,subprocess,sys
+P=pathlib.Path
+orig=subprocess.check_output(['git','show','HEAD:source/FlashingState.hx']).decode()
+assert orig.split('override function update',1)[0]==P('source/FlashingState.hx').read_text().split('override function update',1)[0]
+out={}
+for row in subprocess.check_output(['git','ls-tree','-rz','HEAD','--','assets']).split(b'\0'):
+ if not row: continue
+ info,name=row.split(b'\t',1); p=P(name.decode())
+ h=hashlib.sha1(f'blob {p.stat().st_size}\0'.encode())
+ with p.open('rb') as f:
+  for b in iter(lambda:f.read(2**20),b''):h.update(b)
+ assert h.hexdigest()==info.split()[-1].decode(),str(p)
+ out[str(p)]=h.hexdigest()
+assert len(out)==2117,len(out)
+P(sys.argv[1]).write_text(json.dumps(out))
+print('Verified original warning rendering code and 2117 upstream assets.')
+PY
+bash tests/check-mobile-lanes.sh | tee "$base/evidence/touch.txt"
+bash tests/stage-vslice-note-art.sh | tee "$base/evidence/notes.txt"
+rm -rf .git
+T=export/release/android
+haxelib run lime update android -Dandroid_v4_arm64 -Dandroid_v4_video -Dandroid_v4_lua 2>&1 | tee "$base/evidence/lime.txt"
+a="$T/bin/app/src/main"
+python3 - "$T/haxe/ManifestResources.hx" "$a/assets/manifest" <<'PY'
+import pathlib,re,json,sys
+p=pathlib.Path(sys.argv[1]); source=p.read_text(); root=pathlib.Path(sys.argv[2])
+def sub(m):
+ lib=m[1]; data=(root/(lib+'.json')).read_text(); assert len(json.loads(data)['assets'])>80,lib
+ q=data.replace(chr(92),chr(92)*2).replace("'",chr(92)+"'").replace(chr(10),chr(92)+'n').replace(chr(13),chr(92)+'r').replace('$',chr(92)+'x24')
+ return f"\t\tdata = '{q}';\n\t\tmanifest = AssetManifest.parse (data, rootPath);\n\t\tlibrary = AssetLibrary.fromManifest (manifest);\n\t\tAssets.registerLibrary (\"{lib}\", library);"
+source,n=re.subn(r'^\t\tAssets\.libraryPaths\["(videos|songs|shared|impostor|default)"\] = rootPath \+ "manifest/[^"]+";$',sub,source,flags=re.M); assert n==5,n
+p.write_text(source)
+PY
+haxe "$T/haxe/release.hxml" -D android -D PLATFORM=android-21 -D HXCPP_ARM64 |& tee "$base/evidence/haxe.txt"
+(
+ cd "$T/obj"
+ haxelib run hxcpp Build.xml -options "$PWD/Options.txt" -Dandroid -DPLATFORM=android-21 -DHXCPP_ARM64 |& tee "$base/evidence/native.txt"
+ so=$(find . -maxdepth 2 -name 'libApplicationMain-64.so' -print -quit)
+ readelf -h "$so" | grep -F AArch64
+ "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded -o "$base/output/game.so" "$so"
+)
+rm -rf "$T/obj"
+bt="$ANDROID_HOME/build-tools/36.0.0"; plat="$ANDROID_HOME/platforms/android-35/android.jar"
+w="$RUNNER_TEMP/v4-package"; mkdir -p "$w"/{java,classes,dex}
+python3 - "$a/AndroidManifest.xml" "$w/AndroidManifest.xml" <<'PY'
+import sys,xml.etree.ElementTree as E
+ns='http://schemas.android.com/apk/res/android'; E.register_namespace('android',ns)
+doc=E.parse(sys.argv[1]); root=doc.getroot(); root.set('package','io.vsimpostor.v4.clean9')
+root.set('{'+ns+'}versionCode','9'); root.find('application').set('{'+ns+'}extractNativeLibs','true')
+doc.write(sys.argv[2],encoding='utf-8',xml_declaration=True)
+PY
+"$bt/aapt2" compile --dir "$a/res" -o "$w/resources.zip"
+"$bt/aapt2" link -I "$plat" --manifest "$w/AndroidManifest.xml" --min-sdk-version 21 --target-sdk-version 30 --java "$w/java" -o "$w/unsigned.apk" "$w/resources.zip"
+find "$a/java" "$T/bin/deps/extension-api/src/main/java" "$w/java" -type f -name '*.java' -print > "$w/sources.txt"
+echo "$base/OpeningVideo.java" >>"$w/sources.txt"
+javac -encoding UTF-8 -source 8 -target 8 -classpath "$plat" -d "$w/classes" @"$w/sources.txt"
+jar --create --file "$w/classes.jar" -C "$w/classes" .
+"$bt/d8" --lib "$plat" --min-api 21 --output "$w/dex" "$w/classes.jar"
+python3 - "$a" "$w" "$d/libs" "$base" <<'PY'
+import sys,zipfile,hashlib,json
+from pathlib import Path
+a,w,libs,base=map(Path,sys.argv[1:]); vlc=libs/'hxvlc/2,3,4/project/vlc/lib/Android'
+with zipfile.ZipFile(w/'unsigned.apk','a',compresslevel=4,allowZip64=False) as z:
+ for p in (w/'dex').glob('classes*.dex'): z.write(p,p.name,zipfile.ZIP_DEFLATED)
+ for n,p in {'libApplicationMain.so':base/'output/game.so','liblime.so':libs/'lime/8,1,3/ndll/Android/liblime-64.so','libvlc.so':vlc/'libvlc-64.so','libc++_shared.so':vlc/'libc++_shared-64.so'}.items():
+  with p.open('rb') as f: assert f.read(20)[18:20]==b'\xb7\x00'
+  z.write(p,'lib/arm64-v8a/'+n,zipfile.ZIP_STORED)
+ for p in sorted((a/'assets').rglob('*')):
+  if not p.is_file():continue
+  dest=p.relative_to(a).as_posix(); f=p
+  if dest.startswith('assets/assets/'):
+   rel=Path(dest.removeprefix('assets/assets/')); f=next((q for q in (Path('assets')/rel,Path('assets/preload')/rel) if q.is_file()),p)
+  z.write(f,dest,zipfile.ZIP_STORED if f.suffix.lower() in ('.mp4','.ogg','.png','.jpg','.mp3','.webp') else zipfile.ZIP_DEFLATED)
+ for n,digest in json.loads((base/'evidence/original-assets.json').read_text()).items():
+  if not n.endswith(('.mp4','.lua')):continue
+  name='assets/'+n.replace('assets/preload/','assets/',1); info=z.getinfo(name)
+  h=hashlib.sha1(f'blob {info.file_size}\0'.encode())
+  with z.open(name) as f:
+   for b in iter(lambda:f.read(2**20),b''):h.update(b)
+  assert h.hexdigest()==digest,n
+print('Verified every original MP4 and Lua script in the new APK.')
+PY
+"$bt/zipalign" -f -P 16 4 "$w/unsigned.apk" "$w/aligned.apk"
+rm "$w/unsigned.apk"
+umask 077
+export pass="$(openssl rand -hex 24)"
+key="$RUNNER_TEMP/v4-clean.p12"
+keytool -genkeypair -keystore "$key" -storetype PKCS12 -storepass:env pass -alias v4test -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=VS Impostor V4 Android'
+apk="$base/output/VS-Impostor-V4-Clean-Android-arm64.apk"
+"$bt/apksigner" sign --ks "$key" --ks-pass env:pass --ks-key-alias v4test --v4-signing-enabled false --alignment-preserved false --lib-page-alignment 16384 --out "$apk" "$w/aligned.apk"
+rm "$key" "$w/aligned.apk"; unset pass
+"$bt/apksigner" verify --verbose "$apk" | tee "$base/evidence/signature.txt"
+"$bt/zipalign" -c -P 16 4 "$apk"
+"$bt/aapt2" dump badging "$apk" >"$base/evidence/badging.txt"
+grep -F "package: name='io.vsimpostor.v4.clean9' versionCode='9'" "$base/evidence/badging.txt"
+grep -F "native-code: 'arm64-v8a'" "$base/evidence/badging.txt"
+chmod 644 "$apk"
+(cd "$base/output"; sha256sum VS-Impostor-V4-Clean-Android-arm64.apk | tee SHA256.txt)
+chmod 644 "$base/output/SHA256.txt"
