@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "repository": "Zeptoreal1/Android-Game-Ports",
   "branch": "impostor-v4-menu-repair",
   "runs": [
@@ -7,19 +7,133 @@
       "run_id": 47707020668,
       "head_sha": "6904baf185c1c7bd3b1ee7d117c5ff1b3991cac9",
       "status": "in_progress",
-      "run_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47707020668"
+      "run_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47707020668",
+      "jobs": {
+        "build": {
+          "job_id": 146263779872,
+          "status": "in_progress",
+          "job_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47707020668/job/146263779872",
+          "checks": {
+            "compile_android": "in_progress",
+            "save_signed_candidate": "pending"
+          }
+        }
+      },
+      "artifacts": {}
     },
     {
       "run_id": 47703819538,
       "head_sha": "9a654ab414accd31f722e781f2838f8e237bc5c7",
       "status": "failure",
-      "run_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47703819538"
+      "run_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47703819538",
+      "jobs": {
+        "build": {
+          "job_id": 146253644590,
+          "status": "success",
+          "job_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47703819538/job/146253644590",
+          "checks": {
+            "compile_android": "success",
+            "save_signed_candidate": "success"
+          }
+        },
+        "story": {
+          "job_id": 146260571842,
+          "status": "failure",
+          "job_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47703819538/job/146260571842",
+          "checks": {
+            "fetch_candidate": "success",
+            "inspect_package": "success",
+            "run_android_smoke_test": "failure",
+            "save_emulator_evidence": "success"
+          }
+        },
+        "freeplay": {
+          "job_id": 146260572056,
+          "status": "success",
+          "job_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47703819538/job/146260572056",
+          "checks": {
+            "fetch_candidate": "success",
+            "inspect_package": "success",
+            "run_android_smoke_test": "success",
+            "save_emulator_evidence": "success"
+          }
+        }
+      },
+      "artifacts": {
+        "freeplay_evidence": {
+          "artifact_id": 16011905488,
+          "bytes": 1516512
+        },
+        "signed_apk_zip": {
+          "artifact_id": 16011630467,
+          "bytes": 1901909582
+        },
+        "compiler_evidence": {
+          "artifact_id": 16011550784,
+          "bytes": 83305
+        },
+        "story_evidence": {
+          "artifact_id": 16011401071,
+          "bytes": 1488870
+        }
+      }
     },
     {
       "run_id": 47697430661,
       "head_sha": "6813475f009423407150465aef245e371daaa775",
       "status": "failure",
-      "run_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47697430661"
+      "run_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47697430661",
+      "jobs": {
+        "build": {
+          "job_id": 146233509154,
+          "status": "success",
+          "job_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47697430661/job/146233509154",
+          "checks": {
+            "compile_android": "success",
+            "save_signed_candidate": "success"
+          }
+        },
+        "story": {
+          "job_id": 146242534166,
+          "status": "cancelled",
+          "job_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47697430661/job/146242534166",
+          "checks": {
+            "fetch_candidate": "success",
+            "inspect_package": "success",
+            "run_android_smoke_test": "cancelled",
+            "save_emulator_evidence": "success"
+          }
+        },
+        "freeplay": {
+          "job_id": 146242534228,
+          "status": "failure",
+          "job_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47697430661/job/146242534228",
+          "checks": {
+            "fetch_candidate": "success",
+            "inspect_package": "success",
+            "run_android_smoke_test": "failure",
+            "save_emulator_evidence": "success"
+          }
+        }
+      },
+      "artifacts": {
+        "freeplay_evidence": {
+          "artifact_id": 16009685300,
+          "bytes": 750397
+        },
+        "story_evidence": {
+          "artifact_id": 16008993773,
+          "bytes": 147837
+        },
+        "signed_apk_zip": {
+          "artifact_id": 16008887872,
+          "bytes": 1901909582
+        },
+        "compiler_evidence": {
+          "artifact_id": 16008543074,
+          "bytes": 83304
+        }
+      }
     }
   ],
   "note": "Workflow status is not proof of gameplay."
