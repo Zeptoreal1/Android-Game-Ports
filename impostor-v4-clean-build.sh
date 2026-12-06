@@ -30,6 +30,59 @@ git -C engine fetch --filter=blob:none --depth 1 origin "$ref"
 git -C engine checkout --detach "$ref"
 cd engine
 git apply "$base/impostor-v4-clean.patch"
+python3 - <<'PY'
+from pathlib import Path
+p=Path('source/TitleState.hx'); s=p.read_text()
+a="""\t\tif (!initialized)
+\t\t{
+\t\t\tif(FlxG.sound.music == null) {
+\t\t\t\tFlxG.sound.playMusic(Paths.music('freakyMenu'), 0);
+
+\t\t\t\tif (FlxG.sound.music != null) FlxG.sound.music.fadeIn(4, 0, 0.7);
+\t\t\t}
+\t\t}"""
+assert s.count(a)==1,'title audio block'
+s=s.replace(a,'\t\t#if !android\n'+a+'\n\t\t#end',1)
+a="\t\tvar frontStars = Paths.image('menuBooba/starFG', 'impostor');"
+assert s.count(a)==1
+s=s.replace(a,'\t\t#if android\n\t\ttrace("[v4-qa] loading original title art");\n\t\t#end\n'+a,1)
+a='\t\ttrace("[v4-qa] title controls constructed");'
+assert s.count(a)==1
+s=s.replace(a,a+'''
+		if (!initialized && FlxG.sound.music == null) {
+			new FlxTimer().start(0.25, _ -> {
+				if (FlxG.state != this || FlxG.sound.music != null) return;
+				var music = openfl.utils.Assets.getMusic('assets/music/freakyMenu.ogg');
+				trace('[v4-qa] title music asset loaded ' + (music != null));
+				if (music != null) {
+					FlxG.sound.playMusic(music, 0);
+					if (FlxG.sound.music != null) FlxG.sound.music.fadeIn(4, 0, 0.7);
+				}
+			});
+		}''',1)
+p.write_text(s)
+p=Path('source/Paths.hx');s=p.read_text()
+a='''				var bitmap = #if sys (FileSystem.exists(path) ? BitmapData.fromFile(path) : OpenFlAssets.getBitmapData(path)) #else OpenFlAssets.getBitmapData(path) #end;
+				final newGraphic = FlxGraphic.fromBitmapData(bitmap, true, key, false);'''
+b='''				#if android
+				var titleAsset = key.indexOf('menuBooba/') == 0;
+				if (titleAsset) trace('[v4-qa] read original packed graphic ' + path);
+				var raw = titleAsset ? OpenFlAssets.getBytes(path) : null;
+				if (titleAsset) trace('[v4-qa] png bytes ' + (raw == null ? 0 : raw.length));
+				var bitmap = raw != null ? BitmapData.fromBytes(raw) : OpenFlAssets.getBitmapData(path);
+				if (bitmap == null) throw 'Original Android graphic not decoded: ' + path;
+				if (titleAsset) trace('[v4-qa] bitmap ' + bitmap.width + 'x' + bitmap.height);
+				final newGraphic = FlxGraphic.fromBitmapData(bitmap, !titleAsset, titleAsset ? path : key, false);
+				#else
+				var bitmap = #if sys (FileSystem.exists(path) ? BitmapData.fromFile(path) : OpenFlAssets.getBitmapData(path)) #else OpenFlAssets.getBitmapData(path) #end;
+				final newGraphic = FlxGraphic.fromBitmapData(bitmap, true, key, false);
+				#end'''
+assert s.count(a)==1,'original graphic load block'
+p.write_text(s.replace(a,b,1))
+p=Path('source/MainMenuState.hx'); s=p.read_text()
+s=s.replace('if (FlxG.sound.music.volume < 0.8)','if (FlxG.sound.music != null && FlxG.sound.music.volume < 0.8)',1)
+p.write_text(s)
+PY
 python3 - "$base/evidence/original-assets.json" <<'PY'
 import hashlib,json,pathlib,subprocess,sys
 P=pathlib.Path
