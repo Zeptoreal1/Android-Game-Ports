@@ -4,14 +4,18 @@
       "Interactive"
     ],
     "category": "Productivity",
-    "defaultPrompt": "Catch me up on the Android port from the private GitHub handoff.",
+    "defaultPrompt": [
+      "Catch me up on the Android port.",
+      "What passed, what failed, and is there a usable APK?",
+      "Save this verified project decision to the handoff."
+    ],
     "developerName": "Aliou",
     "displayName": "Port Memory",
-    "longDescription": "Check the active Android APK, explain specific failed tests, resume work from verified decisions, or save an evidence-linked project note. Uses the existing private GitHub connection.",
+    "longDescription": "Check the active Android APK, explain specific failed tests, resume work from verified decisions, or save an evidence-linked project note. Uses the existing private GitHub connection. Includes current Actions step and the live job link when GitHub hasn't made the log downloadable.",
     "shortDescription": "Private port project handoff"
   },
   "name": "port-memory",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Read private Android port decisions, exact build evidence, and safe installation handoffs.",
   "author": {
     "name": "Aliou",

@@ -19,12 +19,12 @@
         ],
         "developerName": "Aliou",
         "displayName": "Port Memory",
-        "longDescription": "Check the active Android APK, explain specific failed tests, resume work from verified decisions, or save an evidence-linked project note. Uses the existing private GitHub connection.",
+        "longDescription": "Check the active Android APK, explain specific failed tests, resume work from verified decisions, or save an evidence-linked project note. Uses the existing private GitHub connection. Includes current Actions step and the live job link when GitHub hasn't made the log downloadable.",
         "shortDescription": "Private port project handoff"
       }
     }
   },
   "name": "port-memory",
   "repository": "https://github.com/Zeptoreal1/Android-Game-Ports",
-  "version": "0.2.0"
+  "version": "0.3.0"
 }
