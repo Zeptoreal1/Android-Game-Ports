@@ -19,4 +19,4 @@
 
 ## Keeping this accurate
 
-Codex reads this file and CI.json at the start of repository work. The scheduled refresh updates only CI.json when verified workflow metadata changes. This handoff gets edited only for a meaningful verified project decision, with a run or commit link where possible. No personal information, secrets, raw logs, or chat history belong here.
+Codex reads this file and CI.json at the start of repository work. The scheduled Codex refresh updates [CI.json](CI.json) when job status changes. The GitHub workflow keeps [RECENT-CI.json](RECENT-CI.json), a bounded timeline of the last eight runs. Neither copies raw logs or chat history. This handoff gets edited only for a meaningful verified project decision, with a run or commit link where possible. No personal information, secrets, raw logs, or chat history belong here.

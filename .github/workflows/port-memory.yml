@@ -1,0 +1,43 @@
+name: Refresh private Port Memory timeline
+on:
+  workflow_run:
+    workflows: [Impostor V4 Android menu repair]
+    types: [completed]
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/port-memory.yml'
+      - 'project-memory/refresh.py'
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: port-memory-private-timeline
+  cancel-in-progress: false
+jobs:
+  refresh:
+    if: github.repository == 'Zeptoreal1/Android-Game-Ports' && github.event.repository.private && (github.event_name != 'workflow_run' || github.event.workflow_run.head_branch == 'impostor-v4-menu-repair')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: main
+      - name: Fetch and filter workflow metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api 'repos/Zeptoreal1/Android-Game-Ports/actions/workflows/impostor-v4-menu-repair.yml/runs?branch=impostor-v4-menu-repair&per_page=12' > "$RUNNER_TEMP/run-metadata.json"
+          python3 project-memory/refresh.py "$RUNNER_TEMP/run-metadata.json" > "$RUNNER_TEMP/RECENT-CI.json"
+          cp "$RUNNER_TEMP/RECENT-CI.json" project-memory/RECENT-CI.json
+      - name: Save the project-only CI timeline if it changed
+        shell: bash
+        run: |
+          set -euo pipefail
+          git add -- project-memory/RECENT-CI.json
+          git diff --cached --quiet && exit 0
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Refresh Port Memory build timeline'
+          git push origin HEAD:main
