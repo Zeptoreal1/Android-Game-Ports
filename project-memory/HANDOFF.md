@@ -13,6 +13,10 @@
 
 [Android test run 47707020668](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47707020668) visibly reached Story Week 1 and Freeplay, and physical phone feedback also confirms those menus open. Story loaded the original Sussus Moogus chart and began loading the Polus stage, then hit an SDL-thread null-pointer crash before song start. No song, Voting Time, or hitbox screenshot has yet been verified. The next candidate adds stage/Lua phase traces and repairs Android file and graphic loading without removing original content.
 
+## Current signed candidate
+
+[Run 47711690788](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47711690788) compiled signed ARM64 candidate `clean11` from commit `d11f8a9337480c38eebb70ea4548e06b23de019a`. APK SHA-256: `8b8ef6a15f836b3c06eacb5023e12629bb23f2cdfc8d83328c9658e0db007ee1`. Compilation does not verify the crash fix. The two emulator jobs are running against that exact APK.
+
 ## Next decisions
 
 1. Verify that Story Mode and Freeplay stay on screen and start a song. Capture real screenshots for both screens, the first level, Voting Time, and the invisible lanes annotated on a gameplay screenshot. Report unavailable screenshots honestly.
