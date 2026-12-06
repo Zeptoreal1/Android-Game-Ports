@@ -86,7 +86,7 @@ jobs:
           set -euo pipefail
           mkdir -p qa
           APK=VS-Impostor-V4-Clean-Android-arm64.apk
-          PKG=io.vsimpostor.v4.clean11
+          PKG=io.vsimpostor.v4.clean12
           sha256sum -c SHA256.txt
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
           sdkmanager 'emulator' 'platform-tools' 'system-images;android-30;google_apis;x86_64'
@@ -181,7 +181,7 @@ jobs:
             sleep 4
             adb exec-out screencap -p >qa/05-freeplay-menu.png
             adb shell dumpsys activity activities >qa/freeplay-window.txt
-            grep -E '([mM]ResumedActivity|topResumedActivity).*io\.vsimpostor\.v4\.clean11' qa/freeplay-window.txt
+            grep -E '([mM]ResumedActivity|topResumedActivity).*io\.vsimpostor\.v4\.clean12' qa/freeplay-window.txt
             adb logcat -d >qa/freeplay-final.txt
             if grep -q 'Error compiling fragment shader' qa/freeplay-final.txt; then
               echo 'Game hit a shader compile failure'; exit 1
@@ -206,7 +206,7 @@ jobs:
             adb exec-out screencap -p >qa/07-level-attempt.png; exit 1;
           }
           adb shell dumpsys activity activities >qa/story-window.txt
-          grep -E '([mM]ResumedActivity|topResumedActivity).*io\.vsimpostor\.v4\.clean11' qa/story-window.txt
+          grep -E '([mM]ResumedActivity|topResumedActivity).*io\.vsimpostor\.v4\.clean12' qa/story-window.txt
           adb exec-out screencap -p >qa/07-gameplay.png
           sleep 3
           adb exec-out screencap -p >qa/08-gameplay.png

@@ -35,8 +35,17 @@ edit('Paths.hx',"trace('[v4-qa] png bytes ' + (exactPath == null ? 0 : sys.FileS
 # Never pass null into native Lua and keep the original stage scripts enabled.
 edit('FunkinLua.hx','\t\tlua = LuaL.newstate();',
      '\t\t#if android\n\t\ttrace("[v4-level] Lua state: " + script);\n\t\t#end\n\t\tlua = LuaL.newstate();\n\t\tif (lua == null) throw "Unable to create Lua state for " + script;')
-edit('FunkinLua.hx','var result = LuaL.loadstring(lua, BundledAssets.getText(script));',
-     'var contents = AndroidPackagedText.read(script);\n        if (contents == null) { Lua.close(lua); lua = null; throw "Missing original Lua script: " + script; }\n        trace("[v4-level] Lua read: " + script);\n        var result = LuaL.loadstring(lua, contents);')
+edit('FunkinLua.hx',
+     'var result = LuaL.loadstring(lua, BundledAssets.getText(script));\n\t\tif (result == 0) result = Lua.pcall(lua, 0, 0, 0);',
+     '''var path = AndroidPackagedText.resolveFile(script);
+        if (path == null) { Lua.close(lua); lua = null; throw "Missing original Lua script: " + script; }
+        trace("[v4-level] Lua compile original file: " + script);
+        var result = LuaL.loadfile(lua, path);
+        trace("[v4-level] Lua compile result " + result + ": " + script);
+        if (result == 0) {
+            result = Lua.pcall(lua, 0, 0, 0);
+            trace("[v4-level] Lua execution result " + result + ": " + script);
+        }''')
 edit('FunkinLua.hx',"set('songLength', FlxG.sound.music.length);","set('songLength', FlxG.sound.music == null ? 0 : FlxG.sound.music.length);")
 point('PlayState.hx','var stageData:StageFile = StageData.getStageFile(curStage);','load original stage metadata')
 point('PlayState.hx','defaultCamZoom = stageData.defaultZoom;','stage metadata valid')

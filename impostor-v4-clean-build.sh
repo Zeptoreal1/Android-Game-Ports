@@ -20,6 +20,25 @@ for spec in 'HaxeFoundation/hxcpp 4cff17a5a5e2076750f00a1bf74379a9f1ee57e9 hxcpp
  mkdir -p "$d/$lib"
  curl -fsSL --retry 2 "https://codeload.github.com/$repo/tar.gz/$pin" | tar -xz --strip-components=1 -C "$d/$lib"
 done
+# Cross-build a pinned LuaJIT interpreter from matching sources and headers.
+# Keep all original Lua and LuaJIT libraries; do not generate JIT machine code on Android.
+lua_rev=b82d612fe6d4d9901e63cb9fb9d7ddd201b03180
+lua_src="$d/luajit-src"
+git init -q "$lua_src"
+git -C "$lua_src" fetch --depth 1 https://github.com/LuaJIT/LuaJIT.git "$lua_rev"
+git -C "$lua_src" checkout --detach FETCH_HEAD
+test "$(git -C "$lua_src" rev-parse HEAD)" = "$lua_rev"
+ndk_bin="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+ndk_cc="$ndk_bin/aarch64-linux-android21-clang"
+make -C "$lua_src/src" -j4 BUILDMODE=static TARGET_SYS=Linux \
+  CROSS="$ndk_bin/aarch64-linux-android-" STATIC_CC="$ndk_cc" DYNAMIC_CC="$ndk_cc -fPIC" \
+  TARGET_CC="$ndk_cc" TARGET_LD="$ndk_cc" TARGET_AR="$ndk_bin/llvm-ar rcus" \
+  TARGET_STRIP="$ndk_bin/llvm-strip" TARGET_CFLAGS=-fPIC XCFLAGS=-DLUAJIT_DISABLE_JIT
+cp "$lua_src/src/libluajit.a" "$d/luajit/lib/lua/lib/Android/libluajit-64.a"
+cp "$lua_src/src/"{lua.h,luaconf.h,lauxlib.h,lualib.h,lua.hpp,luajit.h} "$d/luajit/lib/lua/src/"
+"$ndk_bin/llvm-readelf" -h "$lua_src/src/libluajit.a" >"$base/evidence/luajit-architecture.txt"
+grep -q 'AArch64' "$base/evidence/luajit-architecture.txt"
+echo "Android LuaJIT $lua_rev built as interpreter"
 (cd "$d/hxcpp/tools/hxcpp"; haxe compile.hxml)
 haxelib dev hxcpp "$d/hxcpp"; haxelib dev linc_luajit "$d/luajit"
 git init -q engine
@@ -217,11 +236,15 @@ def replace(file, old, new):
 Path('source/AndroidPackagedText.hx').write_text("""package;
 #if android
 class AndroidPackagedText {
-    public static function read(id:String):Null<String> {
+    public static function resolveFile(id:String):Null<String> {
         var path = lime.utils.Assets.getPath(id);
         if (path == null || !sys.FileSystem.exists(path))
             path = mobile.AndroidApkAssets.resolve(null, id);
-        if (path != null && sys.FileSystem.exists(path)) {
+        return path != null && sys.FileSystem.exists(path) ? path : null;
+    }
+    public static function read(id:String):Null<String> {
+        var path = resolveFile(id);
+        if (path != null) {
             var text = sys.io.File.getContent(path);
             if (text.length > 0) return text;
         }
@@ -268,7 +291,7 @@ from pathlib import Path
 p = Path('Project.xml')
 s = p.read_text()
 old = 'packageName="io.vsimpostor.v4.clean9" package="io.vsimpostor.v4.clean9"'
-new = 'packageName="io.vsimpostor.v4.clean11" package="io.vsimpostor.v4.clean11"'
+new = 'packageName="io.vsimpostor.v4.clean12" package="io.vsimpostor.v4.clean12"'
 assert s.count(old) == 1
 p.write_text(s.replace(old, new))
 PY
@@ -300,8 +323,8 @@ w="$RUNNER_TEMP/v4-package"; mkdir -p "$w"/{java,classes,dex}
 python3 - "$a/AndroidManifest.xml" "$w/AndroidManifest.xml" <<'PY'
 import sys,xml.etree.ElementTree as E
 ns='http://schemas.android.com/apk/res/android'; E.register_namespace('android',ns)
-doc=E.parse(sys.argv[1]); root=doc.getroot(); root.set('package','io.vsimpostor.v4.clean11')
-root.set('{'+ns+'}versionCode','11'); root.find('application').set('{'+ns+'}extractNativeLibs','true')
+doc=E.parse(sys.argv[1]); root=doc.getroot(); root.set('package','io.vsimpostor.v4.clean12')
+root.set('{'+ns+'}versionCode','12'); root.find('application').set('{'+ns+'}extractNativeLibs','true')
 doc.write(sys.argv[2],encoding='utf-8',xml_declaration=True)
 PY
 "$bt/aapt2" compile --dir "$a/res" -o "$w/resources.zip"
@@ -312,7 +335,7 @@ javac -encoding UTF-8 -source 8 -target 8 -classpath "$plat" -d "$w/classes" @"$
 jar --create --file "$w/classes.jar" -C "$w/classes" .
 "$bt/d8" --lib "$plat" --min-api 21 --output "$w/dex" "$w/classes.jar"
 for dex in "$w"/dex/classes*.dex; do "$bt/dexdump" "$dex"; done > "$w/dex-check.txt"
-grep -E "Class descriptor.*'Lio/vsimpostor/v4/clean11/MainActivity;'" "$w/dex-check.txt"
+grep -E "Class descriptor.*'Lio/vsimpostor/v4/clean12/MainActivity;'" "$w/dex-check.txt"
 python3 - "$a" "$w" "$d/libs" "$base" <<'PY'
 import sys,zipfile,hashlib,json
 from pathlib import Path
@@ -349,7 +372,7 @@ rm "$key" "$w/aligned.apk"; unset pass
 "$bt/apksigner" verify --verbose "$apk" | tee "$base/evidence/signature.txt"
 "$bt/zipalign" -c -P 16 4 "$apk"
 "$bt/aapt2" dump badging "$apk" >"$base/evidence/badging.txt"
-grep -F "package: name='io.vsimpostor.v4.clean11' versionCode='11'" "$base/evidence/badging.txt"
+grep -F "package: name='io.vsimpostor.v4.clean12' versionCode='12'" "$base/evidence/badging.txt"
 grep -F "native-code: 'arm64-v8a'" "$base/evidence/badging.txt"
 chmod 644 "$apk"
 (cd "$base/output"; sha256sum VS-Impostor-V4-Clean-Android-arm64.apk | tee SHA256.txt)
