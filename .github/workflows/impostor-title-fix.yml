@@ -60,7 +60,7 @@ jobs:
           set -euo pipefail
           d="$RUNNER_TEMP/imp-tools"; mkdir -p "$d"/{haxe,neko,libs}; cd "$d"
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-          sdkmanager 'ndk;27.2.12479018' 'build-tools;35.0.0' 'platforms;android-35'
+          sdkmanager 'ndk;27.2.12479018' 'build-tools;36.0.0' 'platforms;android-35'
           curl -fsSL --retry 2 https://github.com/HaxeFoundation/haxe/releases/download/4.3.7/haxe-4.3.7-linux64.tar.gz | tar -xz --strip-components=1 -C haxe
           curl -fsSL --retry 2 https://github.com/HaxeFoundation/neko/releases/download/v2-4-0/neko-2.4.0-linux64.tar.gz | tar -xz --strip-components=1 -C neko
           export PATH="$d/haxe:$d/neko:$PATH" LD_LIBRARY_PATH="$d/neko" NEKOPATH="$d/neko"
@@ -111,7 +111,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          BT="$ANDROID_HOME/build-tools/35.0.0"
+          BT="$ANDROID_HOME/build-tools/36.0.0"
           python3 - <<'PY'
           import io,os,struct,zipfile,shutil,hashlib
           base='inputs/'+os.environ['OLD']; lib='lib/arm64-v8a/libApplicationMain.so'
@@ -142,10 +142,6 @@ jobs:
                       inp=open('title.so','rb');entry.file_size=os.stat('title.so').st_size;entry.compress_type=zipfile.ZIP_STORED
                   elif n in ('AndroidManifest.xml','resources.arsc'): inp=io.BytesIO(metadata(a.read(n),n=='AndroidManifest.xml'))
                   else: inp=a.open(old)
-                  if entry.compress_type==zipfile.ZIP_STORED:
-                      al=16384 if n.startswith('lib/') and n.endswith('.so') else 4; pos=z.fp.tell()+30+len(n.encode())
-                      if pos%al:
-                          pad=(-(pos+4))%al;entry.extra=struct.pack('<HH',0xd935,pad)+bytes(pad)
                   with inp,z.open(entry,'w') as o: shutil.copyfileobj(inp,o,2**20)
           with zipfile.ZipFile(base) as a,zipfile.ZipFile('unsigned.apk') as b:
               assets=[n for n in a.namelist() if n.startswith('assets/') and not n.endswith('/')]
@@ -161,7 +157,7 @@ jobs:
           umask 077; key="$RUNNER_TEMP/private-v7.p12"; pass="$RUNNER_TEMP/private-v7.pass"
           openssl rand -hex 24 > "$pass"
           keytool -genkeypair -keystore "$key" -storetype PKCS12 -storepass:file "$pass" -alias titlefix -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=VS Impostor V4 Android Title Fix'
-          "$BT/apksigner" sign --ks "$key" --ks-pass "file:$pass" --ks-key-alias titlefix --v4-signing-enabled false --out "$NEW" aligned.apk
+          "$BT/apksigner" sign --ks "$key" --ks-pass "file:$pass" --ks-key-alias titlefix --v4-signing-enabled false --alignment-preserved false --lib-page-alignment 16384 --out "$NEW" aligned.apk
           rm "$key" "$pass" aligned.apk
           chmod 644 "$NEW"
           "$BT/apksigner" verify --verbose "$NEW" | tee ev/signature.txt
@@ -170,6 +166,14 @@ jobs:
           grep -F "package: name='$PKG' versionCode='7'" ev/badging.txt
           sha256sum "$NEW" | tee ev/APK-SHA256.txt
           echo signed=true >> "$GITHUB_OUTPUT"
+      - name: Keep compiled native library if packaging fails
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: impostor-v4-compiled-library
+          path: title.so
+          if-no-files-found: ignore
+          retention-days: 3
       - name: Save private evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
