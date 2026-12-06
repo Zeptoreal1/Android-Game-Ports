@@ -1,0 +1,242 @@
+name: Build and test Impostor V4 title fix
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: impostor-native-v7
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    env:
+      OLD: VS-Impostor-V4-Android-Tap-to-Skip-arm64.apk
+      NEW: VS-Impostor-V4-Android-Title-Fix-arm64.apk
+      PKG: io.vsimpostor.v4.taps7
+      TAG: impostor-v4-android-title-fix7
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Recover pinned source and original assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p ev inputs
+          gh release download impostor-v4-android-tap-skip6 --pattern "$OLD" --dir inputs
+          echo "f0e2bdd761852b3485f7ca579993222fb9781113d685307334b62770fa1382be  inputs/$OLD" | sha256sum -c -
+          gh release download impostor-v4-android-video-fix4 --pattern 'Impostor-V4-Android-Opening-Video-Source.zip' --dir inputs
+          gh release download impostor-v4-android-title-fix5 --pattern 'Impostor-V4-Android-Title-Handoff-Source.zip' --dir inputs
+          for f in inputs/*.zip; do unzip -oq "$f" -d inputs; done
+          git clone --filter=blob:none --no-checkout https://github.com/Clowfoe/IMPOSTOR-UPDATE.git engine
+          git -C engine sparse-checkout init --cone
+          git -C engine sparse-checkout set source art
+          git -C engine checkout --detach 56e5fed954e8b3688529338422484c7a6896fd0c
+          for p in impostor-v4-android.patch impostor-v4-warning-touch.patch inputs/video-fix/*.patch inputs/handoff-fix/*.patch; do git -C engine apply "$PWD/$p"; done
+          python3 - <<'PY'
+          import os,zipfile
+          from pathlib import Path
+          p=Path('engine/source/Paths.hx'); s=p.read_text()
+          a="var returnPath = 'assets/$library/$file';\n\t\treturn returnPath;"
+          b="var returnPath = 'assets/$library/$file';\n\t\t#if android\n\t\treturn '$library:$returnPath';\n\t\t#else\n\t\treturn returnPath;\n\t\t#end"
+          assert s.count(a)==1
+          s=s.replace(a,b)
+          a="\t\tlevelPath = getLibraryPathForce(file, currentLevel);\n\t\tif (OpenFlAssets.exists(levelPath, type))\n\t\t\treturn levelPath;"
+          b="\t\tif (currentLevel != null && currentLevel != '') {\n\t\t\tlevelPath = getLibraryPath(file, currentLevel);\n\t\t\tif (OpenFlAssets.exists(levelPath, type)) return levelPath;\n\t\t}"
+          assert s.count(a)==1
+          s=s.replace(a,b).replace('if(OpenFlAssets.exists(getPath(key, type)))','if(OpenFlAssets.exists(getPath(key, type, library), type))')
+          p.write_text(s)
+          p=Path('engine/Project.xml');p.write_text(p.read_text().replace('io.vsimpostor.v4.touch',os.environ['PKG']))
+          with zipfile.ZipFile(Path('inputs')/os.environ['OLD']) as z:
+              for name in z.namelist():
+                  if name.startswith('assets/assets/fonts/') and not name.endswith('/'):
+                      q=Path('engine')/name.removeprefix('assets/');q.parent.mkdir(parents=True,exist_ok=True);q.write_bytes(z.read(name))
+          for lib in ['preload','songs','shared','impostor','videos']:
+              q=Path('engine/assets')/lib/'build-stub.txt';q.parent.mkdir(parents=True,exist_ok=True);q.write_text('Build generator stub, replaced before compilation.')
+          PY
+      - name: Set up pinned Android compiler and Haxe dependencies
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/imp-tools"; mkdir -p "$d"/{haxe,neko,libs}; cd "$d"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          sdkmanager 'ndk;27.2.12479018' 'build-tools;35.0.0' 'platforms;android-35'
+          curl -fsSL --retry 2 https://github.com/HaxeFoundation/haxe/releases/download/4.3.7/haxe-4.3.7-linux64.tar.gz | tar -xz --strip-components=1 -C haxe
+          curl -fsSL --retry 2 https://github.com/HaxeFoundation/neko/releases/download/v2-4-0/neko-2.4.0-linux64.tar.gz | tar -xz --strip-components=1 -C neko
+          export PATH="$d/haxe:$d/neko:$PATH" LD_LIBRARY_PATH="$d/neko" NEKOPATH="$d/neko"
+          printf '%s\n' "$d/haxe" "$d/neko" >> "$GITHUB_PATH"
+          printf '%s\n' "LD_LIBRARY_PATH=$d/neko" "NEKOPATH=$d/neko" "ANDROID_SDK=$ANDROID_HOME" "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/27.2.12479018" 'ANDROID_SETUP=true' 'HXCPP_COMPILE_THREADS=4' 'HXCPP_EXIT_ON_ERROR=1' >> "$GITHUB_ENV"
+          haxelib setup "$d/libs"
+          for p in flixel/6.1.2 flixel-addons/4.0.1 flixel-ui/2.6.4 hscript/2.7.0 lime/8.1.3 openfl/9.5.0 hxvlc/2.3.4; do
+            curl -fsSL --retry 2 "https://lib.haxe.org/p/$p/download/" -o lib.zip
+            haxelib install lib.zip --skip-dependencies --quiet; rm lib.zip
+          done
+          git clone --filter=blob:none --no-checkout https://github.com/HaxeFoundation/hxcpp.git hxcpp
+          git -C hxcpp checkout --detach 4cff17a5a5e2076750f00a1bf74379a9f1ee57e9
+          (cd hxcpp/tools/hxcpp; haxe compile.hxml)
+          haxelib dev hxcpp "$d/hxcpp"
+          git clone --filter=blob:none --no-checkout https://github.com/superpowers04/linc_luajit.git luajit
+          git -C luajit checkout --detach daf0664aee99aa8b8d6bdd1eda993a1c3a399067
+          haxelib dev linc_luajit "$d/luajit"
+      - name: Compile and link ARM64
+        shell: bash
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$(printenv JAVA_HOME_17_X64 || printenv JAVA_HOME)"
+          cd engine; T=export/release/android
+          haxelib run lime update android -Dandroid_v4_arm64 -Dandroid_v4_video -Dandroid_v4_lua
+          python3 - "../inputs/$OLD" "$T/haxe/ManifestResources.hx" <<'PY'
+          import sys,zipfile,re,pathlib,json
+          p=pathlib.Path(sys.argv[2]);s=p.read_text()
+          r=re.compile(r'^\t\tAssets\.libraryPaths\["(videos|songs|shared|impostor|default)"\] = rootPath \+ "manifest/[^"]+";$',re.M)
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              def f(m):
+                  lib=m[1]; d=z.read(f'assets/manifest/{lib}.json').decode(); assert json.loads(d)['assets'] not in ('','ah')
+                  q=d.replace(chr(92),chr(92)*2).replace("'",chr(92)+"'").replace(chr(10),chr(92)+'n').replace(chr(13),chr(92)+'r').replace('$',chr(92)+'x24')
+                  return f"\t\tdata = '{q}';\n\t\tmanifest = AssetManifest.parse (data, rootPath);\n\t\tlibrary = AssetLibrary.fromManifest (manifest);\n\t\tAssets.registerLibrary (\"{lib}\", library);"
+              s,n=r.subn(f,s)
+          assert n==5,n
+          p.write_text(s)
+          PY
+          haxe "$T/haxe/release.hxml" -D android -D PLATFORM=android-21 -D HXCPP_ARM64 2>&1 | tee ../ev/haxe.txt
+          cd "$T/obj"
+          haxelib run hxcpp Build.xml -options "$PWD/Options.txt" -Dandroid -DPLATFORM=android-21 -DHXCPP_ARM64 2>&1 | tee "$GITHUB_WORKSPACE/ev/native-build.txt"
+          lib=$(find . -maxdepth 2 -name 'libApplicationMain-64.so' -print -quit)
+          readelf -h "$lib" | grep -F AArch64
+          "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded -o "$GITHUB_WORKSPACE/title.so" "$lib"
+          cd "$GITHUB_WORKSPACE"
+          rm -rf -- engine/export "$RUNNER_TEMP/imp-tools"
+      - name: Assemble, audit and sign side-by-side Android APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          python3 - <<'PY'
+          import io,os,struct,zipfile,shutil,hashlib
+          base='inputs/'+os.environ['OLD']; lib='lib/arm64-v8a/libApplicationMain.so'
+          def metadata(b, manifest):
+              for a,c in [('io.vsimpostor.v4.taps2',os.environ['PKG']),('0.2.7-touch6','0.2.7-touch7'),('VS Impostor: V4 (Touch Fix)','VS Impostor: V4 (Title Fix)')]:
+                  for enc in ['utf-8','utf-16le']: b=b.replace(a.encode(enc),c.encode(enc))
+              if manifest:
+                  t=struct.unpack_from('<H',b,2)[0]; ids=[]; found=[]
+                  while t<len(b):
+                      kind,h,n=struct.unpack_from('<HHI',b,t); assert n>=h>=8
+                      if kind==0x180: ids=list(struct.unpack_from('<'+'I'*((n-h)//4),b,t+h))
+                      if kind==0x102:
+                          x=t+h; off,stride,count=struct.unpack_from('<HHH',b,x+8)
+                          for j in range(count):
+                              p=x+off+j*stride; i=struct.unpack_from('<I',b,p+4)[0]
+                              if i<len(ids) and ids[i]==0x0101021b: found.append(p)
+                      t+=n
+                  assert len(found)==1
+                  p=found[0]+16;assert struct.unpack_from('<I',b,p)[0]==6
+                  b=b[:p]+struct.pack('<I',7)+b[p+4:]
+              return b
+          with zipfile.ZipFile(base) as a,zipfile.ZipFile('unsigned.apk','w',compresslevel=3,allowZip64=False) as z:
+              for old in a.infolist():
+                  n=old.filename
+                  if old.is_dir() or n.startswith('META-INF/'): continue
+                  entry=zipfile.ZipInfo(n);entry.compress_type=old.compress_type;entry.file_size=old.file_size
+                  if n==lib:
+                      inp=open('title.so','rb');entry.file_size=os.stat('title.so').st_size;entry.compress_type=zipfile.ZIP_STORED
+                  elif n in ('AndroidManifest.xml','resources.arsc'): inp=io.BytesIO(metadata(a.read(n),n=='AndroidManifest.xml'))
+                  else: inp=a.open(old)
+                  if entry.compress_type==zipfile.ZIP_STORED:
+                      al=16384 if n.startswith('lib/') and n.endswith('.so') else 4; pos=z.fp.tell()+30+len(n.encode())
+                      if pos%al:
+                          pad=(-(pos+4))%al;entry.extra=struct.pack('<HH',0xd935,pad)+bytes(pad)
+                  with inp,z.open(entry,'w') as o: shutil.copyfileobj(inp,o,2**20)
+          with zipfile.ZipFile(base) as a,zipfile.ZipFile('unsigned.apk') as b:
+              assets=[n for n in a.namelist() if n.startswith('assets/') and not n.endswith('/')]
+              assert len(assets)==sum(n.startswith('assets/') for n in b.namelist())
+              for n in assets:
+                  with a.open(n) as x,b.open(n) as y: assert hashlib.file_digest(x,'sha256').digest()==hashlib.file_digest(y,'sha256').digest(),n
+              print(len(assets),'original assets verified')
+          PY
+          rm "inputs/$OLD"
+          umask 077; key="$RUNNER_TEMP/private-v7.p12"; pass="$RUNNER_TEMP/private-v7.pass"
+          openssl rand -hex 24 > "$pass"
+          keytool -genkeypair -keystore "$key" -storetype PKCS12 -storepass:file "$pass" -alias titlefix -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=VS Impostor V4 Android Title Fix'
+          "$BT/apksigner" sign --ks "$key" --ks-pass "file:$pass" --ks-key-alias titlefix --v4-signing-enabled false --out "$NEW" unsigned.apk
+          rm "$key" "$pass" unsigned.apk
+          chmod 644 "$NEW"
+          "$BT/apksigner" verify --verbose "$NEW" | tee ev/signature.txt
+          "$BT/zipalign" -c -P 16 4 "$NEW"
+          "$BT/aapt2" dump badging "$NEW" >ev/badging.txt
+          grep -F "package: name='$PKG' versionCode='7'" ev/badging.txt
+          sha256sum "$NEW" | tee ev/APK-SHA256.txt
+      - name: Install and play the original intro in Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          sdkmanager 'emulator' 'platform-tools' 'system-images;android-30;google_apis;x86_64'
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/port-avds"
+          mkdir -p "$ANDROID_AVD_HOME/port-qa.avd"
+          printf 'path=%s\ntarget=android-30\navd.ini.encoding=UTF-8\n' "$ANDROID_AVD_HOME/port-qa.avd" > "$ANDROID_AVD_HOME/port-qa.ini"
+          cat > "$ANDROID_AVD_HOME/port-qa.avd/config.ini" <<AVD
+          AvdId=port-qa
+          target=android-30
+          abi.type=x86_64
+          hw.cpu.arch=x86_64
+          image.sysdir.1=$ANDROID_HOME/system-images/android-30/google_apis/x86_64/
+          tag.id=google_apis
+          tag.display=Google APIs
+          hw.ramSize=2048
+          hw.cpu.ncore=2
+          hw.lcd.width=960
+          hw.lcd.height=540
+          hw.lcd.density=160
+          hw.initialOrientation=landscape
+          hw.keyboard=yes
+          hw.gpu.enabled=yes
+          disk.dataPartition.size=8G
+          fastboot.forceColdBoot=yes
+          AVD
+          collect() { timeout 10 adb logcat -b crash -d >ev/crash.txt || true; timeout 10 adb logcat -b all -d >ev/logcat.txt || true; }
+          trap collect EXIT
+          truncate -s 8G "$RUNNER_TEMP/qa-data.img"
+          "$ANDROID_HOME/emulator/bin64/mkfs.ext4" -q -F -m 0 -L data "$RUNNER_TEMP/qa-data.img"
+          emulator -avd port-qa -accel on -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -data "$RUNNER_TEMP/qa-data.img" -no-boot-anim >ev/emulator.txt 2>&1 &
+          timeout 150 adb wait-for-device
+          for i in $(seq 1 60); do if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi; sleep 3; done
+          [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
+          adb shell svc wifi disable || true
+          adb shell svc data disable || true
+          adb shell input keyevent 82
+          adb install --streaming "$NEW"
+          adb logcat -c
+          adb shell am start -W -n "$PKG/io.vsimpostor.v4.touch.MainActivity"
+          sleep 12
+          adb exec-out screencap -p >ev/01-warning.png
+          adb shell input touchscreen swipe 480 310 480 310 350
+          sleep 2
+          adb exec-out screencap -p >ev/02-intro.png
+          if cmp -s ev/01-warning.png ev/02-intro.png; then
+            adb shell input touchscreen swipe 480 270 480 270 350
+            sleep 2; adb exec-out screencap -p >ev/02-intro.png
+          fi
+          if cmp -s ev/01-warning.png ev/02-intro.png; then adb shell input keyboard keyevent KEYCODE_ENTER; fi
+          sleep 5; adb exec-out screencap -p >ev/03-during-intro.png
+          sleep 20; adb exec-out screencap -p >ev/04-after-intro.png
+          adb shell dumpsys activity activities >ev/foreground.txt
+          adb logcat -b all -d >ev/validation.txt
+          grep 'MediaPlayerNative.*info/warning (3, 0)' ev/validation.txt
+          grep -F "$PKG/io.vsimpostor.v4.touch.MainActivity" ev/foreground.txt | grep mResumedActivity
+          adb shell pidof "$PKG"
+          if cmp -s ev/01-warning.png ev/04-after-intro.png || grep -Ei 'menuBooba.*returning null|Fatal signal.*SDLThread' ev/validation.txt; then exit 1; fi
+          test "$(stat -c%s ev/04-after-intro.png)" -gt 16000
+      - name: Save private evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: impostor-v4-title-fix-evidence
+          path: ev/
+          retention-days: 5
+      - name: Publish verified APK to the same private repo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh repo view --json visibility -q .visibility)" = PRIVATE
+          gh release create "$TAG" "$NEW" ev/APK-SHA256.txt --target "$GITHUB_SHA" --prerelease --title 'VS Impostor V4 for Android (Title Fix)' --notes 'Separate ARM64 install. Keeps the original opening with tap-to-skip. Passed the Android emulator intro smoke test. Samsung hardware has not been tested. Leave the old app installed to keep its data.'
