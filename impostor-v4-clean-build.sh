@@ -201,6 +201,10 @@ print('Verified original warning rendering code and 2117 upstream assets.')
 PY
 bash tests/check-mobile-lanes.sh | tee "$base/evidence/touch.txt"
 bash tests/stage-vslice-note-art.sh | tee "$base/evidence/notes.txt"
+python3 -m venv --system-site-packages "$d/menu-pack-venv"
+"$d/menu-pack-venv/bin/python" -m pip install --disable-pip-version-check 'Pillow==11.3.0'
+"$d/menu-pack-venv/bin/python" "$base/prepare-menu-atlases.py" assets/impostor/images | tee "$base/evidence/menu-atlases.txt"
+python3 "$base/apply-menu-repair.py" .
 rm -rf .git
 T=export/release/android
 haxelib run lime update android -Dandroid_v4_arm64 -Dandroid_v4_video -Dandroid_v4_lua 2>&1 | tee "$base/evidence/lime.txt"
@@ -229,8 +233,8 @@ w="$RUNNER_TEMP/v4-package"; mkdir -p "$w"/{java,classes,dex}
 python3 - "$a/AndroidManifest.xml" "$w/AndroidManifest.xml" <<'PY'
 import sys,xml.etree.ElementTree as E
 ns='http://schemas.android.com/apk/res/android'; E.register_namespace('android',ns)
-doc=E.parse(sys.argv[1]); root=doc.getroot(); root.set('package','io.vsimpostor.v4.clean9')
-root.set('{'+ns+'}versionCode','9'); root.find('application').set('{'+ns+'}extractNativeLibs','true')
+doc=E.parse(sys.argv[1]); root=doc.getroot(); root.set('package','io.vsimpostor.v4.clean10')
+root.set('{'+ns+'}versionCode','10'); root.find('application').set('{'+ns+'}extractNativeLibs','true')
 doc.write(sys.argv[2],encoding='utf-8',xml_declaration=True)
 PY
 "$bt/aapt2" compile --dir "$a/res" -o "$w/resources.zip"
@@ -276,7 +280,7 @@ rm "$key" "$w/aligned.apk"; unset pass
 "$bt/apksigner" verify --verbose "$apk" | tee "$base/evidence/signature.txt"
 "$bt/zipalign" -c -P 16 4 "$apk"
 "$bt/aapt2" dump badging "$apk" >"$base/evidence/badging.txt"
-grep -F "package: name='io.vsimpostor.v4.clean9' versionCode='9'" "$base/evidence/badging.txt"
+grep -F "package: name='io.vsimpostor.v4.clean10' versionCode='10'" "$base/evidence/badging.txt"
 grep -F "native-code: 'arm64-v8a'" "$base/evidence/badging.txt"
 chmod 644 "$apk"
 (cd "$base/output"; sha256sum VS-Impostor-V4-Clean-Android-arm64.apk | tee SHA256.txt)
