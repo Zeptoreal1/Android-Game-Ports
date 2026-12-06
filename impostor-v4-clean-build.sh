@@ -67,9 +67,13 @@ a='''				var bitmap = #if sys (FileSystem.exists(path) ? BitmapData.fromFile(pat
 b='''				#if android
 				var titleAsset = key.indexOf('menuBooba/') == 0;
 				if (titleAsset) trace('[v4-qa] read original packed graphic ' + path);
-				var raw = titleAsset ? OpenFlAssets.getBytes(path) : null;
-				if (titleAsset) trace('[v4-qa] png bytes ' + (raw == null ? 0 : raw.length));
-				var bitmap = raw != null ? BitmapData.fromBytes(raw) : OpenFlAssets.getBitmapData(path);
+				var exactPath:String = null;
+                if (titleAsset) {
+                    final id = path.indexOf(':') < 0 ? path : path.substr(path.indexOf(':') + 1);
+                    exactPath = mobile.AndroidApkAssets.resolve(null, id);
+                    trace('[v4-qa] png bytes ' + (exactPath == null ? 0 : sys.FileSystem.stat(exactPath).size));
+                }
+                var bitmap = exactPath != null ? BitmapData.fromFile(exactPath) : OpenFlAssets.getBitmapData(path);
 				if (bitmap == null) throw 'Original Android graphic not decoded: ' + path;
 				if (titleAsset) trace('[v4-qa] bitmap ' + bitmap.width + 'x' + bitmap.height);
 				final newGraphic = FlxGraphic.fromBitmapData(bitmap, !titleAsset, titleAsset ? path : key, false);
@@ -81,6 +85,100 @@ assert s.count(a)==1,'original graphic load block'
 p.write_text(s.replace(a,b,1))
 p=Path('source/MainMenuState.hx'); s=p.read_text()
 s=s.replace('if (FlxG.sound.music.volume < 0.8)','if (FlxG.sound.music != null && FlxG.sound.music.volume < 0.8)',1)
+p.write_text(s)
+PY
+mkdir -p source/mobile
+cat > source/mobile/AndroidApkAssets.hx <<'HAXE'
+package mobile;
+#if android
+import lime.system.JNI;
+class AndroidApkAssets {
+    static var getContext:Dynamic;
+    static var stage:Dynamic;
+    static var cache:Map<String,String> = new Map();
+    public static function resolve(path:String, id:String):String {
+        if (path != null && (path.indexOf("://") >= 0 || (StringTools.startsWith(path, "/") && sys.FileSystem.exists(path)))) return path;
+        final key = (path == null ? "" : path) + "|" + id;
+        if (cache.exists(key)) return cache.get(key);
+        var result = path;
+        try {
+            if (getContext == null) getContext = JNI.createStaticMethod("org/libsdl/app/SDL", "getContext", "()Landroid/content/Context;", false, true);
+            if (stage == null) stage = JNI.createStaticMethod("io/vsimpostor/mobile/OriginalApkAssets", "stage", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", false, true);
+            if (getContext == null || stage == null) return path;
+            final context = getContext();
+            if (context == null) return path;
+            final staged:String = stage(context, path, id);
+            if (staged != null) result = staged;
+        } catch (e:Dynamic) {
+            if (id != null && id.indexOf("menuBooba/") >= 0) trace('[v4-qa] Android asset bridge: ' + e);
+            return path;
+        }
+        if (id != null && id.indexOf("menuBooba/") >= 0) trace('[v4-qa] Android asset ' + id + ' staged=' + (result != path));
+        cache.set(key, result);
+        return result;
+    }
+}
+#end
+HAXE
+cat > "$d/OriginalApkAssets.java" <<'JAVA'
+package io.vsimpostor.mobile;
+import android.content.Context;
+import android.util.Log;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.IOException;
+import java.util.LinkedHashSet;
+
+public final class OriginalApkAssets {
+    private OriginalApkAssets() {}
+    private static void add(LinkedHashSet<String> paths, String name) {
+        if (name == null) return;
+        final int colon = name.indexOf(':');
+        if (colon >= 0) name = name.substring(colon + 1);
+        while (name.startsWith("./")) name = name.substring(2);
+        if (name.isEmpty() || name.startsWith("/") || name.contains("..") || name.contains("\\") || name.contains("?")) return;
+        paths.add(name);
+        if (name.startsWith("assets/assets/")) paths.add(name.substring("assets/".length()));
+    }
+    public static synchronized String stage(Context context, String manifestPath, String assetId) {
+        if (context == null) return null;
+        final LinkedHashSet<String> candidates = new LinkedHashSet<>();
+        add(candidates, manifestPath);
+        add(candidates, assetId);
+        final File root = new File(context.getCacheDir(), "v4-original-" + new File(context.getApplicationInfo().sourceDir).lastModified());
+        for (String path : candidates) {
+            final File out = new File(root, path);
+            if (out.isFile() && out.length() > 0) return out.getAbsolutePath();
+            try (InputStream in = context.getAssets().open(path)) {
+                final File dir = out.getParentFile();
+                if (!dir.isDirectory() && !dir.mkdirs()) continue;
+                final File tmp = File.createTempFile("asset-", ".part", dir);
+                try {
+                    try (FileOutputStream copy = new FileOutputStream(tmp)) {
+                        byte[] buf = new byte[32768];
+                        int n;
+                        while ((n = in.read(buf)) != -1) copy.write(buf, 0, n);
+                    }
+                    if (tmp.length() > 0 && tmp.renameTo(out)) return out.getAbsolutePath();
+                } finally {
+                    if (tmp.exists()) tmp.delete();
+                }
+            } catch (IOException e) {
+                if (path.contains("menuBooba/")) Log.d("OriginalApkAssets", "Asset read failed: " + path, e);
+            }
+        }
+        return null;
+    }
+}
+JAVA
+python3 - "$d/libs/lime/8,1,3/src/lime/utils/AssetLibrary.hx" <<'PY'
+import pathlib,sys
+p=pathlib.Path(sys.argv[1]); s=p.read_text()
+a='return paths.get(id);'; b='return pathGroups.get(id)[0];'
+assert s.count(a)==1 and s.count(b)==1
+s=s.replace(a,'return #if android mobile.AndroidApkAssets.resolve(paths.get(id), id) #else paths.get(id) #end;')
+s=s.replace(b,'return #if android mobile.AndroidApkAssets.resolve(pathGroups.get(id)[0], id) #else pathGroups.get(id)[0] #end;')
 p.write_text(s)
 PY
 python3 - "$base/evidence/original-assets.json" <<'PY'
@@ -138,7 +236,7 @@ PY
 "$bt/aapt2" compile --dir "$a/res" -o "$w/resources.zip"
 "$bt/aapt2" link -I "$plat" --manifest "$w/AndroidManifest.xml" --min-sdk-version 21 --target-sdk-version 30 --java "$w/java" -o "$w/unsigned.apk" "$w/resources.zip"
 find "$a/java" "$T/bin/deps/extension-api/src/main/java" "$w/java" -type f -name '*.java' -print > "$w/sources.txt"
-echo "$base/OpeningVideo.java" >>"$w/sources.txt"
+printf '%s\n' "$base/OpeningVideo.java" "$d/OriginalApkAssets.java" >>"$w/sources.txt"
 javac -encoding UTF-8 -source 8 -target 8 -classpath "$plat" -d "$w/classes" @"$w/sources.txt"
 jar --create --file "$w/classes.jar" -C "$w/classes" .
 "$bt/d8" --lib "$plat" --min-api 21 --output "$w/dex" "$w/classes.jar"
@@ -158,7 +256,7 @@ with zipfile.ZipFile(w/'unsigned.apk','a',compresslevel=4,allowZip64=False) as z
    rel=Path(dest.removeprefix('assets/assets/')); f=next((q for q in (Path('assets')/rel,Path('assets/preload')/rel) if q.is_file()),p)
   z.write(f,dest,zipfile.ZIP_STORED if f.suffix.lower() in ('.mp4','.ogg','.png','.jpg','.mp3','.webp') else zipfile.ZIP_DEFLATED)
  for n,digest in json.loads((base/'evidence/original-assets.json').read_text()).items():
-  if not n.endswith(('.mp4','.lua')):continue
+  if not (n.endswith(('.mp4','.lua')) or '/menuBooba/' in n):continue
   name='assets/'+n.replace('assets/preload/','assets/',1); info=z.getinfo(name)
   h=hashlib.sha1(f'blob {info.file_size}\0'.encode())
   with z.open(name) as f:
