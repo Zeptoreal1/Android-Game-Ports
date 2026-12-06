@@ -205,6 +205,16 @@ python3 -m venv --system-site-packages "$d/menu-pack-venv"
 "$d/menu-pack-venv/bin/python" -m pip install --disable-pip-version-check 'Pillow==11.3.0'
 "$d/menu-pack-venv/bin/python" "$base/prepare-menu-atlases.py" assets/impostor/images | tee "$base/evidence/menu-atlases.txt"
 python3 "$base/apply-menu-repair.py" .
+# Keep the generated Java package and the Android application ID identical.
+python3 - <<'PY'
+from pathlib import Path
+p = Path('Project.xml')
+s = p.read_text()
+old = 'packageName="io.vsimpostor.v4.clean9" package="io.vsimpostor.v4.clean9"'
+new = 'packageName="io.vsimpostor.v4.clean10" package="io.vsimpostor.v4.clean10"'
+assert s.count(old) == 1
+p.write_text(s.replace(old, new))
+PY
 rm -rf .git
 T=export/release/android
 haxelib run lime update android -Dandroid_v4_arm64 -Dandroid_v4_video -Dandroid_v4_lua 2>&1 | tee "$base/evidence/lime.txt"
@@ -244,6 +254,8 @@ printf '%s\n' "$base/OpeningVideo.java" "$d/OriginalApkAssets.java" >>"$w/source
 javac -encoding UTF-8 -source 8 -target 8 -classpath "$plat" -d "$w/classes" @"$w/sources.txt"
 jar --create --file "$w/classes.jar" -C "$w/classes" .
 "$bt/d8" --lib "$plat" --min-api 21 --output "$w/dex" "$w/classes.jar"
+for dex in "$w"/dex/classes*.dex; do "$bt/dexdump" "$dex"; done > "$w/dex-check.txt"
+grep -E "Class descriptor.*'Lio/vsimpostor/v4/clean10/MainActivity;'" "$w/dex-check.txt"
 python3 - "$a" "$w" "$d/libs" "$base" <<'PY'
 import sys,zipfile,hashlib,json
 from pathlib import Path
