@@ -56,12 +56,12 @@ jobs:
           hw.initialOrientation=landscape
           hw.keyboard=yes
           hw.gpu.enabled=yes
-          disk.dataPartition.size=4G
+          disk.dataPartition.size=8G
           fastboot.forceColdBoot=yes
           AVD
           emulator -list-avds | grep -Fx port-qa
           df -h .
-          truncate -s 4G "$RUNNER_TEMP/port-qa-data.img"
+          truncate -s 8G "$RUNNER_TEMP/port-qa-data.img"
           "$ANDROID_HOME/emulator/bin64/mkfs.ext4" -q -F -m 0 -L data "$RUNNER_TEMP/port-qa-data.img"
           emulator -avd port-qa -accel on -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -data "$RUNNER_TEMP/port-qa-data.img" -no-boot-anim >qa-evidence/emulator.txt 2>&1 &
           emulator_pid=$!
@@ -77,6 +77,8 @@ jobs:
           done
           [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
           adb shell getprop ro.product.cpu.abilist | tee qa-evidence/abis.txt
+          adb shell svc wifi disable || true
+          adb shell svc data disable || true
           adb shell df -h /data
           adb shell settings put global window_animation_scale 0
           adb shell settings put global transition_animation_scale 0
