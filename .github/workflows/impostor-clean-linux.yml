@@ -169,16 +169,18 @@ jobs:
             adb exec-out screencap -p >qa/03-after-video.png; exit 1;
           }
           sleep 10
-          tap 480 465
-          sleep 9
           adb exec-out screencap -p >qa/03-title-screen.png
-          tap 480 465
+          # The title accepts taps anywhere; avoid tapping over real menu buttons.
+          tap 480 80
+          sleep 14
+          adb logcat -b all -d >qa/menu-precheck.txt
+          if ! grep -Fq '[v4-qa] main menu constructed' qa/menu-precheck.txt; then tap 480 80; fi
           wait_for_game '[v4-qa] main menu constructed' qa/menu.txt 20 || {
             adb exec-out screencap -p >qa/04-menu-attempt.png; exit 1;
           }
           sleep 8
           adb exec-out screencap -p >qa/04-main-menu.png
-          tap 367 386
+          tap 345 380
           sleep 15
           adb exec-out screencap -p >qa/05-story-menu.png
           adb shell input touchscreen swipe 390 280 570 280 420
