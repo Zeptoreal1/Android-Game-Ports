@@ -261,13 +261,14 @@ replace('RimlightShader.hx', '\t\tshader.bounds.value = [refSprite.frame.uv.left
         shader.pixelSize.value = [1 / parent.width, 1 / parent.height];
         shader.bounds.value = [refSprite.frame.uv.left""")
 PY
+python3 "$base/apply-level-mobile-repair.py" .
 # Keep the generated Java package and the Android application ID identical.
 python3 - <<'PY'
 from pathlib import Path
 p = Path('Project.xml')
 s = p.read_text()
 old = 'packageName="io.vsimpostor.v4.clean9" package="io.vsimpostor.v4.clean9"'
-new = 'packageName="io.vsimpostor.v4.clean10" package="io.vsimpostor.v4.clean10"'
+new = 'packageName="io.vsimpostor.v4.clean11" package="io.vsimpostor.v4.clean11"'
 assert s.count(old) == 1
 p.write_text(s.replace(old, new))
 PY
@@ -299,8 +300,8 @@ w="$RUNNER_TEMP/v4-package"; mkdir -p "$w"/{java,classes,dex}
 python3 - "$a/AndroidManifest.xml" "$w/AndroidManifest.xml" <<'PY'
 import sys,xml.etree.ElementTree as E
 ns='http://schemas.android.com/apk/res/android'; E.register_namespace('android',ns)
-doc=E.parse(sys.argv[1]); root=doc.getroot(); root.set('package','io.vsimpostor.v4.clean10')
-root.set('{'+ns+'}versionCode','10'); root.find('application').set('{'+ns+'}extractNativeLibs','true')
+doc=E.parse(sys.argv[1]); root=doc.getroot(); root.set('package','io.vsimpostor.v4.clean11')
+root.set('{'+ns+'}versionCode','11'); root.find('application').set('{'+ns+'}extractNativeLibs','true')
 doc.write(sys.argv[2],encoding='utf-8',xml_declaration=True)
 PY
 "$bt/aapt2" compile --dir "$a/res" -o "$w/resources.zip"
@@ -311,7 +312,7 @@ javac -encoding UTF-8 -source 8 -target 8 -classpath "$plat" -d "$w/classes" @"$
 jar --create --file "$w/classes.jar" -C "$w/classes" .
 "$bt/d8" --lib "$plat" --min-api 21 --output "$w/dex" "$w/classes.jar"
 for dex in "$w"/dex/classes*.dex; do "$bt/dexdump" "$dex"; done > "$w/dex-check.txt"
-grep -E "Class descriptor.*'Lio/vsimpostor/v4/clean10/MainActivity;'" "$w/dex-check.txt"
+grep -E "Class descriptor.*'Lio/vsimpostor/v4/clean11/MainActivity;'" "$w/dex-check.txt"
 python3 - "$a" "$w" "$d/libs" "$base" <<'PY'
 import sys,zipfile,hashlib,json
 from pathlib import Path
@@ -348,7 +349,7 @@ rm "$key" "$w/aligned.apk"; unset pass
 "$bt/apksigner" verify --verbose "$apk" | tee "$base/evidence/signature.txt"
 "$bt/zipalign" -c -P 16 4 "$apk"
 "$bt/aapt2" dump badging "$apk" >"$base/evidence/badging.txt"
-grep -F "package: name='io.vsimpostor.v4.clean10' versionCode='10'" "$base/evidence/badging.txt"
+grep -F "package: name='io.vsimpostor.v4.clean11' versionCode='11'" "$base/evidence/badging.txt"
 grep -F "native-code: 'arm64-v8a'" "$base/evidence/badging.txt"
 chmod 644 "$apk"
 (cd "$base/output"; sha256sum VS-Impostor-V4-Clean-Android-arm64.apk | tee SHA256.txt)

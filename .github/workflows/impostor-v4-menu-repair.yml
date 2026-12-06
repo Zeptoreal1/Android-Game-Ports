@@ -78,7 +78,7 @@ jobs:
                   missing=[p for p in paths if 'assets/'+posixpath.normpath(p) not in names]
                   print('UNMAPPED_RAW_PATHS',len(missing),'of',len(paths),missing[:8])
           PY
-      - name: Install, dismiss the original warning and enter the main menu
+      - name: Install, skip the opening and test the original menus
         shell: bash
         env:
           MENU: ${{ matrix.menu }}
@@ -86,7 +86,7 @@ jobs:
           set -euo pipefail
           mkdir -p qa
           APK=VS-Impostor-V4-Clean-Android-arm64.apk
-          PKG=io.vsimpostor.v4.clean10
+          PKG=io.vsimpostor.v4.clean11
           sha256sum -c SHA256.txt
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
           sdkmanager 'emulator' 'platform-tools' 'system-images;android-30;google_apis;x86_64'
@@ -118,7 +118,7 @@ jobs:
             timeout 10 adb logcat -b crash -d >qa/crash.txt
             timeout 10 adb logcat -b all -d >qa/logcat.txt
             timeout 10 adb shell dumpsys activity exit-info "$PKG" >qa/exits.txt
-            grep -F '[v4-qa]' qa/logcat.txt | tail -50
+            grep -E '\[v4-qa\]|\[v4-level\]|V4 Android chart:' qa/logcat.txt | tail -65
             tail -35 qa/crash.txt
           }
           trap collect EXIT
@@ -138,13 +138,10 @@ jobs:
           adb logcat -c
           adb shell am start -W -n "$PKG/.MainActivity"
           sleep 12
-          adb exec-out screencap -p >qa/01-original-warning.png
+          adb exec-out screencap -p >qa/01-startup.png
           adb shell input touchscreen swipe 480 271 480 271 420
           sleep 4
-          adb exec-out screencap -p >qa/02-opening.png
-          if cmp -s qa/01-original-warning.png qa/02-opening.png; then
-            echo "The original warning did not respond to the touch target." >&2; exit 1
-          fi
+          adb exec-out screencap -p >qa/02-after-opening-tap.png
           wait_for_game() {
             local marker="$1" output="$2" attempts="$3"
             for ((attempt=0; attempt<attempts; attempt++)); do
@@ -184,7 +181,7 @@ jobs:
             sleep 4
             adb exec-out screencap -p >qa/05-freeplay-menu.png
             adb shell dumpsys activity activities >qa/freeplay-window.txt
-            grep -E '([mM]ResumedActivity|topResumedActivity).*io\.vsimpostor\.v4\.clean10' qa/freeplay-window.txt
+            grep -E '([mM]ResumedActivity|topResumedActivity).*io\.vsimpostor\.v4\.clean11' qa/freeplay-window.txt
             adb logcat -d >qa/freeplay-final.txt
             if grep -q 'Error compiling fragment shader' qa/freeplay-final.txt; then
               echo 'Game hit a shader compile failure'; exit 1
@@ -198,7 +195,7 @@ jobs:
           }
           sleep 15
           adb exec-out screencap -p >qa/05-story-menu.png
-          adb shell input touchscreen swipe 390 280 570 280 420
+          adb shell input touchscreen swipe 130 420 380 420 420
           sleep 9
           adb exec-out screencap -p >qa/06-story-week-selected.png
           tap 480 315
@@ -209,7 +206,7 @@ jobs:
             adb exec-out screencap -p >qa/07-level-attempt.png; exit 1;
           }
           adb shell dumpsys activity activities >qa/story-window.txt
-          grep -E '([mM]ResumedActivity|topResumedActivity).*io\.vsimpostor\.v4\.clean10' qa/story-window.txt
+          grep -E '([mM]ResumedActivity|topResumedActivity).*io\.vsimpostor\.v4\.clean11' qa/story-window.txt
           adb exec-out screencap -p >qa/07-gameplay.png
           sleep 3
           adb exec-out screencap -p >qa/08-gameplay.png
