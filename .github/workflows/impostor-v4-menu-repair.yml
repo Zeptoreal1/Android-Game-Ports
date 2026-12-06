@@ -183,6 +183,12 @@ jobs:
             }
             sleep 4
             adb exec-out screencap -p >qa/05-freeplay-menu.png
+            adb shell dumpsys activity activities >qa/freeplay-window.txt
+            grep -E '([mM]ResumedActivity|topResumedActivity).*io\.vsimpostor\.v4\.clean10' qa/freeplay-window.txt
+            adb logcat -d >qa/freeplay-final.txt
+            if grep -q 'Error compiling fragment shader' qa/freeplay-final.txt; then
+              echo 'Game hit a shader compile failure'; exit 1
+            fi
             adb shell pidof "$PKG"
             exit 0
           fi
@@ -202,6 +208,8 @@ jobs:
           wait_for_game '[v4-qa] song started:' qa/level.txt 20 || {
             adb exec-out screencap -p >qa/07-level-attempt.png; exit 1;
           }
+          adb shell dumpsys activity activities >qa/story-window.txt
+          grep -E '([mM]ResumedActivity|topResumedActivity).*io\.vsimpostor\.v4\.clean10' qa/story-window.txt
           adb exec-out screencap -p >qa/07-gameplay.png
           sleep 3
           adb exec-out screencap -p >qa/08-gameplay.png

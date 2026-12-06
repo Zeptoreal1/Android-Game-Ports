@@ -205,6 +205,62 @@ python3 -m venv --system-site-packages "$d/menu-pack-venv"
 "$d/menu-pack-venv/bin/python" -m pip install --disable-pip-version-check 'Pillow==11.3.0'
 "$d/menu-pack-venv/bin/python" "$base/prepare-menu-atlases.py" assets/impostor/images | tee "$base/evidence/menu-atlases.txt"
 python3 "$base/apply-menu-repair.py" .
+python3 - <<'PY'
+from pathlib import Path
+
+def replace(file, old, new):
+    p = Path("source") / file
+    s = p.read_text()
+    assert s.count(old) == 1, (file, old)
+    p.write_text(s.replace(old, new))
+
+Path('source/AndroidPackagedText.hx').write_text("""package;
+#if android
+class AndroidPackagedText {
+    public static function read(id:String):Null<String> {
+        var path = lime.utils.Assets.getPath(id);
+        if (path == null || !sys.FileSystem.exists(path))
+            path = mobile.AndroidApkAssets.resolve(null, id);
+        if (path != null && sys.FileSystem.exists(path)) {
+            var text = sys.io.File.getContent(path);
+            if (text.length > 0) return text;
+        }
+        return null;
+    }
+}
+#end
+""")
+
+replace('CoolUtil.hx',
+    "\t\t#if sys\n\t\tif(FileSystem.exists(path)) daList = File.getContent(path).trim().split('\\n');",
+    "\t\t#if android\n\t\tvar packaged = AndroidPackagedText.read(path);\n\t\tif (packaged != null) daList = packaged.trim().split('\\n');\n\t\t#elseif sys\n\t\tif(FileSystem.exists(path)) daList = File.getContent(path).trim().split('\\n');")
+replace('WeekData.hx',
+    '\t\tvar rawJson:String = null;\n\t\t#if MODS_ALLOWED',
+    '\t\tvar rawJson:String = null;\n\t\t#if android\n\t\trawJson = AndroidPackagedText.read(path);\n\t\t#elseif MODS_ALLOWED')
+replace('Song.hx',
+    "\t\t\t#if sys\n\t\t\trawJson = File.getContent(Paths.json(formattedFolder + '/' + formattedSong)).trim();",
+    """\t\t\t#if android
+            var id = Paths.json(formattedFolder + '/' + formattedSong);
+            var chart = AndroidPackagedText.read(id);
+            if (chart == null) throw 'Missing original Android chart: ' + id;
+            rawJson = chart.trim();
+            trace('V4 Android chart: ' + id);
+            #elseif sys
+            rawJson = File.getContent(Paths.json(formattedFolder + '/' + formattedSong)).trim();""")
+replace('AmongStoryMenuState.hx',
+    '\t\tWeekData.reloadWeekFiles(true);',
+    """\t\tWeekData.reloadWeekFiles(true);
+        #if android
+        trace('V4 Story: bundled weeks=' + WeekData.weeksList.join(','));
+        if (WeekData.weeksList.length < 12)
+            throw 'Original Android Story week list did not load';
+        #end""")
+replace('RimlightShader.hx','overlapAlpha = 0;','overlapAlpha = 0.0;')
+replace('RimlightShader.hx', '\t\tshader.bounds.value = [refSprite.frame.uv.left',
+    """        final parent = refSprite.frame.parent;
+        shader.pixelSize.value = [1 / parent.width, 1 / parent.height];
+        shader.bounds.value = [refSprite.frame.uv.left""")
+PY
 # Keep the generated Java package and the Android application ID identical.
 python3 - <<'PY'
 from pathlib import Path
