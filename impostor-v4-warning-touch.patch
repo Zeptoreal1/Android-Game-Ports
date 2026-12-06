@@ -1,0 +1,197 @@
+--- a/source/FlashingState.hx
++++ b/source/FlashingState.hx
+@@ -9,6 +9,7 @@
+ import lime.app.Application;
+ import flixel.addons.transition.FlxTransitionableState;
+ import flixel.tweens.FlxTween;
++import flixel.tweens.FlxEase;
+ import flixel.util.FlxTimer;
+ 
+ class FlashingState extends MusicBeatState
+@@ -16,6 +17,14 @@
+ 	public static var leftState:Bool = false;
+ 
+ 	var warnText:FlxText;
++	#if android
++	var keepChoice:FlxText;
++	var disableChoice:FlxText;
++	final phoneChooser = new MobileFlashingChoice();
++	final choiceTintTweens:Map<FlxText, FlxTween> = new Map<FlxText, FlxTween>();
++	var displayedChoice:Int = 0;
++	var choiceFaded:Bool = false;
++	#end
+ 	override function create()
+ 	{
+ 		super.create();
+@@ -23,6 +32,10 @@
+ 		var bg:FlxSprite = new FlxSprite().makeGraphic(FlxG.width, FlxG.height, FlxColor.BLACK);
+ 		add(bg);
+ 
++		#if android
++		warnText = new FlxText(0, 0, FlxG.width,
++			"Hey, watch out!\n\nThis Mod contains some flashing lights!\n\n \n\n \n\nYou've been warned!", 32);
++		#else
+ 		warnText = new FlxText(0, 0, FlxG.width,
+ 			"Hey, watch out!\n
+ 			This Mod contains some flashing lights!\n
+@@ -30,19 +43,94 @@
+ 			Press ESCAPE to ignore this message.\n
+ 			You've been warned!",
+ 			32);
++		#end
+ 		warnText.setFormat("VCR OSD Mono", 32, FlxColor.WHITE, CENTER);
+ 		warnText.screenCenter(Y);
+ 		add(warnText);
++		#if android
++		keepChoice = addChoice("Press here to keep flashing lights on.", 0.50);
++		disableChoice = addChoice("Press here to disable flashing lights.", 0.70);
++		#end
++	}
++
++	#if android
++	function addChoice(label:String, row:Float):FlxText
++	{
++		var line = new FlxText(0, 0, FlxG.width, label, 32);
++		line.setFormat("VCR OSD Mono", 32, FlxColor.WHITE, CENTER);
++		line.y = warnText.y + warnText.height * row - line.height / 2;
++		add(line);
++		return line;
+ 	}
+ 
++	function showChoice(choice:Int):Void
++	{
++		if (displayedChoice == choice) return;
++		displayedChoice = choice;
++		styleChoice(keepChoice, choice == MobileFlashingChoice.KEEP_ON);
++		styleChoice(disableChoice, choice == MobileFlashingChoice.TURN_OFF);
++	}
++
++	function styleChoice(line:FlxText, pressed:Bool):Void
++	{
++		var size = pressed ? 1.08 : 1.0;
++		var tint:FlxColor = pressed ? 0xFFFFEDA6 : FlxColor.WHITE;
++		FlxTween.cancelTweensOf(line.scale);
++		var previousTint = choiceTintTweens.get(line);
++		if (previousTint != null) previousTint.cancel();
++		FlxTween.tween(line.scale, {x: size, y: size}, 0.16, {ease: FlxEase.quadOut});
++		choiceTintTweens.set(line, FlxTween.color(line, 0.14, line.color, tint, {ease: FlxEase.quadOut}));
++	}
++
++	function fadeWarning():Void
++	{
++		if (choiceFaded) return;
++		choiceFaded = true;
++		FlxTween.tween(keepChoice, {alpha: 0}, 0.65, {startDelay: 0.15});
++		FlxTween.tween(disableChoice, {alpha: 0}, 0.65, {startDelay: 0.15});
++		FlxTween.tween(warnText, {alpha: 0}, 0.65, {
++			startDelay: 0.15,
++			onComplete: function (twn:FlxTween) {
++				MusicBeatState.switchState(new TitleState());
++			}
++		});
++	}
++
++	function pollPhoneChoice():Int
++	{
++		phoneChooser.beginFrame();
++		for (touch in FlxG.touches.list) {
++			var row = MobileFlashingChoice.fromTouch(touch.viewX, touch.viewY, FlxG.width, warnText.y, warnText.height);
++			phoneChooser.sample(touch.touchPointID, row, touch.justPressed, touch.justReleased);
++		}
++		var action = phoneChooser.endFrame();
++		showChoice(action != MobileFlashingChoice.NO_CHOICE ? action : phoneChooser.highlighted);
++		return action;
++	}
++	#end
++
+ 	override function update(elapsed:Float)
+ 	{
+ 		if(!leftState) {
+ 			var back:Bool = controls.BACK;
+-			if (controls.ACCEPT || back) {
++			var accept:Bool = controls.ACCEPT;
++			#if android
++			var choice = pollPhoneChoice();
++			accept = accept || choice == MobileFlashingChoice.TURN_OFF;
++			back = back || choice == MobileFlashingChoice.KEEP_ON;
++			#end
++			if (accept || back) {
+ 				leftState = true;
+ 				FlxTransitionableState.skipNextTransIn = true;
+ 				FlxTransitionableState.skipNextTransOut = true;
++				#if android
++				if (!back) {
++					ClientPrefs.flashing = false;
++					ClientPrefs.saveSettings();
++				}
++				FlxG.sound.play(Paths.sound(back ? 'cancelMenu' : 'confirmMenu'));
++				fadeWarning();
++				#else
+ 				if(!back) {
+ 					ClientPrefs.flashing = false;
+ 					ClientPrefs.saveSettings();
+@@ -60,6 +148,7 @@
+ 						}
+ 					});
+ 				}
++				#end
+ 			}
+ 		}
+ 		super.update(elapsed);
+--- /dev/null
++++ b/source/MobileFlashingChoice.hx
+@@ -0,0 +1,54 @@
++package;
++
++// Each choice is one line in the unchanged five-row layout, with no overlay.
++class MobileFlashingChoice {
++	public static inline var NO_CHOICE:Int = 0;
++	public static inline var TURN_OFF:Int = 1;
++	public static inline var KEEP_ON:Int = 2;
++	public var highlighted(default, null):Int = NO_CHOICE;
++	var activeId:Int = -1;
++	var beganOn:Int = NO_CHOICE;
++	var matched:Bool = false;
++	var picked:Int = NO_CHOICE;
++
++	public function new() {}
++
++	public static function fromTouch(x:Float, y:Float, screenWidth:Float, textTop:Float, textHeight:Float):Int {
++		if (!(x >= 0 && x < screenWidth && textHeight > 0)) return NO_CHOICE;
++		var fraction = (y - textTop) / textHeight;
++		if (fraction >= 0.40 && fraction < 0.60) return KEEP_ON;
++		if (fraction >= 0.60 && fraction < 0.80) return TURN_OFF;
++		return NO_CHOICE;
++	}
++
++	public function beginFrame():Void {
++		matched = false;
++		picked = NO_CHOICE;
++	}
++
++	public function sample(id:Int, row:Int, pressed:Bool, released:Bool):Void {
++		if (picked != NO_CHOICE) return;
++		if (activeId == -1 && pressed && row != NO_CHOICE) {
++			activeId = id;
++			beganOn = row;
++		}
++		if (id != activeId) return;
++		matched = true;
++		highlighted = row == beganOn ? row : NO_CHOICE;
++		if (released) {
++			picked = highlighted;
++			clear();
++		}
++	}
++
++	public function endFrame():Int {
++		if (!matched) clear();
++		return picked;
++	}
++
++	function clear():Void {
++		activeId = -1;
++		beganOn = NO_CHOICE;
++		highlighted = NO_CHOICE;
++	}
++}
