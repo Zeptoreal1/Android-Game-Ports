@@ -6,6 +6,11 @@ on:
         description: Existing clean-build run ID for emulator-only testing
         required: false
         type: string
+      audit_only:
+        description: Inspect the candidate ZIP without launching the emulator
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -50,7 +55,37 @@ jobs:
           name: impostor-v4-clean-arm64-candidate
           github-token: ${{ github.token }}
           run-id: ${{ inputs.candidate_run || github.run_id }}
+      - name: Inspect original asset paths inside the signed APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p qa
+          sha256sum -c SHA256.txt
+          python3 - <<'PY' | tee qa/00-apk-assets.txt
+          import hashlib,json,posixpath,zipfile
+          from pathlib import PurePosixPath
+          needles = {'starfg.png','starbg.png','freakymenu.ogg','logo.png','logobumpin.png','titleenter.png','gfDanceTitle.png'.lower()}
+          with zipfile.ZipFile('VS-Impostor-V4-Clean-Android-arm64.apk') as apk:
+              names = set(apk.namelist())
+              for name in sorted(names):
+                  if PurePosixPath(name).name.lower() in needles:
+                      raw=apk.read(name)
+                      digest=hashlib.sha1(f'blob {len(raw)}\0'.encode()+raw).hexdigest()
+                      print('PACKED',len(raw),digest,name)
+              for name in sorted(n for n in names if n.startswith('assets/manifest/') and n.endswith('.json')):
+                  payload=json.loads(apk.read(name)); rows=payload.get('assets',[])
+                  print('MANIFEST',name,'count',len(rows),'version',payload.get('version'))
+                  paths=[]
+                  for row in rows:
+                      if not isinstance(row, dict): continue
+                      path=row.get('path')
+                      if isinstance(path,str): paths.append(path)
+                      if any(n in json.dumps(row).lower() for n in needles): print('DRAWS',json.dumps(row,ensure_ascii=False))
+                  missing=[p for p in paths if 'assets/'+posixpath.normpath(p) not in names]
+                  print('UNMAPPED_RAW_PATHS',len(missing),'of',len(paths),missing[:8])
+          PY
       - name: Install, dismiss the original warning and enter the main menu
+        if: ${{ !inputs.audit_only }}
         shell: bash
         run: |
           set -euo pipefail
