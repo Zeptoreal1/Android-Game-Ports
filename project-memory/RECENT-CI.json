@@ -4,6 +4,61 @@
   "branch": "impostor-v4-menu-repair",
   "runs": [
     {
+      "run_id": 47737433085,
+      "head_sha": "b4ca2e736b9e479930249996d28e73b5932a7eba",
+      "status": "failure",
+      "run_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47737433085",
+      "jobs": {
+        "build": {
+          "job_id": 146360651861,
+          "status": "success",
+          "job_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47737433085/job/146360651861",
+          "checks": {
+            "compile_android": "success",
+            "save_signed_candidate": "success"
+          }
+        },
+        "freeplay": {
+          "job_id": 146371246658,
+          "status": "success",
+          "job_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47737433085/job/146371246658",
+          "checks": {
+            "fetch_candidate": "success",
+            "inspect_package": "success",
+            "save_emulator_evidence": "success"
+          }
+        },
+        "story": {
+          "job_id": 146371246783,
+          "status": "failure",
+          "job_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47737433085/job/146371246783",
+          "checks": {
+            "fetch_candidate": "success",
+            "inspect_package": "success",
+            "save_emulator_evidence": "success"
+          }
+        }
+      },
+      "artifacts": {
+        "story_evidence": {
+          "artifact_id": 16026695564,
+          "bytes": 2043734
+        },
+        "compiler_evidence": {
+          "artifact_id": 16026285259,
+          "bytes": 84476
+        },
+        "signed_apk_zip": {
+          "artifact_id": 16025851420,
+          "bytes": 1901516366
+        },
+        "freeplay_evidence": {
+          "artifact_id": 16025644389,
+          "bytes": 1731073
+        }
+      }
+    },
+    {
       "run_id": 47730940243,
       "head_sha": "1c5ce063d92e30d60f867e5224f476cf27750420",
       "status": "failure",
@@ -389,63 +444,6 @@
         "story_evidence": {
           "artifact_id": 16011401071,
           "bytes": 1488870
-        }
-      }
-    },
-    {
-      "run_id": 47697430661,
-      "head_sha": "6813475f009423407150465aef245e371daaa775",
-      "status": "failure",
-      "run_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47697430661",
-      "jobs": {
-        "build": {
-          "job_id": 146233509154,
-          "status": "success",
-          "job_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47697430661/job/146233509154",
-          "checks": {
-            "compile_android": "success",
-            "save_signed_candidate": "success"
-          }
-        },
-        "story": {
-          "job_id": 146242534166,
-          "status": "cancelled",
-          "job_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47697430661/job/146242534166",
-          "checks": {
-            "fetch_candidate": "success",
-            "inspect_package": "success",
-            "run_android_smoke_test": "cancelled",
-            "save_emulator_evidence": "success"
-          }
-        },
-        "freeplay": {
-          "job_id": 146242534228,
-          "status": "failure",
-          "job_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47697430661/job/146242534228",
-          "checks": {
-            "fetch_candidate": "success",
-            "inspect_package": "success",
-            "run_android_smoke_test": "failure",
-            "save_emulator_evidence": "success"
-          }
-        }
-      },
-      "artifacts": {
-        "freeplay_evidence": {
-          "artifact_id": 16009685300,
-          "bytes": 750397
-        },
-        "story_evidence": {
-          "artifact_id": 16008993773,
-          "bytes": 147837
-        },
-        "signed_apk_zip": {
-          "artifact_id": 16008887872,
-          "bytes": 1901909582
-        },
-        "compiler_evidence": {
-          "artifact_id": 16008543074,
-          "bytes": 83304
         }
       }
     }
