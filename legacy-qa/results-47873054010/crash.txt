@@ -1,0 +1,18 @@
+--------- beginning of crash
+12-07 17:02:35.006  5188  5296 F libc    : Fatal signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x50 in tid 5296 (SDLThread), pid 5188 (SDLActivity)
+12-07 17:02:35.088  5455  5455 F DEBUG   : *** *** *** *** *** *** *** *** *** *** *** *** *** *** *** ***
+12-07 17:02:35.088  5455  5455 F DEBUG   : Build fingerprint: 'google/sdk_gphone_x86_64/generic_x86_64_arm64:11/RSR1.240422.006/12134477:userdebug/dev-keys'
+12-07 17:02:35.088  5455  5455 F DEBUG   : Revision: '0'
+12-07 17:02:35.088  5455  5455 F DEBUG   : ABI: 'x86_64'
+12-07 17:02:35.089  5455  5455 F DEBUG   : Timestamp: 2026-12-07 17:02:35+0000
+12-07 17:02:35.089  5455  5455 F DEBUG   : pid: 5188, tid: 5296, name: SDLThread  >>> io.vsimpostor.legacy.android <<<
+12-07 17:02:35.089  5455  5455 F DEBUG   : uid: 10167
+12-07 17:02:35.089  5455  5455 F DEBUG   : signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x50
+12-07 17:02:35.089  5455  5455 F DEBUG   : Cause: null pointer dereference
+12-07 17:02:35.089  5455  5455 F DEBUG   :     rax 000078ceaa01e280  rbx 000078cea7c83a90  rcx 000078d11c7e6400  rdx 000078cea7c83a60
+12-07 17:02:35.089  5455  5455 F DEBUG   :     r8  000078ce96e97188  r9  0000000000000000  r10 0000000000000000  r11 00000000000000d2
+12-07 17:02:35.089  5455  5455 F DEBUG   :     r12 0000000000000001  r13 000078ce96f5b858  r14 000078cea7c83a90  r15 0000000000000030
+12-07 17:02:35.090  5455  5455 F DEBUG   :     rdi 0000000000000000  rsi 000078cea8f38524
+12-07 17:02:35.090  5455  5455 F DEBUG   :     rbp 000078d2f72c2050  rsp 000078ceb042f5f0  rip 000078ce91c46054
+12-07 17:02:35.163  5455  5455 F DEBUG   : backtrace:
+12-07 17:02:35.163  5455  5455 F DEBUG   :       #00 pc 0000000000395054  <anonymous:78ce918b1000>
