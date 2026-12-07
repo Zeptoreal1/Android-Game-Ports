@@ -21,7 +21,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/846550853" >"$RUNNER_TEMP/$APK"
+          curl --http1.1 --location --fail --silent --show-error --retry 3 --retry-all-errors --connect-timeout 15 --max-time 160 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/octet-stream' "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/assets/846550853" -o "$RUNNER_TEMP/$APK"
           echo "a5845093841e89b898174696f7b6ab6c867d451239e271bde84996802bf5cee8  $RUNNER_TEMP/$APK" | sha256sum -c -
       - name: Playtest both warning choices and navigate on Android
         shell: bash
@@ -198,16 +198,33 @@ jobs:
           cap 21-after-options-gestures
       - name: Save private runtime evidence without using Actions artifact storage
         if: always()
+        env:
+          TEST_JOB_STATUS: ${{ job.status }}
         shell: bash
         run: |
           set -euo pipefail
-          test -d qa-evidence || exit 0
+          mkdir -p qa-evidence
           dir="legacy-qa/results-$GITHUB_RUN_ID"
           mkdir -p "$dir"
           find qa-evidence -maxdepth 1 -type f \( -name '*.png' -o -name 'checkpoints.txt' -o -name 'crash.txt' -o -name 'exits.txt' -o -name 'app-log.txt' \) -exec cp -- {} "$dir/" \;
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -- "$dir"
+          python3 - "$dir" <<'PY'
+          import json, os, pathlib, sys
+          folder = pathlib.Path(sys.argv[1])
+          checkpoint = {
+              "run_id": os.environ["GITHUB_RUN_ID"],
+              "commit": os.environ["GITHUB_SHA"],
+              "step_status": os.environ["TEST_JOB_STATUS"],
+              "apk_sha256": "a5845093841e89b898174696f7b6ab6c867d451239e271bde84996802bf5cee8",
+              "evidence_folder": str(folder),
+              "screenshots_captured": sorted(f.name for f in folder.glob("*.png")),
+              "visual_verification": "pending",
+          }
+          (folder.parent / "LATEST.json").write_text(json.dumps(checkpoint, indent=2) + "\n")
+          (folder / "status.json").write_text(json.dumps(checkpoint, indent=2) + "\n")
+          PY
+          git add -- "$dir" legacy-qa/LATEST.json
           git diff --cached --quiet && exit 0
           git commit -m "Record private Legacy Android test evidence for run $GITHUB_RUN_ID"
           git push origin "HEAD:refs/heads/impostor-legacy-android"
