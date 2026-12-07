@@ -42,7 +42,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        menu: [story, freeplay]
+        menu: [story, freeplay, credits]
     timeout-minutes: 15
     steps:
       - name: Get the exact signed candidate
@@ -93,7 +93,7 @@ jobs:
           set -euo pipefail
           mkdir -p qa
           APK=VS-Impostor-V4-Clean-Android-arm64.apk
-          PKG=io.vsimpostor.v4.clean17
+          PKG=io.vsimpostor.v4.clean18
           sha256sum -c SHA256.txt
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
           sdkmanager 'emulator' 'platform-tools' 'system-images;android-30;google_apis;x86_64'
@@ -191,6 +191,22 @@ jobs:
           sleep 8
           adb exec-out screencap -p >qa/04-main-menu.png
           wait_for_game 'V4 menu atlas redmenu: 23 frames' qa/red.txt 5
+          if [[ "$MENU" == credits ]]; then
+            tap 550 456
+            sleep 20
+            adb exec-out screencap -p >qa/05-credits.png
+            adb shell input touchscreen swipe 720 380 260 380 700
+            sleep 6
+            adb exec-out screencap -p >qa/06-credits-after-swipe.png
+            adb logcat -b all -c
+            adb shell input touchscreen swipe 30 29 30 29 650
+            wait_for_game '[v4-qa] main menu constructed' qa/credits-return.txt 20 || {
+              adb exec-out screencap -p >qa/07-credits-return-attempt.png; exit 1;
+            }
+            sleep 5
+            adb exec-out screencap -p >qa/07-credits-returned-to-main.png
+            exit 0
+          fi
           if [[ "$MENU" == freeplay ]]; then
             tap 550 380
             wait_for_game 'V4 Freeplay: create complete' qa/freeplay.txt 15 || {
@@ -199,7 +215,7 @@ jobs:
             sleep 4
             adb exec-out screencap -p >qa/05-freeplay-menu.png
             adb shell dumpsys activity activities >qa/freeplay-window.txt
-            grep -E '([mM]ResumedActivity|topResumedActivity).*io\.vsimpostor\.v4\.clean17' qa/freeplay-window.txt
+            grep -E '([mM]ResumedActivity|topResumedActivity).*io\.vsimpostor\.v4\.clean18' qa/freeplay-window.txt
             adb logcat -d >qa/freeplay-final.txt
             if grep -q 'Error compiling fragment shader' qa/freeplay-final.txt; then
               echo 'Game hit a shader compile failure'; exit 1
@@ -224,7 +240,7 @@ jobs:
             adb exec-out screencap -p >qa/07-level-attempt.png; exit 1;
           }
           adb shell dumpsys activity activities >qa/story-window.txt
-          grep -E '([mM]ResumedActivity|topResumedActivity).*io\.vsimpostor\.v4\.clean17' qa/story-window.txt
+          grep -E '([mM]ResumedActivity|topResumedActivity).*io\.vsimpostor\.v4\.clean18' qa/story-window.txt
           adb exec-out screencap -p >qa/07-gameplay.png
           sleep 3
           adb exec-out screencap -p >qa/08-gameplay.png

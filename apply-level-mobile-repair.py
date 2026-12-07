@@ -92,6 +92,12 @@ edit('MobileMenuGesture.hx','public function new() {}',"""var hasTopX = false;
   }""")
 edit('MobileMenuGesture.hx','    var found = false;',
      '    if (FlxG.keys.justPressed.ESCAPE) { back = true; id = -1; return; }\n    var found = false;')
+# Use game-space coordinates for the original X drawn on an unzoomed overlay.
+# The Credits camera is zoomed to 0.8, making its view-space origin negative.
+edit('MobileMenuGesture.hx','x = t.viewX;','x = hasTopX ? t.gameX : t.viewX;')
+edit('MobileMenuGesture.hx','y = t.viewY;','y = hasTopX ? t.gameY : t.viewY;')
+edit('MobileMenuGesture.hx','var dx = t.viewX - x;','var dx = (hasTopX ? t.gameX : t.viewX) - x;')
+edit('MobileMenuGesture.hx','var dy = t.viewY - y;','var dy = (hasTopX ? t.gameY : t.viewY) - y;')
 edit('MobileMenuGesture.hx','back = x < 120 && y > FlxG.height - 100;',
      'back = (hasTopX && x >= 0 && x < 82 && y >= 0 && y < 80) || (x < 120 && y > FlxG.height - 100);')
 edit('OptionsState.hx','\t\tchangeSelection();\n\t}\n\n\toverride function closeSubState()',
