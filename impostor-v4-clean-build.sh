@@ -359,7 +359,7 @@ python3 - "$a/AndroidManifest.xml" "$w/AndroidManifest.xml" <<'PY'
 import sys,xml.etree.ElementTree as E
 ns='http://schemas.android.com/apk/res/android'; E.register_namespace('android',ns)
 doc=E.parse(sys.argv[1]); root=doc.getroot(); root.set('package','io.vsimpostor.v4.clean19')
-root.set('{'+ns+'}versionCode','19'); root.find('application').set('{'+ns+'}extractNativeLibs','true')
+root.set('{'+ns+'}versionCode','19'); root.find('application').set('{'+ns+'}extractNativeLibs','true'); root.find('application').set('{'+ns+'}label','VS Impostor V4 Level Test')
 doc.write(sys.argv[2],encoding='utf-8',xml_declaration=True)
 PY
 "$bt/aapt2" compile --dir "$a/res" -o "$w/resources.zip"

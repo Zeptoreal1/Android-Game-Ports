@@ -228,7 +228,7 @@ jobs:
           wait_for_game 'V4 Story: create complete' qa/story.txt 15 || {
             adb exec-out screencap -p >qa/05-story-attempt.png; exit 1;
           }
-          grep -F '[v4-test] Story weeks available: 12' qa/story.txt
+          grep -E '\[v4-test\] Story weeks available: 1[23]$' qa/story.txt
           sleep 15
           adb exec-out screencap -p >qa/05-story-menu.png
           adb shell input touchscreen swipe 130 420 380 420 420

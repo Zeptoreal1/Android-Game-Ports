@@ -103,3 +103,32 @@ rep('AmongStoryMenuState.hx', '\t\t\tPlayState.isStoryMode = true;',
             if (curWeek == 4) PlayState.storyPlaylist = ['defeat', 'finale'];
             #end
 \t\t\tPlayState.isStoryMode = true;''')
+
+# The bundled V1 bonus week has data but no planet in the original layout.
+# Link it from the last original planet without moving or redrawing the map.
+rep('AmongStoryMenuState.hx', '\t\t\t\t\tcase 11:\n',
+    '''                    #if android
+                    case 12:
+                        if (controls.UI_LEFT_P || mobileGesture.left) {
+                            changeWeek(-1);
+                            shipPlayAnim("left");
+                        }
+                    #end
+\t\t\t\t\tcase 11:
+                    #if android
+                        if (WeekData.weeksList.length > 12 && (controls.UI_RIGHT_P || mobileGesture.right)) {
+                            changeWeek(1);
+                            shipPlayAnim("right");
+                        }
+                        else
+                    #end
+''')
+rep('AmongStoryMenuState.hx', 'function openDiff()\n\t{',
+    '''function openDiff()
+    {
+        #if android
+        if (curWeek == 4) {
+            selectWeek();
+            return;
+        }
+        #end''')
