@@ -31,6 +31,8 @@
 
 [Run 47754552868](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47754552868) verified Settings X returns to the main menu, and Freeplay launched Magmatic on the exact APK. Credits and its original X rendered, but swipe and X did not respond in that check; Android system Back returned to the launcher instead. Voting was not reached: the second horizontal swipe did not reach section 2. [Run 47758292613](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47758292613) gates progression on the section transition trace and probes Credits swipe directions separately.
 
+[Run 47758292613](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47758292613) reached rendered Voting Time gameplay with the signed clean17 APK and a disposable test save. Credits swipes worked in both directions but its X did not leave the screen. [Clean18 commit](https://github.com/Zeptoreal1/Android-Game-Ports/commit/7098f296157c300bc3b6f03709901e85404c3d95) fixes the coordinate mismatch between the unzoomed X and the zoomed Credits camera, then rechecks Story, Freeplay and Credits.
+
 ## Next decisions
 
 1. Verify that Story Mode and Freeplay stay on screen and start a song. Capture real screenshots for both screens, the first level, Voting Time, and the invisible lanes annotated on a gameplay screenshot. Report unavailable screenshots honestly.
