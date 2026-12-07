@@ -1,0 +1,900 @@
+diff --git a/Project.xml b/Project.xml
+index cf5871b..775b712 100644
+--- a/Project.xml
++++ b/Project.xml
+@@ -3,6 +3,7 @@
+ 	<!-- _________________________ Application Settings _________________________ -->
+ 
+ 	<app title="VS IMPOSTOR LEGACY" file="ImpostorLegacy" packageName="com.motorfrog.impostor" package="com.motorfrog.impostor" main="Main" version="0.2.7" company="MotorFrog" />
++	<app if="android" package="io.vsimpostor.legacy.android" packageName="io.vsimpostor.legacy.android" />
+ 
+ 	<!--Switch Export with Unique ApplicationID and Icon-->
+ 	<set name="APP_ID" value="0x0100f6c013bbc000" />
+@@ -38,7 +39,7 @@
+ 	<!--ENGINE CUSTOMIZATION-->
+ 	<define name="MODS_ALLOWED" if="desktop" />
+ 	<define name="VIDEOS_ALLOWED" if="cpp" />
+-	<define name="DISCORD_ALLOWED" if="cpp"/>
++	<define name="DISCORD_ALLOWED" if="desktop cpp"/>
+ 
+ 	<!-- _____________________________ Path Settings ____________________________ -->
+ 
+diff --git a/source/Init.hx b/source/Init.hx
+index c44dec9..581fade 100644
+--- a/source/Init.hx
++++ b/source/Init.hx
+@@ -14,6 +14,9 @@ import flixel.input.keyboard.FlxKey;
+ @:nullSafety(Strict)
+ class Init extends FlxState
+ {
++	#if android
++	public static var mobileOpeningPending:Bool=false;
++	#end
+ 	override public function create():Void
+ 	{
+ 		// load settings/save
+@@ -76,7 +79,13 @@ class Init extends FlxState
+ 		
+ 		super.create();
+ 		
+-		final nextState:Class<FlxState> = Main.startMeta.skipSplash || !ClientPrefs.toggleSplashScreen ? Main.startMeta.initialState : Splash;
++		#if android
++        final needsChoice=FlxG.save.data.photosensitive==null;
++        mobileOpeningPending=needsChoice && ClientPrefs.toggleSplashScreen;
++        final nextState:Class<FlxState> = needsChoice ? funkin.states.FlashingState : (ClientPrefs.toggleSplashScreen ? Splash : Main.startMeta.initialState);
++        #else
++        final nextState:Class<FlxState> = Main.startMeta.skipSplash || !ClientPrefs.toggleSplashScreen ? Main.startMeta.initialState : Splash;
++        #end
+ 		FlxG.switchState(() -> Type.createInstance(nextState, []));
+ 	}
+ }
+diff --git a/source/Splash.hx b/source/Splash.hx
+index 8e8a286..b2778ab 100644
+--- a/source/Splash.hx
++++ b/source/Splash.hx
+@@ -11,6 +11,9 @@ using StringTools;
+ @:access(flixel.FlxGame)
+ class Splash extends FlxState
+ {
++	#if android
++	final mobileTouch = new funkin.input.mobile.MenuTouch();
++	#end
+ 	var _cachedAutoPause:Bool;
+ 	
+ 	var logo:FlxSprite;
+@@ -49,6 +52,10 @@ class Splash extends FlxState
+ 	
+ 	override function update(elapsed:Float)
+ 	{
++		#if android
++		mobileTouch.poll(elapsed);
++
++		#end
+ 		super.update(elapsed);
+ 		
+ 		if (logo != null)
+@@ -57,7 +64,7 @@ class Splash extends FlxState
+ 			logo.screenCenter();
+ 		}
+ 		
+-		if (canSkip && (FlxG.keys.justPressed.SPACE || FlxG.keys.justPressed.ENTER || FlxG.mouse.justPressed)) finish();
++		if (canSkip && (FlxG.keys.justPressed.SPACE || FlxG.keys.justPressed.ENTER || FlxG.mouse.justPressed #if android || mobileTouch.gesture.tap #end)) finish();
+ 	}
+ 	
+ 	function logoFunc()
+diff --git a/source/funkin/backend/among/AmongUIState.hx b/source/funkin/backend/among/AmongUIState.hx
+index f27ac41..3bcb83a 100644
+--- a/source/funkin/backend/among/AmongUIState.hx
++++ b/source/funkin/backend/among/AmongUIState.hx
+@@ -7,6 +7,9 @@ import funkin.data.CosmicubeData;
+ 
+ class AmongUIState extends MusicBeatState
+ {
++	#if android
++	final backTouch = new funkin.input.mobile.MenuTouch();
++	#end
+ 	var camUpper:FlxCamera;
+ 	var backButton:FlxSprite;
+ 	var upperBar:FlxSprite;
+@@ -63,6 +66,10 @@ class AmongUIState extends MusicBeatState
+ 	
+ 	public override function update(elapsed:Float):Void
+ 	{
++		#if android
++		backTouch.poll(elapsed);
++		if (!lockMovement && backTouch.hit(backButton,camUpper)) { exit(); return; }
++		#end
+ 		if (!lockMovement && (controls.BACK || (backButton.alive && FlxG.mouse.justPressed && FlxG.mouse.overlaps(backButton, camUpper)))) exit();
+ 		
+ 		super.update(elapsed);
+diff --git a/source/funkin/states/FlashingState.hx b/source/funkin/states/FlashingState.hx
+index 17b8339..9c847f5 100644
+--- a/source/funkin/states/FlashingState.hx
++++ b/source/funkin/states/FlashingState.hx
+@@ -14,10 +14,49 @@ class FlashingState extends MusicBeatState
+ 	public static var leftState:Bool = false;
+ 	
+ 	var warnText:FlxText;
++	#if android
++	final warningTouch=new funkin.input.mobile.MenuTouch();
++	var enableText:FlxText;
++	var disableText:FlxText;
++	var choices:Array<FlxText>=[];
++	function addLine(y:Int,text:String,size:Int):FlxText {
++		final line=new FlxText(0,y,FlxG.width,text,size);
++		line.setFormat(Paths.DEFAULT_FONT,size,FlxColor.WHITE,CENTER);
++		line.scrollFactor.set();add(line);choices.push(line);return line;
++	}
++	function highlight(line:FlxText,active:Bool,dt:Float):Void {
++		final t=FlxMath.bound(dt*16,0,1);
++		final size=FlxMath.lerp(line.scale.x,active?1.08:1,t);
++		line.scale.set(size,size);
++		line.color=FlxColor.interpolate(line.color,active?0xFFE4DDD3:FlxColor.WHITE,t);
++	}
++	function choose(enabled:Bool):Void {
++		if(leftState)return;
++		leftState=true;ClientPrefs.photosensitive=!enabled;ClientPrefs.flush();
++		final chosen=enabled?enableText:disableText;
++		FlxTween.tween(chosen.scale,{x:1.11,y:1.11},0.12,{ease:FlxEase.quadOut});
++		for(line in choices)FlxTween.tween(line,{alpha:0.0},0.29,{startDelay:0.12});
++		FlxG.sound.play(Paths.sound('confirmMenu'));
++		FlxTimer.wait(0.43,() -> {
++			CoolUtil.setTransSkip();
++			final openIntro=Init.mobileOpeningPending;
++			Init.mobileOpeningPending=false;
++			FlxG.switchState(openIntro?() -> new Splash():() -> new TitleState());
++		});
++	}
++	#end
+ 	
+ 	override function create()
+ 	{
+ 		super.create();
++		#if android
++		addLine(236,"Flashing lights warning",37);
++		addLine(286,"This game contains flashing effects.",25);
++		enableText=addLine(339,"Tap to enable flashing lights",37);
++		disableText=addLine(398,"Tap to disable flashing lights",29);
++		addLine(452,"You can change this in Options.",21);
++		return;
++		#else
+ 		
+ 		warnText = new FlxText(0, 0, FlxG.width, "
+ WARNING!\n
+@@ -29,10 +68,25 @@ You may change this anytime in the Options menu.
+ 		warnText.setFormat(Paths.DEFAULT_FONT, 32, FlxColor.WHITE, CENTER);
+ 		warnText.screenCenter();
+ 		add(warnText);
++		#end
+ 	}
+ 	
+ 	override function update(elapsed:Float)
+ 	{
++		#if android
++		warningTouch.poll(elapsed);
++		if(!leftState){
++			final g=warningTouch.gesture;
++			final e=warningTouch.hit(enableText);
++			final d=warningTouch.hit(disableText);
++			var touchE=g.active && g.x>FlxG.width*.23 && g.x<FlxG.width*.77 && g.y>=329 && g.y<390;
++			var touchD=g.active && g.x>FlxG.width*.23 && g.x<FlxG.width*.77 && g.y>=391 && g.y<445;
++			highlight(enableText,touchE || FlxG.mouse.y>=329 && FlxG.mouse.y<390,elapsed);
++			highlight(disableText,touchD || FlxG.mouse.y>=391 && FlxG.mouse.y<445,elapsed);
++			if(d || controls.BACK)choose(false);
++			else if(e || controls.ACCEPT)choose(true);
++		}
++		#else
+ 		if (!leftState && (controls.ACCEPT || controls.BACK)) {
+ 			FlxTransitionableState.skipNextTransIn = true;
+ 			FlxTransitionableState.skipNextTransOut = true;
+@@ -61,6 +115,7 @@ You may change this anytime in the Options menu.
+ 			leftState = true;
+ 		}
+ 		
++		#end
+ 		super.update(elapsed);
+ 	}
+ }
+diff --git a/source/funkin/states/FreeplayState.hx b/source/funkin/states/FreeplayState.hx
+index 2b75e0e..83947d0 100644
+--- a/source/funkin/states/FreeplayState.hx
++++ b/source/funkin/states/FreeplayState.hx
+@@ -78,6 +78,13 @@ enum UnlockAnimPhase
+ 
+ class FreeplayState extends AmongUIState
+ {
++	#if android
++	var touchScroll:Float=0;
++	var touchTarget:Float=0;
++	#end
++	#if android
++	final mobileTouch = new funkin.input.mobile.MenuTouch();
++	#end
+ 	public var weeks:Array<FreeplayWeek> = []; // Freeplay Weeks, put your shit in here
+ 	
+ 	public static var curMonth:Int = 0;
+@@ -595,6 +602,26 @@ class FreeplayState extends AmongUIState
+ 	
+ 	override function update(elapsed:Float)
+ 	{
++		#if android
++		mobileTouch.poll(elapsed);
++        final gesture=mobileTouch.gesture;
++		if (!lockMovement && cutscenePhase==NONE) {
++			if(gesture.active && !gesture.dragging) touchTarget=curSelect;
++			if(gesture.axis==2 && gesture.startY>upperBar.y+upperBar.height) {
++				touchTarget=FlxMath.bound(touchTarget-(gesture.delta+gesture.coast(elapsed))/104,0,week_songs.length-1);
++				var next=Math.round(touchTarget);
++				if(next!=curSelect){curSelect=next;changeSong(0);}
++				smoothSelect=MathUtil.fpsLerp(smoothSelect,touchTarget,.28);
++			}
++			else if(gesture.axis==1 && gesture.startY<=upperBar.y+upperBar.height) {
++				touchScroll-=gesture.delta;
++				while(Math.abs(touchScroll)>=160) {
++					var step=touchScroll>0?1:-1;touchScroll-=step*160;changeSection(step);
++				}
++			}
++			if (!gesture.active) touchScroll=0;
++		}
++		#end
+ 		if (!lockMovement && cutscenePhase == NONE)
+ 		{
+ 			if (FlxG.keys.justPressed.TAB || FlxG.gamepads.anyJustPressed(X))
+@@ -603,7 +630,7 @@ class FreeplayState extends AmongUIState
+ 				FlxG.sound.play(Paths.sound('scrollMenu'), 0.6);
+ 				openSubState(new CosmeticsSubstate());
+ 			}
+-			if (FlxG.keys.justPressed.CONTROL || FlxG.gamepads.anyJustPressed(Y) || (FlxG.mouse.overlaps(menuWeekSelect) && FlxG.mouse.justPressed))
++			if (FlxG.keys.justPressed.CONTROL || FlxG.gamepads.anyJustPressed(Y) || (FlxG.mouse.overlaps(menuWeekSelect) && FlxG.mouse.justPressed) #if android || mobileTouch.hit(menuWeekSelect,camUpper) #end)
+ 			{
+ 				lockMovement = true;
+ 				FlxG.sound.play(Paths.sound('scrollMenu'), 0.6);
+@@ -667,7 +694,7 @@ class FreeplayState extends AmongUIState
+ 			
+ 			tab.alpha = Math.max(0, 1 - FlxEase.quintIn(Math.abs(scrollDiff / 5)) * .6 - FlxEase.quintOut(Math.abs(scrollDiff / 5)) * .4);
+ 			
+-			if (!lockMovement && clickedTab == null && FlxG.mouse.justPressed && FlxG.mouse.overlaps(tab))
++			if (!lockMovement && clickedTab == null && (FlxG.mouse.justPressed && FlxG.mouse.overlaps(tab) #if android || mobileTouch.hit(tab,camUpper) #end))
+ 			{
+ 				/*if (
+ 					clickedTab == null ||
+@@ -691,6 +718,11 @@ class FreeplayState extends AmongUIState
+ 		{
+ 			moveCard(c, smoothSelect);
+ 			
++			#if android
++			if (!lockMovement && cutscenePhase == NONE && gesture.y > upperBar.y+upperBar.height && mobileTouch.hit(c,c.camera)) {
++				curSelect=c.ID;changeSong(0,false);acceptSong();break;
++			}
++			#end
+ 			if (FlxG.mouse.y >= (upperBar.y + upperBar.height) && FlxG.mouse.overlaps(c) && FlxG.mouse.justPressed && !lockMovement && cutscenePhase == NONE)
+ 			{
+ 				if (curSelect != c.ID)
+diff --git a/source/funkin/states/MainMenuState.hx b/source/funkin/states/MainMenuState.hx
+index fc882bc..86be4ca 100644
+--- a/source/funkin/states/MainMenuState.hx
++++ b/source/funkin/states/MainMenuState.hx
+@@ -22,6 +22,9 @@ import funkin.states.editors.MasterEditorMenu;
+ 
+ class MainMenuState extends MusicBeatState
+ {
++	#if android
++	final mobileTouch = new funkin.input.mobile.MenuTouch();
++	#end
+ 	public static var fromTitle:Bool = false;
+ 	
+ 	var lockMovement:Bool = false;
+@@ -410,6 +413,13 @@ class MainMenuState extends MusicBeatState
+ 	
+ 	override function update(elapsed:Float)
+ 	{
++		#if android
++		mobileTouch.poll(elapsed);
++        if (!lockMovement && !introActive)
++			for (i in 0...menuButtons.length) if (mobileTouch.hit(menuButtons[i])) {
++				curMenuItem=i;updateMenuSelection();select();break;
++			}
++		#end
+ 		if (FlxG.sound.music != null)
+ 		{
+ 			if (FlxG.sound.music.volume < 0.8) FlxG.sound.music.volume += 0.5 * elapsed;
+diff --git a/source/funkin/states/PlayState.hx b/source/funkin/states/PlayState.hx
+index b106018..16bf034 100644
+--- a/source/funkin/states/PlayState.hx
++++ b/source/funkin/states/PlayState.hx
+@@ -54,6 +54,28 @@ import funkin.video.FunkinVideoSprite;
+ 
+ class PlayState extends MusicBeatState
+ {
++	#if android
++	final legacyLanes = new funkin.input.mobile.LaneInput();
++	public var usedMobileBotplay:Bool=false;
++	var legacyPauseIcon:FlxText;
++	function laneInputEvent(lane:Int,press:Bool):Void {
++		final event=new InputEvent(press?InputEvent.INPUT_PRESSED:InputEvent.INPUT_RELEASED,false,false,lane,Keys,-1,lime.system.System.getTimer());
++		if(press)onInputPress(event);else onInputRelease(event);
++	}
++	function pollLegacyLanes():Bool {
++		var mask=0;
++		var pauseTap=false;
++		if(!paused && startedCountdown && !endingSong && !inCutscene) for(t in FlxG.touches.list){
++			if(t.gameX>=FlxG.width-96 && t.gameY>=0 && t.gameY<90){ if(t.justPressed) pauseTap=true;continue; }
++			if(t.pressed && t.gameX>=0 && t.gameX<FlxG.width && t.gameY>=0 && t.gameY<FlxG.height)
++				mask|=1<<Std.int(t.gameX*4/FlxG.width);
++		}
++		legacyLanes.apply(pauseTap?0:mask,i->laneInputEvent(i,true),i->laneInputEvent(i,false));
++		if(legacyPauseIcon!=null)legacyPauseIcon.visible=startedCountdown && canPause && !paused && !endingSong && !inCutscene;
++		return pauseTap;
++	}
++	#end
++
+ 	public static var STRUM_X:Float = 42; // redundant
+ 	public static var STRUM_X_MIDDLESCROLL:Float = -278; // redundant
+ 	
+@@ -820,6 +842,11 @@ class PlayState extends MusicBeatState
+ 		notes.cameras = [camHUD];
+ 		playFields.cameras = [camHUD];
+ 		botplayTxt.cameras = [camHUD];
++		#if android
++		legacyPauseIcon=new FlxText(FlxG.width-94,12,80,'II',32);
++		legacyPauseIcon.setFormat(Paths.font('liberbold.ttf'),32,FlxColor.WHITE,CENTER,OUTLINE,FlxColor.BLACK);
++		legacyPauseIcon.alpha=0.72;legacyPauseIcon.camera=camHUD;legacyPauseIcon.visible=false;add(legacyPauseIcon);
++		#end
+ 		
+ 		addSongScripts('songs/${Paths.sanitize(SONG.song)}/');
+ 		addSongScripts('songs/${Paths.sanitize(SONG.song)}/scripts/');
+@@ -1920,7 +1947,7 @@ class PlayState extends MusicBeatState
+ 		
+ 		if (generatedMusic && !endingSong && !isCameraOnForcedPos) moveCameraSection();
+ 		
+-		if (controls.PAUSE && startedCountdown && canPause)
++		if ((controls.PAUSE #if android || pollLegacyLanes() #end) && startedCountdown && canPause)
+ 		{
+ 			if (!ScriptConstants.stopping(scripts.call('onPause'))) openPauseMenu();
+ 		}
+@@ -2914,7 +2941,7 @@ class PlayState extends MusicBeatState
+ 						
+ 						if (WeekData.weeksList[storyMeta.curWeek] != null)
+ 						{
+-							if (!ClientPrefs.getGameplaySetting('practice', false) && !ClientPrefs.getGameplaySetting('botplay', false))
++							if (!ClientPrefs.getGameplaySetting('practice', false) && !ClientPrefs.getGameplaySetting('botplay', false) #if android && !usedMobileBotplay #end)
+ 							{
+ 								StoryMenuState.weekCompleted.set(WeekData.weeksList[storyMeta.curWeek], true);
+ 								
+@@ -3001,7 +3028,7 @@ class PlayState extends MusicBeatState
+ 	
+ 	public function unlockAchievementPopup(id:String):Bool
+ 	{
+-		if (ClientPrefs.getGameplaySetting('practice', false) || ClientPrefs.getGameplaySetting('botplay', false)) return false;
++		if (ClientPrefs.getGameplaySetting('practice', false) || ClientPrefs.getGameplaySetting('botplay', false) #if android || usedMobileBotplay #end) return false;
+ 		if (!GameFlags.giveAchievement(id)) return false;
+ 		
+ 		popUpAchievement(id);
+@@ -3011,7 +3038,7 @@ class PlayState extends MusicBeatState
+ 	
+ 	public function unlockJsonAwards(?currentSong:String = null, ?extraCompletedWeeks:Array<String> = null):Int
+ 	{
+-		if (ClientPrefs.getGameplaySetting('practice', false) || ClientPrefs.getGameplaySetting('botplay', false)) return 0;
++		if (ClientPrefs.getGameplaySetting('practice', false) || ClientPrefs.getGameplaySetting('botplay', false) #if android || usedMobileBotplay #end) return 0;
+ 		
+ 		var unlockedCount:Int = 0;
+ 		for (id in GameFlags.unlockAwardsFromJson(currentSong, extraCompletedWeeks))
+@@ -3224,10 +3251,10 @@ class PlayState extends MusicBeatState
+ 		if (!startedCountdown || !generatedMusic || boyfriend.stunned) return;
+ 		
+ 		// HOLDING
+-		final up:Bool = controls.NOTE_UP;
+-		final right:Bool = controls.NOTE_RIGHT;
+-		final down:Bool = controls.NOTE_DOWN;
+-		final left:Bool = controls.NOTE_LEFT;
++		final up:Bool = controls.NOTE_UP #if android || legacyLanes.held(2) #end;
++		final right:Bool = controls.NOTE_RIGHT #if android || legacyLanes.held(3) #end;
++		final down:Bool = controls.NOTE_DOWN #if android || legacyLanes.held(1) #end;
++		final left:Bool = controls.NOTE_LEFT #if android || legacyLanes.held(0) #end;
+ 		final taunting:Bool = (controls.NOTE_TAUNT && (focusPlayer ?? boyfriend)?.canTaunt);
+ 		
+ 		var i:Int = notes.length;
+diff --git a/source/funkin/states/StoryMenuState.hx b/source/funkin/states/StoryMenuState.hx
+index eb43cf1..053aae7 100644
+--- a/source/funkin/states/StoryMenuState.hx
++++ b/source/funkin/states/StoryMenuState.hx
+@@ -15,6 +15,12 @@ import flixel.group.FlxSpriteGroup;
+ 
+ class StoryMenuState extends AmongUIState
+ {
++	#if android
++	var dragX:Float=0;var dragY:Float=0;
++	#end
++	#if android
++	final mobileTouch = new funkin.input.mobile.MenuTouch();
++	#end
+ 	public static var weekCompleted:Map<String, Bool> = new Map<String, Bool>();
+ 	
+ 	public static var currentNode:String = 'root';
+@@ -274,6 +280,17 @@ class StoryMenuState extends AmongUIState
+ 	
+ 	public override function update(elapsed:Float):Void
+ 	{
++		#if android
++		mobileTouch.poll(elapsed);
++        final g=mobileTouch.gesture;
++		if(!g.active && !g.dragging){dragX=0;dragY=0;}
++		if(!lockMovement && g.dragging) {
++			if(g.axis==1)dragX+=g.delta;else dragY+=g.delta;
++			if(Math.abs(dragX)>=90){ moveCruiser(dragX>0 ? EAST : WEST);dragX=0; }
++			if(Math.abs(dragY)>=90){ moveCruiser(dragY>0 ? SOUTH : NORTH);dragY=0; }
++		}
++		if(!lockMovement && mobileTouch.hit(cruiser,FlxG.camera)) accept();
++		#end
+ 		if (!lockMovement)
+ 		{
+ 			if (FlxG.sound.music != null && FlxG.sound.music.volume < .7) FlxG.sound.music.volume += (.5 * elapsed);
+diff --git a/source/funkin/states/TitleState.hx b/source/funkin/states/TitleState.hx
+index fcf42b7..63a53ce 100644
+--- a/source/funkin/states/TitleState.hx
++++ b/source/funkin/states/TitleState.hx
+@@ -14,6 +14,9 @@ import funkin.objects.Alphabet;
+ @:nullSafety
+ class TitleState extends MusicBeatState
+ {
++	#if android
++	final mobileTouch = new funkin.input.mobile.MenuTouch();
++	#end
+ 	public static var initialized:Bool = false;
+ 	public static var closedState:Bool = false;
+ 	
+@@ -164,6 +167,10 @@ class TitleState extends MusicBeatState
+ 	
+ 	override function update(elapsed:Float)
+ 	{
++		#if android
++		mobileTouch.poll(elapsed);
++
++		#end
+ 		if (FlxG.sound.music != null) Conductor.songPosition = FlxG.sound.music.time;
+ 		if (starFG != null && starBG != null)
+ 		{
+@@ -177,7 +184,7 @@ class TitleState extends MusicBeatState
+ 			return;
+ 		}
+ 		
+-		final pressedEnter:Bool = FlxG.gamepads.lastActive?.justPressed.START || FlxG.keys.justPressed.ENTER || controls.ACCEPT || FlxG.mouse.justPressed;
++		final pressedEnter:Bool = FlxG.gamepads.lastActive?.justPressed.START || FlxG.keys.justPressed.ENTER || controls.ACCEPT || FlxG.mouse.justPressed #if android || mobileTouch.gesture.tap #end;
+ 		
+ 		if (!transitioning && skippedIntro)
+ 		{
+diff --git a/source/funkin/states/options/BaseOptionsMenu.hx b/source/funkin/states/options/BaseOptionsMenu.hx
+index e125f64..5a7ab02 100644
+--- a/source/funkin/states/options/BaseOptionsMenu.hx
++++ b/source/funkin/states/options/BaseOptionsMenu.hx
+@@ -15,6 +15,9 @@ import funkin.backend.MusicBeatSubstate;
+ 
+ class BaseOptionsMenu extends MusicBeatSubstate
+ {
++	#if android
++	final mobileTouch = new funkin.input.mobile.MenuTouch();
++	#end
+ 	public var curOption:Option = null;
+ 	public var curSelected:Int = 0;
+ 	public var lastHovered:Int = 0;
+@@ -314,6 +317,23 @@ class BaseOptionsMenu extends MusicBeatSubstate
+ 	
+ 	override function update(elapsed:Float)
+ 	{
++		#if android
++		mobileTouch.poll(elapsed);
++        final g=mobileTouch.gesture;
++		if(g.axis==2 && useOptionOverflow && g.startY>=topBound && g.startY<=bottomBound) {
++			if(g.dragging)autoScroll=false;
++			currentScrollY=FlxMath.bound(currentScrollY+g.delta+g.coast(elapsed),getMinScroll(),0);
++			if(optionsScrollBar!=null) optionsScrollBar.setProgress(FlxMath.bound(currentScrollY / getMinScroll(),0,1));
++		}
++		if(g.tap && g.x<=88 && g.y<=92) {close();return;}
++		if(g.tap && g.y>=topBound && g.y<=bottomBound && nextAccept<=0) for(item in grpOptions.members) {
++			if(!mobileTouch.hit(item) && !mobileTouch.hit(getCheckboxById(item.ID)) && !mobileTouch.hit(getAddboxID(item.ID)))continue;
++			selectOption(item.ID);
++			if(curOption.type=='bool')toggleCurrentBool();
++			else if(curOption.type=='button')curOption.callback();
++			break;
++		}
++		#end
+ 		// scroll lerp
+ 		if (autoScroll)
+ 		{
+diff --git a/source/funkin/states/options/OptionsState.hx b/source/funkin/states/options/OptionsState.hx
+index 25e4722..e4fe320 100644
+--- a/source/funkin/states/options/OptionsState.hx
++++ b/source/funkin/states/options/OptionsState.hx
+@@ -14,6 +14,9 @@ import funkin.objects.menu.AmongControls;
+ 
+ class OptionsState extends MusicBeatState
+ {
++	#if android
++	final mobileTouch = new funkin.input.mobile.MenuTouch();
++	#end
+ 	public static var onPlayState:Bool = false;
+ 	
+ 	var options:Array<String> = [
+@@ -297,6 +300,17 @@ class OptionsState extends MusicBeatState
+ 	
+ 	override function update(elapsed:Float)
+ 	{
++		#if android
++		mobileTouch.poll(elapsed);
++        if(!blockAllInput && mobileTouch.gesture.tap && (mobileTouch.hit(menuBackButton) || (mobileTouch.gesture.x<=88 && mobileTouch.gesture.y<=92))) {
++			FlxG.sound.play(Paths.sound('cancelMenu'));
++			if(onPlayState){onPlayState=false;FlxG.switchState(PlayState.new);}else FlxG.switchState(MainMenuState.new);
++			return;
++		}
++		if(!blockAllInput && mobileTouch.gesture.tap) for(txt in optionTexts.members) if(mobileTouch.hit(txt)){
++			curSelected=txt.ID;changeSelection(0,true);openSelectedSubstate(options[curSelected]);return;
++		}
++		#end
+ 		super.update(elapsed);
+ 		
+ 		if (isHardcodedState())
+diff --git a/source/funkin/states/substates/CosmicubeSubState.hx b/source/funkin/states/substates/CosmicubeSubState.hx
+index 4b426ad..15c7e71 100644
+--- a/source/funkin/states/substates/CosmicubeSubState.hx
++++ b/source/funkin/states/substates/CosmicubeSubState.hx
+@@ -17,6 +17,13 @@ using StringTools;
+ 
+ class CosmicubeSubState extends MusicBeatSubstate
+ {
++	#if android
++	final cubeTouch=new funkin.input.mobile.MenuTouch();
++	var lastCubeX:Float=0;
++	var lastCubeY:Float=0;
++	var movedCubeDrag=false;
++	#end
++
+ 	var overlayCamera:FlxCamera;
+ 	var cubeCamera:FlxCamera;
+ 	// move to pluginpostlaunch
+@@ -272,6 +279,25 @@ class CosmicubeSubState extends MusicBeatSubstate
+ 		super.update(elapsed);
+ 		
+ 		FlxG.mouse.getViewPosition(cubeCamera, mousePos);
++		#if android
++		cubeTouch.poll(elapsed);
++		final g=cubeTouch.gesture;
++		final inCube=g.startX>=cubeCamera.x && g.startY>=cubeCamera.y
++			&& g.startX<cubeCamera.x+cubeCamera.width && g.startY<cubeCamera.y+cubeCamera.height;
++		if(!lockMovement){
++			if(cubeTouch.hit(menuBackButton,overlayCamera)){closeTween();return;}
++			if(selectedNode!=null && cubeTouch.hit(equipButton,overlayCamera)){equipNode(selectedNode);return;}
++			if(inCube && g.dragging && g.active){
++				if(!movedCubeDrag){lastCubeX=g.startX;lastCubeY=g.startY;movedCubeDrag=true;}
++				if(selectedNode!=null)selectNode(null);
++				cubeCamera.scroll.x-=(g.x-lastCubeX)/cubeCamera.zoom;
++				cubeCamera.scroll.y-=(g.y-lastCubeY)/cubeCamera.zoom;
++				lastCubeX=g.x;lastCubeY=g.y;
++			}
++			if(!g.active)movedCubeDrag=false;
++			if(inCube && g.tap){var node=getClickedNode(maze,true);if(selectedNode!=node)selectNode(node);}
++		}
++		#end
+ 		
+ 		if (!lockMovement)
+ 		{
+@@ -518,11 +544,11 @@ class CosmicubeSubState extends MusicBeatSubstate
+ 		return popUp;
+ 	}
+ 	
+-	public function getClickedNode(parent:CosmicubeNode):CosmicubeNode
++	public function getClickedNode(parent:CosmicubeNode, touch:Bool=false):CosmicubeNode
+ 	{
+ 		var clickedNode:CosmicubeNode = null;
+ 		
+-		if (parent.parent == null && FlxG.mouse.overlaps(parent.bg, cubeCamera)) return parent;
++		if (parent.parent == null && (#if android touch ? cubeTouch.hit(parent.bg,cubeCamera) : #end FlxG.mouse.overlaps(parent.bg, cubeCamera))) return parent;
+ 		
+ 		for (n in parent.attachedNodes)
+ 		{
+@@ -530,9 +556,9 @@ class CosmicubeSubState extends MusicBeatSubstate
+ 			var node:CosmicubeNode = cast n;
+ 			if (node.bg == null || !node.bg.visible || !node.bg.active) continue;
+ 			
+-			if (FlxG.mouse.overlaps(node.bg, cubeCamera)) return node;
++			if ((#if android touch ? cubeTouch.hit(node.bg,cubeCamera) : #end FlxG.mouse.overlaps(node.bg, cubeCamera))) return node;
+ 			
+-			clickedNode ??= getClickedNode(node);
++			clickedNode ??= getClickedNode(node,touch);
+ 		}
+ 		
+ 		return clickedNode;
+diff --git a/source/funkin/states/substates/GameOverSubstate.hx b/source/funkin/states/substates/GameOverSubstate.hx
+index 295d747..d850ad9 100644
+--- a/source/funkin/states/substates/GameOverSubstate.hx
++++ b/source/funkin/states/substates/GameOverSubstate.hx
+@@ -18,6 +18,12 @@ import funkin.objects.menu.AmongControls;
+  */
+ class GameOverSubstate extends MusicBeatSubstate
+ {
++	#if android
++	var mobileBack:FlxSprite;var mobileRetry:FlxText;
++	#end
++	#if android
++	final mobileTouch = new funkin.input.mobile.MenuTouch();
++	#end
+ 	/**
+ 	 * Static reference to the substate. Used for scripting purposes.
+ 	 */
+@@ -117,6 +123,13 @@ class GameOverSubstate extends MusicBeatSubstate
+ 		], false);
+ 		bottomControls.camera = camCTRL;
+ 		add(bottomControls);
++		#if android
++		mobileBack=new FlxSprite(22,18,Paths.image('menu/common/menuBack'));
++		mobileBack.setGraphicSize(64);mobileBack.updateHitbox();mobileBack.camera=camCTRL;add(mobileBack);
++		mobileRetry=new FlxText(0,FlxG.height-115,FlxG.width,Lang.str('restartsong'),42);
++		mobileRetry.setFormat(Paths.font('liberbold.ttf'),42,FlxColor.WHITE,CENTER,OUTLINE,FlxColor.BLACK);
++		mobileRetry.camera=camCTRL;add(mobileRetry);
++		#end
+ 		
+ 		super.create();
+ 		
+@@ -153,15 +166,26 @@ class GameOverSubstate extends MusicBeatSubstate
+ 	
+ 	override function update(elapsed:Float)
+ 	{
++		#if android
++		mobileTouch.poll(elapsed);
++
++		#end
+ 		PlayState.instance?.scripts.call('onUpdate', [elapsed]);
+ 		super.update(elapsed);
+ 		
+-		if (controls.ACCEPT || FlxG.mouse.justPressed)
++        #if android
++        var wantBack=mobileTouch.hit(mobileBack,camCTRL);
++        var wantRetry=mobileTouch.hit(mobileRetry,camCTRL);
++        #else
++        var wantBack=false;
++        var wantRetry=FlxG.mouse.justPressed;
++        #end
++        if(!wantBack && (controls.ACCEPT || wantRetry))
+ 		{
+ 			endBullshit();
+ 		}
+ 		
+-		if (controls.BACK)
++		if (!isEnding && (controls.BACK || wantBack))
+ 		{
+ 			if (PlayState.instance?.scripts.call('onGameOverCancel', []) != ScriptConstants.STOP_FUNC)
+ 			{
+diff --git a/source/funkin/states/substates/PauseSubState.hx b/source/funkin/states/substates/PauseSubState.hx
+index 1f2491d..3a76426 100644
+--- a/source/funkin/states/substates/PauseSubState.hx
++++ b/source/funkin/states/substates/PauseSubState.hx
+@@ -13,12 +13,22 @@ import flixel.util.FlxStringUtil;
+ 
+ class PauseSubState extends funkin.backend.MusicBeatSubstate
+ {
++	#if android
++	function mobileBotLabel():String return PlayState.instance?.cpuControlled==true ? 'Botplay: On' : 'Botplay: Off';
++	#end
++
++	#if android
++	var mobileBack:FlxSprite;
++	#end
++	#if android
++	final mobileTouch = new funkin.input.mobile.MenuTouch();
++	#end
+ 	public static var instance:PauseSubState;
+ 	public static var songName:String = '';
+ 	
+ 	var pauseMusic:FlxSound;
+ 	var pauseGroup:FlxSpriteGroup;
+-	var options:Array<String> = ['resumesong', 'restartsong', 'options', 'backtomenu'];
++	var options:Array<String> = ['resumesong', 'restartsong', #if android 'mobilebotplay', #end 'options', 'backtomenu'];
+ 	
+ 	var pauseBG:FlxSprite;
+ 	var optionText:Array<FlxText> = [];
+@@ -99,11 +109,11 @@ class PauseSubState extends funkin.backend.MusicBeatSubstate
+ 		
+ 		for (i in 0...options.length)
+ 		{
+-			var opt = new FlxText(-640, 0, -1, Lang.str(options[i]));
++			var opt = new FlxText(-640, 0, -1, #if android options[i]=='mobilebotplay' ? mobileBotLabel() : #end Lang.str(options[i]));
+ 			
+ 			if (options[i] == 'skiptotime') skipToTimeOption = opt;
+ 			
+-			opt.setFormat(Paths.font('liber.ttf'), Std.int(48 * scale), FlxColor.WHITE, FlxTextAlign.LEFT, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
++			opt.setFormat(Paths.font(#if android 'liberbold.ttf' #else 'liber.ttf' #end), Std.int(48 * scale), FlxColor.WHITE, FlxTextAlign.LEFT, FlxTextBorderStyle.OUTLINE, FlxColor.BLACK);
+ 			opt.borderSize = 2;
+ 			opt.y = FlxG.height / 2 + (i * 60 * scale) - opt.height;
+ 			opt.ID = i;
+@@ -118,6 +128,10 @@ class PauseSubState extends funkin.backend.MusicBeatSubstate
+ 		
+ 		add(pauseGroup);
+ 		add(looksie);
++		#if android
++		mobileBack=new FlxSprite(24,18,Paths.image('menu/common/menuBack'));
++		mobileBack.setGraphicSize(64);mobileBack.updateHitbox();mobileBack.camera=cam;add(mobileBack);
++		#end
+ 		cameras = [cam];
+ 		
+ 		skipToTime = Math.max(PlayState.instance.getSongTime(), 0);
+@@ -155,6 +169,11 @@ class PauseSubState extends funkin.backend.MusicBeatSubstate
+ 	
+ 	override function update(elapsed:Float)
+ 	{
++		#if android
++		mobileTouch.poll(elapsed);
++        if(mobileTouch.hit(mobileBack,mobileBack.camera)){if(viewingMode)changeView(false);else close();return;}
++		if(!viewingMode)for(item in optionText)if(mobileTouch.hit(item,item.camera)){curSelect=item.ID;acceptChoice();return;}
++		#end
+ 		if (pauseMusic != null && pauseMusic.volume < 0.5) pauseMusic.volume += 0.01 * elapsed;
+ 		super.update(elapsed);
+ 		
+@@ -321,6 +340,16 @@ class PauseSubState extends funkin.backend.MusicBeatSubstate
+ 				OptionsState.onPlayState = true;
+ 				FlxG.switchState(() -> new OptionsState());
+ 				
++            #if android
++			case 'mobilebotplay':
++				var game=PlayState.instance;
++				if(game!=null){
++					game.cpuControlled=!game.cpuControlled;
++					if(game.cpuControlled)game.usedMobileBotplay=true;
++					if(game.botplayTxt!=null)game.botplayTxt.visible=game.cpuControlled;
++					optionText[curSelect].text=mobileBotLabel();
++				}
++			#end
+ 			case 'backtomenu':
+ 				returnToMain();
+ 		}
+diff --git a/source/funkin/input/mobile/GestureCore.hx b/source/funkin/input/mobile/GestureCore.hx
+new file mode 100644
+index 0000000..f1e44d6
+--- /dev/null
++++ b/source/funkin/input/mobile/GestureCore.hx
+@@ -0,0 +1,56 @@
++package funkin.input.mobile;
++
++/** A fresh gesture starts with zero displacement; velocity is expressed in logical pixels per second. */
++class GestureCore {
++	public var active(default, null) = false;
++	public var dragging(default, null) = false;
++	public var tap(default, null) = false;
++	public var axis(default, null):Int = 0;
++	public var x(default, null):Float = 0;
++	public var y(default, null):Float = 0;
++	public var delta(default, null):Float = 0;
++	public var velocity(default, null):Float = 0;
++	public var startX(default, null):Float = 0;
++	public var startY(default, null):Float = 0;
++	var age:Float = 0;
++	var elapsedSinceMove:Float = 0;
++	public function new() {}
++	public function begin(x:Float,y:Float):Void {
++		clear(); active=true; startX=this.x=x; startY=this.y=y;
++	}
++	public function tick(dt:Float):Void {
++		tap=false;delta=0;age+=dt;
++		if(active) {
++			elapsedSinceMove+=dt;
++			if(elapsedSinceMove>0.07)velocity *= Math.exp(-dt*14);
++		}
++	}
++	public function move(nx:Float,ny:Float,dt:Float):Void {
++		if(!active)return;
++		final dx=nx-startX,dy=ny-startY;
++		if(!dragging && Math.max(Math.abs(dx),Math.abs(dy))>=12) {
++			dragging=true; axis=Math.abs(dx)>Math.abs(dy)?1:2;
++			delta=(axis==1?dx:dy);
++		} else if(dragging)delta += (axis==1?nx-x:ny-y);
++		x=nx;y=ny;
++		if(delta!=0) {
++			final instant=Math.max(-2600,Math.min(2600,delta/Math.max(0.012,dt)));
++			velocity=velocity*0.58+instant*0.42;
++			elapsedSinceMove=0;
++		}
++	}
++	public function end(nx:Float,ny:Float,dt:Float):Void {
++		if(!active)return;
++		move(nx,ny,dt);
++		active=false;
++		tap=!dragging && age<0.65;
++	}
++	public function coast(dt:Float):Float {
++		if(active || Math.abs(velocity)<12)return 0;
++		velocity *= Math.exp(-dt*9.5);
++		return velocity*dt;
++	}
++	public function clear():Void {
++		active=false;dragging=false;tap=false;axis=0;delta=0;velocity=0;age=0;elapsedSinceMove=0;
++	}
++}
+diff --git a/source/funkin/input/mobile/LaneInput.hx b/source/funkin/input/mobile/LaneInput.hx
+new file mode 100644
+index 0000000..aea4893
+--- /dev/null
++++ b/source/funkin/input/mobile/LaneInput.hx
+@@ -0,0 +1,13 @@
++package funkin.input.mobile;
++
++/** Maps contacts to lanes; one released finger cannot cancel a second finger in the same lane. */
++class LaneInput {
++	var lanes:Array<Bool>=[false,false,false,false];
++	public function new() {}
++	public inline function held(lane:Int):Bool return lanes[lane];
++	public function apply(mask:Int, press:Int->Void, release:Int->Void):Void {
++		for(i in 0...4) if(lanes[i] && (mask&(1<<i))==0){lanes[i]=false;release(i);}
++		for(i in 0...4) if(!lanes[i] && (mask&(1<<i))!=0){lanes[i]=true;press(i);}
++	}
++	public inline function clear(release:Int->Void):Void apply(0,_ -> {},release);
++}
+diff --git a/source/funkin/input/mobile/MenuTouch.hx b/source/funkin/input/mobile/MenuTouch.hx
+new file mode 100644
+index 0000000..6627d8e
+--- /dev/null
++++ b/source/funkin/input/mobile/MenuTouch.hx
+@@ -0,0 +1,37 @@
++package funkin.input.mobile;
++
++import flixel.FlxG;
++import flixel.FlxCamera;
++import flixel.FlxObject;
++import flixel.math.FlxPoint;
++
++/** Converts one real tap into a hit against the existing camera-space menu object. */
++class MenuTouch {
++	public final gesture=new GestureCore();
++	var id:Int=-1;
++	public function new() {}
++	public function poll(elapsed:Float):Void {
++		gesture.tick(elapsed);
++		#if android
++		var found=false;
++		for(t in FlxG.touches.list) {
++			if(id<0 && t.justPressed) {
++				id=t.touchPointID;
++				gesture.begin(t.gameX,t.gameY);
++			}
++			if(t.touchPointID!=id)continue;
++			found=true;
++			if(t.justReleased) {gesture.end(t.gameX,t.gameY,elapsed); id=-1;}
++			else if(t.gameX!=gesture.x || t.gameY!=gesture.y) gesture.move(t.gameX,t.gameY,elapsed);
++			break;
++		}
++		if(!found && id>=0) {gesture.clear();id=-1;}
++		#end
++	}
++	public function hit(object:FlxObject,?cam:FlxCamera):Bool {
++		if(!gesture.tap || object==null || !object.alive || !object.visible)return false;
++		final p=FlxPoint.get(gesture.x,gesture.y);
++		final result=object.overlapsPoint(p,true,cam==null?FlxG.camera:cam);
++		p.put();return result;
++	}
++}
+diff --git a/tests/LegacyTouchTest.hx b/tests/LegacyTouchTest.hx
+new file mode 100644
+index 0000000..d9b7d17
+--- /dev/null
++++ b/tests/LegacyTouchTest.hx
+@@ -0,0 +1,23 @@
++import funkin.input.mobile.GestureCore;
++import funkin.input.mobile.LaneInput;
++class LegacyTouchTest {
++	static function check(ok:Bool,message:String) if(!ok) throw message;
++	static function main() {
++		final g=new GestureCore();
++		for(i in 0...8) {
++			g.begin(110,310);g.tick(0.016);g.move(107,205,0.016);
++			check(g.axis==2 && g.delta<0,"each swipe works");
++			g.end(106,170,0.016);check(!g.tap && g.coast(0.016)<0,"swipe never taps and glides");
++		}
++		g.begin(90,123);g.tick(0.04);g.end(92,125,0.016);check(g.tap && !g.dragging,"direct tap");
++		g.begin(100,115);g.move(225,120,0.016);check(g.axis==1,"side swipe");
++		g.clear();check(!g.active && g.coast(.1)==0,"cancel clears motion");
++		g.begin(0,0);g.move(0,70,0.016);for(i in 0...30)g.tick(.016);
++		g.end(0,70,.016);check(g.coast(.016)==0,"rested finger doesn't launch");
++		final l=new LaneInput(), presses=[], releases=[];
++		l.apply(3,i->presses.push(i),i->releases.push(i));check(l.held(0)&&l.held(1),"chord");
++		l.apply(6,i->presses.push(i),i->releases.push(i));check(l.held(1)&&l.held(2)&&!l.held(0),"glide");
++		l.clear(i->releases.push(i));check(presses.join(',')=='0,1,2' && releases.join(',')=='0,1,2',"lane press/release sequence");
++		Sys.println('PASS: repeated swipe, inertia, direct tap, horizontal lock, cancellation, chord, and glide');
++	}
++}
