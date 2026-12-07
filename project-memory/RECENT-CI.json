@@ -4,6 +4,61 @@
   "branch": "impostor-v4-menu-repair",
   "runs": [
     {
+      "run_id": 47744407293,
+      "head_sha": "308491f0378caaf8e4b0696eb000f4888bcf5ac5",
+      "status": "success",
+      "run_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47744407293",
+      "jobs": {
+        "build": {
+          "job_id": 146382798558,
+          "status": "success",
+          "job_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47744407293/job/146382798558",
+          "checks": {
+            "compile_android": "success",
+            "save_signed_candidate": "success"
+          }
+        },
+        "freeplay": {
+          "job_id": 146392597103,
+          "status": "success",
+          "job_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47744407293/job/146392597103",
+          "checks": {
+            "fetch_candidate": "success",
+            "inspect_package": "success",
+            "save_emulator_evidence": "success"
+          }
+        },
+        "story": {
+          "job_id": 146392597105,
+          "status": "success",
+          "job_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47744407293/job/146392597105",
+          "checks": {
+            "fetch_candidate": "success",
+            "inspect_package": "success",
+            "save_emulator_evidence": "success"
+          }
+        }
+      },
+      "artifacts": {
+        "freeplay_evidence": {
+          "artifact_id": 16028987247,
+          "bytes": 1702477
+        },
+        "story_evidence": {
+          "artifact_id": 16028902876,
+          "bytes": 2673528
+        },
+        "compiler_evidence": {
+          "artifact_id": 16028841589,
+          "bytes": 84481
+        },
+        "signed_apk_zip": {
+          "artifact_id": 16028332904,
+          "bytes": 1901516366
+        }
+      }
+    },
+    {
       "run_id": 47737433085,
       "head_sha": "b4ca2e736b9e479930249996d28e73b5932a7eba",
       "status": "failure",
@@ -387,63 +442,6 @@
         "freeplay_evidence": {
           "artifact_id": 16012449825,
           "bytes": 1623790
-        }
-      }
-    },
-    {
-      "run_id": 47703819538,
-      "head_sha": "9a654ab414accd31f722e781f2838f8e237bc5c7",
-      "status": "failure",
-      "run_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47703819538",
-      "jobs": {
-        "build": {
-          "job_id": 146253644590,
-          "status": "success",
-          "job_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47703819538/job/146253644590",
-          "checks": {
-            "compile_android": "success",
-            "save_signed_candidate": "success"
-          }
-        },
-        "story": {
-          "job_id": 146260571842,
-          "status": "failure",
-          "job_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47703819538/job/146260571842",
-          "checks": {
-            "fetch_candidate": "success",
-            "inspect_package": "success",
-            "run_android_smoke_test": "failure",
-            "save_emulator_evidence": "success"
-          }
-        },
-        "freeplay": {
-          "job_id": 146260572056,
-          "status": "success",
-          "job_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47703819538/job/146260572056",
-          "checks": {
-            "fetch_candidate": "success",
-            "inspect_package": "success",
-            "run_android_smoke_test": "success",
-            "save_emulator_evidence": "success"
-          }
-        }
-      },
-      "artifacts": {
-        "freeplay_evidence": {
-          "artifact_id": 16011905488,
-          "bytes": 1516512
-        },
-        "signed_apk_zip": {
-          "artifact_id": 16011630467,
-          "bytes": 1901909582
-        },
-        "compiler_evidence": {
-          "artifact_id": 16011550784,
-          "bytes": 83305
-        },
-        "story_evidence": {
-          "artifact_id": 16011401071,
-          "bytes": 1488870
         }
       }
     }
