@@ -82,6 +82,53 @@ index 8e8a286..b2778ab 100644
  	}
  	
  	function logoFunc()
+diff --git a/source/funkin/FunkinAssets.hx b/source/funkin/FunkinAssets.hx
+index ed1c71e..654e9a2 100644
+--- a/source/funkin/FunkinAssets.hx
++++ b/source/funkin/FunkinAssets.hx
+@@ -128,8 +128,14 @@ class FunkinAssets
+ 		return FileSystem.exists(directory) ? FileSystem.readDirectory(directory) : []; // doing a check because i want this to maintain parity with ther assets variation
+ 		#else
+ 		if (directory.trim().length == 0) return [];
+-		var dir = Assets.list().filter(string -> string.contains(directory));
+-		return dir.map(string -> string.replace(directory, '').replace('/', ''));
++		final prefix=directory.endsWith('/')?directory:directory+'/';
++		var names:Array<String>=[];
++		for(path in Assets.list()) if(path.startsWith(prefix)) {
++			final rel=path.substr(prefix.length);
++			final name=rel.split('/')[0];
++			if(name.length>0 && !names.contains(name)) names.push(name);
++		}
++		return names;
+ 		#end
+ 	}
+ 	
+diff --git a/source/funkin/Paths.hx b/source/funkin/Paths.hx
+index 143723c..1f8ea4f 100644
+--- a/source/funkin/Paths.hx
++++ b/source/funkin/Paths.hx
+@@ -455,7 +455,7 @@ class Paths
+ 		}
+ 		#end
+ 		
+-		if (FunkinAssets.exists(getCorePath(directory))) folders.push(getCorePath(directory));
++		if (FunkinAssets.isDirectory(getCorePath(directory))) folders.push(getCorePath(directory));
+ 		
+ 		for (folder in folders)
+ 		{
+diff --git a/source/funkin/api/DiscordClient.hx b/source/funkin/api/DiscordClient.hx
+index e0f9e8f..1ec37c0 100644
+--- a/source/funkin/api/DiscordClient.hx
++++ b/source/funkin/api/DiscordClient.hx
+@@ -206,6 +206,8 @@ class DiscordClient
+ 	public static function close():Void {}
+ 	
+ 	public static function init() {}
++
++	public static function check():Void {}
+ 	
+ 	static function set_rpcId(value:String):String return (rpcId = value);
+ }
 diff --git a/source/funkin/backend/among/AmongUIState.hx b/source/funkin/backend/among/AmongUIState.hx
 index f27ac41..3bcb83a 100644
 --- a/source/funkin/backend/among/AmongUIState.hx
@@ -107,6 +154,105 @@ index f27ac41..3bcb83a 100644
  		if (!lockMovement && (controls.BACK || (backButton.alive && FlxG.mouse.justPressed && FlxG.mouse.overlaps(backButton, camUpper)))) exit();
  		
  		super.update(elapsed);
+diff --git a/source/funkin/data/CosmicubeData.hx b/source/funkin/data/CosmicubeData.hx
+index b07982e..c3acaf0 100644
+--- a/source/funkin/data/CosmicubeData.hx
++++ b/source/funkin/data/CosmicubeData.hx
+@@ -68,31 +68,36 @@ class CosmicubeData
+ 		cosmicubeMetas.clear();
+ 		cosmicubeItems.clear();
+ 		
+-		var directories:Array<String> = [Paths.mods(), Paths.getCorePath()];
++		var directories:Array<String> = [#if MODS_ALLOWED Paths.mods(), #end Paths.getCorePath()];
+ 		
++		#if MODS_ALLOWED
+ 		for (mod in Mods.parseList().enabled)
+ 			directories.push(Paths.mods('$mod/'));
++		#end
+ 			
+ 		// parse items stuff
+ 		for (dir in directories)
+ 		{
+ 			var modFolder:Null<String> = null;
++
++			#if MODS_ALLOWED
+ 			if (dir.startsWith(Paths.mods()))
+ 			{
+ 				modFolder = dir.substring(Paths.mods().length, dir.length - 1);
+ 			}
++			#end
+ 			
+ 			var dir:String = '${dir}data/cosmicube/';
+ 			
+-			if (!FunkinAssets.exists(dir)) continue;
++			if (!FunkinAssets.isDirectory(dir)) continue;
+ 			
+-			for (file in FileSystem.readDirectory(dir))
++			for (file in FunkinAssets.readDirectory(dir))
+ 			{
+ 				if (!file.endsWith('.json')) continue;
+ 				
+ 				var fileName:String = file.substr(0, file.indexOf('.json'));
+ 				
+-				var meta:CosmicubeMetadata = haxe.Json.parse(File.getContent('$dir/$file'));
++				var meta:CosmicubeMetadata = haxe.Json.parse(FunkinAssets.getContent(Path.join([dir,file])));
+ 				meta.fileName = fileName;
+ 				meta.mod = modFolder;
+ 				
+@@ -107,15 +112,15 @@ class CosmicubeData
+ 	{
+ 		final list:Array<ShopItemData> = [];
+ 		
+-		if (!FunkinAssets.exists(dir) || !FunkinAssets.isDirectory(dir)) return list;
++		if (!FunkinAssets.isDirectory(dir)) return list;
+ 		
+-		for (file in FileSystem.readDirectory(dir))
++		for (file in FunkinAssets.readDirectory(dir))
+ 		{
+ 			if (!file.endsWith('.json')) continue;
+ 			
+ 			var fileName:String = file.substr(0, file.indexOf('.json'));
+ 			
+-			var data:ShopItemData = haxe.Json.parse(File.getContent('$dir/$file'));
++			var data:ShopItemData = haxe.Json.parse(FunkinAssets.getContent(Path.join([dir,file])));
+ 			data.currency = meta.currency;
+ 			data.fileName = fileName;
+ 			
+diff --git a/source/funkin/data/Lang.hx b/source/funkin/data/Lang.hx
+index 0960cba..7f5d8c6 100644
+--- a/source/funkin/data/Lang.hx
++++ b/source/funkin/data/Lang.hx
+@@ -77,10 +77,12 @@ class Lang
+ 	{
+ 		var mergedLang:Null<LanguageRaw> = null;
+ 		
+-		var directories:Array<String> = [Paths.mods(), Paths.getCorePath()];
++		var directories:Array<String> = [#if MODS_ALLOWED Paths.mods(), #end Paths.getCorePath()];
+ 		
++		#if MODS_ALLOWED
+ 		for (mod in Mods.enabled)
+ 			directories.push(Paths.mods('$mod/'));
++		#end
+ 			
+ 		for (dir in directories)
+ 		{
+diff --git a/source/funkin/scripts/FunkinScript.hx b/source/funkin/scripts/FunkinScript.hx
+index ac1a0a4..b40f3bc 100644
+--- a/source/funkin/scripts/FunkinScript.hx
++++ b/source/funkin/scripts/FunkinScript.hx
+@@ -55,9 +55,11 @@ class FunkinScript extends IrisEx implements IFlxDestroyable
+ 	{
+ 		var prefix = '[$prefix$fileName:$lineNumber]';
+ 		
++			#if MODS_ALLOWED
+ 		final modPath:String = Paths.mods(Mods.currentModDirectory + '/');
+ 		if (fileName.startsWith(modPath)) prefix = prefix.replace(modPath, '');
+-		#if ASSET_REDIRECT else if (fileName.startsWith(Paths.trail)) prefix = prefix.replace(Paths.trail, ''); #end
++		#end
++		#if ASSET_REDIRECT if (fileName.startsWith(Paths.trail)) prefix = prefix.replace(Paths.trail, ''); #end
+ 		
+ 		return '$prefix - $x';
+ 	}
 diff --git a/source/funkin/states/FlashingState.hx b/source/funkin/states/FlashingState.hx
 index 17b8339..9c847f5 100644
 --- a/source/funkin/states/FlashingState.hx
