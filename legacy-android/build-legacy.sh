@@ -96,6 +96,37 @@ w="$build/apk-package"
 tools="$ANDROID_HOME/build-tools/36.0.0"
 platform="$ANDROID_HOME/platforms/android-35/android.jar"
 mkdir -p "$w"/{java,classes,dex} "$root/legacy-output"
+python3 - "$a/AndroidManifest.xml" "$a/java" "$w/AndroidManifest.xml" <<'PY'
+import re, sys, xml.etree.ElementTree as E
+from pathlib import Path
+src, java, dst = map(Path, sys.argv[1:])
+expected = 'io.vsimpostor.legacy.android'
+ns = 'http://schemas.android.com/apk/res/android'
+def attr(key): return '{'+ns+'}'+key
+E.register_namespace('android', ns)
+doc = E.parse(src)
+root = doc.getroot()
+files = list(java.rglob('MainActivity.java'))
+if len(files) != 1:
+    raise SystemExit(f'Expected one generated MainActivity.java, found {len(files)}')
+names = re.findall(r'(?m)^[ \t]*package[ \t]+([\w.]+)[ \t]*;', files[0].read_text(encoding='utf-8'))
+actual = root.get('package')
+print(f'Legacy package preflight: manifest={actual!r}, Java={names!r}, expected={expected!r}', flush=True)
+if root.tag != 'manifest' or names != [expected] or actual not in (None, '', expected):
+    raise SystemExit('Generated Legacy manifest/Java package mismatch')
+app = root.find('application')
+if app is None:
+    raise SystemExit('Generated Legacy manifest has no application')
+matches = [a for a in app.findall('activity') if a.get(attr('name')) in ('MainActivity','.MainActivity',expected+'.MainActivity')]
+if len(matches) != 1:
+    raise SystemExit('Expected one matching MainActivity in generated Legacy manifest')
+root.set('package', expected)
+matches[0].set(attr('name'), expected+'.MainActivity')
+root.set(attr('versionCode'), '10105')
+root.set(attr('versionName'), '1.1.3-android-qa3')
+app.set(attr('extractNativeLibs'), 'true')
+doc.write(dst,encoding='utf-8',xml_declaration=True)
+PY
 test -f "$target/haxe/release.hxml"
 haxe "$target/haxe/release.hxml" -D android -D PLATFORM=android-28 -D HXCPP_ARM64 2>&1 | tee "$root/legacy-evidence/haxe.txt"
 (
@@ -106,17 +137,6 @@ app="$(find "$target/obj" -type f -name libApplicationMain-64.so -print -quit)"
 test -s "$app"
 ndk="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
 "$ndk/llvm-strip" --strip-unneeded -o "$w/libApplicationMain.so" "$app"
-python3 - "$a/AndroidManifest.xml" "$w/AndroidManifest.xml" <<'PY'
-import sys, xml.etree.ElementTree as E
-ns='http://schemas.android.com/apk/res/android'
-E.register_namespace('android', ns)
-doc=E.parse(sys.argv[1]); root=doc.getroot()
-assert root.get('package') == 'io.vsimpostor.legacy.android'
-root.set('{'+ns+'}versionCode','10105')
-root.set('{'+ns+'}versionName','1.1.3-android-qa3')
-root.find('application').set('{'+ns+'}extractNativeLibs','true')
-doc.write(sys.argv[2],encoding='utf-8',xml_declaration=True)
-PY
 "$tools/aapt2" compile --dir "$a/res" -o "$w/resources.zip"
 "$tools/aapt2" link -I "$platform" --manifest "$w/AndroidManifest.xml" --min-sdk-version 28 --target-sdk-version 34 --java "$w/java" -o "$w/unsigned.apk" "$w/resources.zip"
 find "$a/java" "$target/bin/deps/extension-api/src/main/java" "$w/java" -type f -name '*.java' -print > "$w/sources.txt"
@@ -165,5 +185,7 @@ rm "$key" "$w/aligned.apk"; unset pass
 "$tools/apksigner" verify --verbose "$out" | tee "$root/legacy-evidence/signature.txt"
 "$tools/zipalign" -c -P 16 4 "$out"
 "$tools/aapt2" dump badging "$out" | tee "$root/legacy-evidence/badging.txt"
+grep -F "package: name='io.vsimpostor.legacy.android'" "$root/legacy-evidence/badging.txt" >/dev/null || { echo '::error::Unexpected signed APK package'; exit 1; }
+grep -F "launchable-activity: name='io.vsimpostor.legacy.android.MainActivity'" "$root/legacy-evidence/badging.txt" >/dev/null || { echo '::error::Unexpected signed APK launch activity'; exit 1; }
 (cd "$root/legacy-output"; sha256sum *.apk | tee SHA256.txt)
 python3 "$root/legacy-android/qa/audit-apk-assets.py" "$out" | tee "$root/legacy-evidence/startup-assets.txt"
