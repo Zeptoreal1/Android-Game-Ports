@@ -395,7 +395,7 @@ index b106018..16bf034 100644
  		
  		var i:Int = notes.length;
 diff --git a/source/funkin/states/StoryMenuState.hx b/source/funkin/states/StoryMenuState.hx
-index eb43cf1..053aae7 100644
+index eb43cf1..7363434 100644
 --- a/source/funkin/states/StoryMenuState.hx
 +++ b/source/funkin/states/StoryMenuState.hx
 @@ -15,6 +15,12 @@ import flixel.group.FlxSpriteGroup;
@@ -411,7 +411,7 @@ index eb43cf1..053aae7 100644
  	public static var weekCompleted:Map<String, Bool> = new Map<String, Bool>();
  	
  	public static var currentNode:String = 'root';
-@@ -274,6 +280,17 @@ class StoryMenuState extends AmongUIState
+@@ -274,6 +280,22 @@ class StoryMenuState extends AmongUIState
  	
  	public override function update(elapsed:Float):Void
  	{
@@ -425,6 +425,11 @@ index eb43cf1..053aae7 100644
 +			if(Math.abs(dragY)>=90){ moveCruiser(dragY>0 ? SOUTH : NORTH);dragY=0; }
 +		}
 +		if(!lockMovement && mobileTouch.hit(cruiser,FlxG.camera)) accept();
++		else if(!lockMovement && g.tap && g.x>=70 && g.x<=FlxG.width-70)
++			for(node in nodes)if(node!=maze && mobileTouch.hit(node.center,FlxG.camera)){
++				if(node.unlocked)goTo(node);else lockAnim(node);
++				break;
++			}
 +		#end
  		if (!lockMovement)
  		{
@@ -745,6 +750,24 @@ index 1f2491d..3a76426 100644
  			case 'backtomenu':
  				returnToMain();
  		}
+diff --git a/source/funkin/video/FunkinVideoSprite.hx b/source/funkin/video/FunkinVideoSprite.hx
+index 65989a6..1297550 100644
+--- a/source/funkin/video/FunkinVideoSprite.hx
++++ b/source/funkin/video/FunkinVideoSprite.hx
+@@ -215,6 +215,13 @@ class FunkinVideoSprite extends FlxVideoSprite
+ 			}
+ 		}
+ 		
++		#if android
++		if(location is String){
++			final packaged=LegacyAndroidMedia.fileFor(cast location);
++			if(packaged==null)return false;
++			return super.load(cast packaged,options);
++		}
++		#end
+ 		return super.load(location, options);
+ 	}
+ 	
 diff --git a/source/funkin/input/mobile/GestureCore.hx b/source/funkin/input/mobile/GestureCore.hx
 new file mode 100644
 index 0000000..f1e44d6
@@ -869,6 +892,48 @@ index 0000000..6627d8e
 +		p.put();return result;
 +	}
 +}
+diff --git a/source/funkin/video/LegacyAndroidMedia.hx b/source/funkin/video/LegacyAndroidMedia.hx
+new file mode 100644
+index 0000000..203f227
+--- /dev/null
++++ b/source/funkin/video/LegacyAndroidMedia.hx
+@@ -0,0 +1,36 @@
++package funkin.video;
++#if android
++import lime.system.System;
++import haxe.io.Path;
++import haxe.crypto.Sha256;
++import sys.FileSystem;
++import sys.io.File;
++import funkin.FunkinAssets;
++
++class LegacyAndroidMedia {
++	public static function fileFor(asset:String):Null<String>{
++		if(asset==null || asset.length==0)return null;
++		if(FileSystem.exists(asset) && !FileSystem.isDirectory(asset))return asset;
++		if(!asset.startsWith('assets/videos/') || asset.indexOf('..')>=0 || !FunkinAssets.exists(asset))return null;
++		final dir=Path.join([System.applicationStorageDirectory,'legacy-media-v1']);
++		final original=Path.withoutDirectory(asset);
++		final target=Path.join([dir,Sha256.encode(asset).substr(0,16)+'-'+original]);
++		final partial=target+'.partial';
++		try {
++			if(!FileSystem.exists(dir))FileSystem.createDirectory(dir);
++			if(!FileSystem.exists(target)||FileSystem.stat(target).size<=0){
++				final bytes=FunkinAssets.getBytes(asset);
++				if(bytes==null || bytes.length<16)return null;
++				File.saveBytes(partial,bytes);
++				if(FileSystem.exists(target))FileSystem.deleteFile(target);
++				FileSystem.rename(partial,target);
++			}
++			return target;
++		}catch(e:Dynamic) {
++			if(FileSystem.exists(partial))try FileSystem.deleteFile(partial) catch(_:Dynamic){}
++			trace('Legacy media staging failed: '+asset+' '+e);
++			return null;
++		}
++	}
++}
++#end
 diff --git a/tests/LegacyTouchTest.hx b/tests/LegacyTouchTest.hx
 new file mode 100644
 index 0000000..d9b7d17
