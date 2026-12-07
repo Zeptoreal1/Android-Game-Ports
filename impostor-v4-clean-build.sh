@@ -324,7 +324,7 @@ from pathlib import Path
 p = Path('Project.xml')
 s = p.read_text()
 old = 'packageName="io.vsimpostor.v4.clean9" package="io.vsimpostor.v4.clean9"'
-new = 'packageName="io.vsimpostor.v4.clean16" package="io.vsimpostor.v4.clean16"'
+new = 'packageName="io.vsimpostor.v4.clean17" package="io.vsimpostor.v4.clean17"'
 assert s.count(old) == 1
 p.write_text(s.replace(old, new))
 PY
@@ -356,8 +356,8 @@ w="$RUNNER_TEMP/v4-package"; mkdir -p "$w"/{java,classes,dex}
 python3 - "$a/AndroidManifest.xml" "$w/AndroidManifest.xml" <<'PY'
 import sys,xml.etree.ElementTree as E
 ns='http://schemas.android.com/apk/res/android'; E.register_namespace('android',ns)
-doc=E.parse(sys.argv[1]); root=doc.getroot(); root.set('package','io.vsimpostor.v4.clean16')
-root.set('{'+ns+'}versionCode','16'); root.find('application').set('{'+ns+'}extractNativeLibs','true')
+doc=E.parse(sys.argv[1]); root=doc.getroot(); root.set('package','io.vsimpostor.v4.clean17')
+root.set('{'+ns+'}versionCode','17'); root.find('application').set('{'+ns+'}extractNativeLibs','true')
 doc.write(sys.argv[2],encoding='utf-8',xml_declaration=True)
 PY
 "$bt/aapt2" compile --dir "$a/res" -o "$w/resources.zip"
@@ -368,7 +368,7 @@ javac -encoding UTF-8 -source 8 -target 8 -classpath "$plat" -d "$w/classes" @"$
 jar --create --file "$w/classes.jar" -C "$w/classes" .
 "$bt/d8" --lib "$plat" --min-api 21 --output "$w/dex" "$w/classes.jar"
 for dex in "$w"/dex/classes*.dex; do "$bt/dexdump" "$dex"; done > "$w/dex-check.txt"
-grep -E "Class descriptor.*'Lio/vsimpostor/v4/clean16/MainActivity;'" "$w/dex-check.txt"
+grep -E "Class descriptor.*'Lio/vsimpostor/v4/clean17/MainActivity;'" "$w/dex-check.txt"
 python3 - "$a" "$w" "$d/libs" "$base" <<'PY'
 import sys,zipfile,hashlib,json
 from pathlib import Path
@@ -405,7 +405,7 @@ rm "$key" "$w/aligned.apk"; unset pass
 "$bt/apksigner" verify --verbose "$apk" | tee "$base/evidence/signature.txt"
 "$bt/zipalign" -c -P 16 4 "$apk"
 "$bt/aapt2" dump badging "$apk" >"$base/evidence/badging.txt"
-grep -F "package: name='io.vsimpostor.v4.clean16' versionCode='16'" "$base/evidence/badging.txt"
+grep -F "package: name='io.vsimpostor.v4.clean17' versionCode='17'" "$base/evidence/badging.txt"
 grep -F "native-code: 'arm64-v8a'" "$base/evidence/badging.txt"
 chmod 644 "$apk"
 (cd "$base/output"; sha256sum VS-Impostor-V4-Clean-Android-arm64.apk | tee SHA256.txt)

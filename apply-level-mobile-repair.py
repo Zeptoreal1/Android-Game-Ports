@@ -186,3 +186,16 @@ edit('PlayState.hx', '\t\tvar file:String = Paths.json(songName + \'/events\');\
      '\t\tvar file:String = Paths.json(songName + \'/events\');\n\t\t#if android\n\t\tif (AndroidPackagedText.resolveFile(file) != null)\n\t\t{\n\t\t#elseif sys')
 point('PlayState.hx','rmtjData = Song.loadFromJson(otherChartData + \'-other\', otherChartData).notes;','load original voting chart')
 point('PlayState.hx','var playerCounter:Int = 0;','auxiliary chart loaded')
+
+# V4's main Story route uses the custom DialogueBox, not the Psych dialogue class.
+edit('DialogueBox.hx','\t\tif(PlayerSettings.player1.controls.ACCEPT)\n\t\t{',
+     '''\t\tvar accepted = PlayerSettings.player1.controls.ACCEPT;
+        #if android
+        for (touch in FlxG.touches.justReleased()) accepted = true;
+        #end
+        if(accepted)
+        {''')
+edit('DialogueBox.hx','\t\t\tFlxG.sound.music.fadeIn(1, 0, 0.8);',
+     '\t\t\tFlxG.sound.music.fadeIn(1, 0, 0.8);\n\t\t\t#if android\n\t\t\ttrace("[v4-level] original dialogue ready");\n\t\t\t#end')
+edit('DialogueBox.hx','\t\t\t\t\t\tfinishThing();',
+     '\t\t\t\t\t\t#if android\n\t\t\t\t\t\ttrace("[v4-level] original dialogue finished");\n\t\t\t\t\t\t#end\n\t\t\t\t\t\tfinishThing();')
