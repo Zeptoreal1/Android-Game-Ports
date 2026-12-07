@@ -1,0 +1,67 @@
+12-07 17:11:47.852  5054  5054 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-07 17:11:47.949  5054  5054 I AndroidRuntime: Using default boot image
+12-07 17:11:47.976  5054  5054 I AndroidRuntime: Leaving lock profiling enabled
+12-07 17:11:50.800  5054  5054 D AndroidRuntime: Calling main entry com.android.commands.input.Input
+12-07 17:11:51.033  5054  5054 D AndroidRuntime: Shutting down VM
+12-07 17:11:54.966  5078  5078 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-07 17:11:55.024  5078  5078 I AndroidRuntime: Using default boot image
+12-07 17:11:55.025  5078  5078 I AndroidRuntime: Leaving lock profiling enabled
+12-07 17:11:56.117  5078  5078 D AndroidRuntime: Calling main entry com.android.commands.input.Input
+12-07 17:11:56.251  5078  5078 D AndroidRuntime: Shutting down VM
+12-07 17:11:58.863  4731  4801 I chatty  : uid=10167(io.vsimpostor.legacy.android) identical 1 line
+12-07 17:11:58.941  4731  4801 I chatty  : uid=10167(io.vsimpostor.legacy.android) identical 3 lines
+12-07 17:11:58.950  4731  4801 I chatty  : uid=10167(io.vsimpostor.legacy.android) identical 3 lines
+12-07 17:11:59.219  4731  4801 F libc    : Fatal signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x50 in tid 4801 (SDLThread), pid 4731 (SDLActivity)
+12-07 17:11:59.333  5099  5099 F DEBUG   : pid: 4731, tid: 4801, name: SDLThread  >>> io.vsimpostor.legacy.android <<<
+12-07 17:11:59.483  5099  5099 F DEBUG   : backtrace:
+12-07 17:12:00.126   491  1507 I ActivityManager: Force stopping io.vsimpostor.legacy.android appid=10167 user=0: clear data
+12-07 17:12:00.127   491  1507 I ActivityManager: Killing 4731:io.vsimpostor.legacy.android/u0a167 (adj 0): stop io.vsimpostor.legacy.android due to clear data
+12-07 17:12:00.148   491  1507 W ActivityTaskManager: Force removing ActivityRecord{297360e u0 io.vsimpostor.legacy.android/.MainActivity t9 f}}: app died, no saved state
+12-07 17:12:00.386   491   532 I ActivityManager: Force stopping io.vsimpostor.legacy.android appid=10167 user=-1: clearApplicationUserData
+12-07 17:12:01.105  1135  1135 I GeofencerStateMachine: removeGeofences: removeRequest=RemoveGeofencingRequest[REMOVE_ALL packageName=io.vsimpostor.legacy.android]
+12-07 17:12:01.170   491  1507 I ActivityTaskManager: START u0 {flg=0x10000000 cmp=io.vsimpostor.legacy.android/.MainActivity} from uid 2000
+12-07 17:12:01.396   491   533 I ActivityManager: Start proc 5134:io.vsimpostor.legacy.android/u0a167 for pre-top-activity {io.vsimpostor.legacy.android/io.vsimpostor.legacy.android.MainActivity}
+12-07 17:12:01.619  1645  2126 I OpenGLRenderer: Davey! duration=1058ms; Flags=1, IntendedVsync=114985158521, Vsync=115868491819, OldestInputEvent=9223372036854775807, NewestInputEvent=0, HandleInputStart=115881298308, AnimationStart=115881300792, PerformTraversalsStart=115881301372, DrawStart=116004593162, SyncQueued=116020656444, SyncStart=116022831423, IssueDrawCommandsStart=116023846164, SwapBuffers=116040094612, FrameCompleted=116046192123, DequeueBufferDuration=37025, QueueBufferDuration=288059, GpuCompleted=0, 
+12-07 17:12:02.511  5134  5134 W linker  : Warning: "/data/app/~~Czd9hK8sfuu3yHPDlPTKJA==/io.vsimpostor.legacy.android-DyS0zuKV8oxChoUYHuVqVg==/lib/arm64/libc++_shared.so" unused DT entry: unknown processor-specific (type 0x70000001 arg 0x0) (ignoring)
+12-07 17:12:02.997  5134  5176 V SDL     : Running main function hxcpp_main from library libApplicationMain.so
+12-07 17:12:03.243   491   531 W system_server: Failed to determine oat file name for dex location /data/app/~~Czd9hK8sfuu3yHPDlPTKJA==/io.vsimpostor.legacy.android-DyS0zuKV8oxChoUYHuVqVg==/base.apk: Dalvik cache directory does not exist
+12-07 17:12:03.407   491   531 D ArtManagerInternalImpl: /data/misc/iorapd/io.vsimpostor.legacy.android/10104/io.vsimpostor.legacy.android.MainActivity/compiled_traces/compiled_trace.pb doesn't exist
+12-07 17:12:03.550   491   531 I ActivityTaskManager: Displayed io.vsimpostor.legacy.android/.MainActivity: +1s985ms
+12-07 17:12:03.948  1357  1801 I Icing   : doRemovePackageData io.vsimpostor.legacy.android [CONTEXT service_id=21 ]
+12-07 17:12:03.981  1702  2932 I MediaProvider: Begin Intent { act=android.intent.action.PACKAGE_DATA_CLEARED dat=package:io.vsimpostor.legacy.android flg=0x1000010 cmp=com.google.android.providers.media.module/com.android.providers.media.MediaService (has extras) }
+12-07 17:12:04.179  1702  2932 I MediaProvider: End Intent { act=android.intent.action.PACKAGE_DATA_CLEARED dat=package:io.vsimpostor.legacy.android flg=0x1000010 cmp=com.google.android.providers.media.module/com.android.providers.media.MediaService (has extras) }
+12-07 17:12:04.782  5134  5176 D openal  : [ALSOFT] (II) Loading config /data/data/io.vsimpostor.legacy.android/files/audio-config.conf...
+12-07 17:12:06.696   418  5124 I iorapd  : Perfetto TraceBuffer saved to file: /data/misc/iorapd/io.vsimpostor.legacy.android/10104/io.vsimpostor.legacy.android.MainActivity/raw_traces/1796663526688269825.perfetto_trace.pb
+12-07 17:12:09.423   351   351 E SurfaceFlinger: [SurfaceView - io.vsimpostor.legacy.android/io.vsimpostor.legacy.android.MainActivity#0] rejecting buffer: bufWidth=960, bufHeight=516, front.active_legacy.{w=960, h=540}
+12-07 17:12:14.744  5317  5317 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-07 17:12:14.782  5317  5317 I AndroidRuntime: Using default boot image
+12-07 17:12:14.782  5317  5317 I AndroidRuntime: Leaving lock profiling enabled
+12-07 17:12:15.454  5317  5317 D AndroidRuntime: Calling main entry com.android.commands.input.Input
+12-07 17:12:15.583  5317  5317 D AndroidRuntime: Shutting down VM
+12-07 17:12:18.643  5339  5339 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-07 17:12:18.670  5339  5339 I AndroidRuntime: Using default boot image
+12-07 17:12:18.670  5339  5339 I AndroidRuntime: Leaving lock profiling enabled
+12-07 17:12:19.091  5339  5339 D AndroidRuntime: Calling main entry com.android.commands.input.Input
+12-07 17:12:19.234  5339  5339 D AndroidRuntime: Shutting down VM
+12-07 17:12:21.364  5134  5176 I chatty  : uid=10167(io.vsimpostor.legacy.android) identical 3 lines
+12-07 17:12:21.404  5134  5176 I chatty  : uid=10167(io.vsimpostor.legacy.android) identical 3 lines
+12-07 17:12:21.410  5134  5176 I chatty  : uid=10167(io.vsimpostor.legacy.android) identical 3 lines
+12-07 17:12:21.549  5134  5176 F libc    : Fatal signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x50 in tid 5176 (SDLThread), pid 5134 (SDLActivity)
+12-07 17:12:21.606  5357  5357 F DEBUG   : pid: 5134, tid: 5176, name: SDLThread  >>> io.vsimpostor.legacy.android <<<
+12-07 17:12:21.653  5357  5357 F DEBUG   : backtrace:
+12-07 17:12:22.052   491  5364 W ActivityTaskManager:   Force finishing activity io.vsimpostor.legacy.android/.MainActivity
+12-07 17:12:22.071   491   581 W InputDispatcher: channel '98eee30 io.vsimpostor.legacy.android/io.vsimpostor.legacy.android.MainActivity (server)' ~ Consumer closed input channel or an error occurred.  events=0x9
+12-07 17:12:22.071   491   581 E InputDispatcher: channel '98eee30 io.vsimpostor.legacy.android/io.vsimpostor.legacy.android.MainActivity (server)' ~ Channel is unrecoverably broken and will be disposed!
+12-07 17:12:22.332   491  2432 I WindowManager: WIN DEATH: Window{98eee30 u0 io.vsimpostor.legacy.android/io.vsimpostor.legacy.android.MainActivity}
+12-07 17:12:22.332   491  2432 W InputDispatcher: Attempted to unregister already unregistered input channel '98eee30 io.vsimpostor.legacy.android/io.vsimpostor.legacy.android.MainActivity (server)'
+12-07 17:12:22.358   491   593 I ActivityManager: Process io.vsimpostor.legacy.android (pid 5134) has died: prcp TOP 
+12-07 17:12:22.961  5377  5377 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-07 17:12:22.962  5377  5377 I AndroidRuntime: Using default boot image
+12-07 17:12:22.962  5377  5377 I AndroidRuntime: Leaving lock profiling enabled
+12-07 17:12:23.070  5377  5377 D AndroidRuntime: Calling main entry com.android.commands.input.Input
+12-07 17:12:23.192  5377  5377 D AndroidRuntime: Shutting down VM
+12-07 17:12:24.649  5392  5392 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-07 17:12:24.650  5392  5392 I AndroidRuntime: Using default boot image
+12-07 17:12:24.650  5392  5392 I AndroidRuntime: Leaving lock profiling enabled
+12-07 17:12:24.717  5392  5392 D AndroidRuntime: Calling main entry com.android.commands.input.Input
+12-07 17:12:24.840  5392  5392 D AndroidRuntime: Shutting down VM

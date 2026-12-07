@@ -1,0 +1,15 @@
+{
+  "run_id": "47874972772",
+  "commit": "0000fff847b2bdda6b8cf1e668fda0ae2012684e",
+  "step_status": "failure",
+  "apk_sha256": "a5845093841e89b898174696f7b6ab6c867d451239e271bde84996802bf5cee8",
+  "evidence_folder": "legacy-qa/results-47874972772",
+  "screenshots_captured": [
+    "01-fresh-launch.png",
+    "02-after-disable.png",
+    "03-after-intro-tap.png",
+    "04-after-enable.png",
+    "05-after-title-taps.png"
+  ],
+  "visual_verification": "pending"
+}
