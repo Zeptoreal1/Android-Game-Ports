@@ -11,18 +11,23 @@ concurrency:
   cancel-in-progress: false
 jobs:
   native:
+    if: github.event.repository.private && github.repository == 'Zeptoreal1/Android-Game-Ports' && github.ref == 'refs/heads/impostor-legacy-android'
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Build and verify exact Legacy APK
         run: bash legacy-android/build-legacy.sh
-      - name: Save build evidence
+      - name: Record evidence in the private job summary
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: legacy-android-build-evidence
-          path: legacy-evidence/
+        shell: bash
+        run: |
+          for f in touch-tests.txt signature.txt badging.txt startup-assets.txt; do
+            if [[ -s "legacy-evidence/$f" ]]; then
+              printf '\n### %s\n\n' "$f" >> "$GITHUB_STEP_SUMMARY"
+              tail -12 "legacy-evidence/$f" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
       - name: Save signed APK
         if: success()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -30,4 +35,5 @@ jobs:
           name: legacy-android-signed
           path: legacy-output/
           compression-level: 0
+          retention-days: 2
           if-no-files-found: error
