@@ -1,0 +1,309 @@
+name: Impostor V4 Ejected cinematic capture
+on:
+  push:
+    branches: [impostor-v4-freeplay-qa]
+    paths: ['.github/workflows/impostor-v4-ejected-gallery.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency: private-impostor-v4-ejected-gallery
+jobs:
+  extended:
+    if: github.event.repository.private && github.repository == 'Zeptoreal1/Android-Game-Ports'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        batch: ['02']
+    timeout-minutes: 52
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Read the authorized APK run
+        id: apk
+        shell: bash
+        run: |
+          run=$(cat .github/freeplay-qa-run.txt)
+          [[ "$run" =~ ^[0-9]+$ ]]
+          echo "run=$run" >>"$GITHUB_OUTPUT"
+      - name: Get the exact signed test APK
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: impostor-v4-clean-arm64-candidate
+          run-id: ${{ steps.apk.outputs.run }}
+          github-token: ${{ github.token }}
+      - name: Install, skip the opening and test the original menus
+        shell: bash
+        env:
+          BATCH: ${{ matrix.batch }}
+        run: |
+          set -euo pipefail
+          mkdir -p qa
+          APK=VS-Impostor-V4-Clean-Android-arm64.apk
+          PKG=io.vsimpostor.v4.clean19
+          sha256sum -c SHA256.txt
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          sdkmanager 'emulator' 'platform-tools' 'system-images;android-30;google_apis;x86_64'
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/v4-avds"
+          mkdir -p "$ANDROID_AVD_HOME/v4qa.avd"
+          printf 'path=%s\ntarget=android-30\navd.ini.encoding=UTF-8\n' "$ANDROID_AVD_HOME/v4qa.avd" > "$ANDROID_AVD_HOME/v4qa.ini"
+          cat > "$ANDROID_AVD_HOME/v4qa.avd/config.ini" <<AVD
+          AvdId=v4qa
+          target=android-30
+          abi.type=x86_64
+          hw.cpu.arch=x86_64
+          image.sysdir.1=$ANDROID_HOME/system-images/android-30/google_apis/x86_64/
+          tag.id=google_apis
+          tag.display=Google APIs
+          hw.ramSize=2048
+          hw.cpu.ncore=2
+          hw.lcd.width=960
+          hw.lcd.height=540
+          hw.lcd.density=160
+          hw.initialOrientation=landscape
+          hw.keyboard=yes
+          hw.gpu.enabled=yes
+          disk.dataPartition.size=8G
+          fastboot.forceColdBoot=yes
+          AVD
+          truncate -s 8G "$RUNNER_TEMP/v4-data.img"
+          "$ANDROID_HOME/emulator/bin64/mkfs.ext4" -q -F -m 0 -L data "$RUNNER_TEMP/v4-data.img"
+          emulator -avd v4qa -accel on -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -data "$RUNNER_TEMP/v4-data.img" -no-boot-anim >qa/emulator.txt 2>&1 &
+          timeout 100 adb wait-for-device
+          for t in $(seq 1 48); do
+            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
+            sleep 5
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb shell svc wifi disable || true
+          adb shell svc data disable || true
+          adb shell input keyevent 82
+          adb install --streaming "$APK"
+          cat > "$RUNNER_TEMP/capture-level.sh" <<'CAPTURE_LEVEL'
+          # APK is unchanged; this runner drives only original menus in Android emulator.
+          set -euo pipefail
+          PKG=io.vsimpostor.v4.clean19
+          SONG="$1" SEC="$2" POS="$3" LEN="$4"
+          cd "$5"
+          adb logcat -c
+          adb shell am force-stop "$PKG"
+          adb shell am start -W -n "$PKG/.MainActivity"
+          sleep 12
+          adb exec-out screencap -p >01-opening.png
+          adb shell input touchscreen swipe 480 271 480 271 420
+          sleep 4
+          adb exec-out screencap -p >02-after-opening-tap.png
+          wait_for_game() {
+            local marker="$1" output="$2" attempts="$3"
+            for ((attempt=0; attempt<attempts; attempt++)); do
+              adb logcat -b all -d >"$output"
+              if grep -F "$marker" "$output" | tail -n 1; then return 0; fi
+              if grep -E 'E Exception:.*(lime.utils.Assets|Missing original Android|Could not decode)' "$output" | tail -n 1; then
+                echo "Game hit a fatal asset error before: $marker" >&2
+                return 1
+              fi
+              if ! adb shell pidof "$PKG"; then
+                echo "Game process exited before: $marker" >&2
+                return 1
+              fi
+              if [[ "$marker" == '[v4-qa] song started:' ]] && grep -Fq '[v4-level] original dialogue ready' "$output" && ! grep -Fq '[v4-level] original dialogue finished' "$output"; then
+                if [[ ! -s 06b-story-dialogue.png ]]; then adb exec-out screencap -p >06b-story-dialogue.png; fi
+                adb shell input touchscreen swipe 500 415 500 415 190
+                sleep 1
+              else
+                sleep 4
+              fi
+            done
+            echo "Game did not log: $marker" >&2
+            return 1
+          }
+          tap() { adb shell input touchscreen swipe "$1" "$2" "$1" "$2" 320; }
+          wait_for_game '[v4-qa] title controls constructed' startup.txt 20 || {
+            adb exec-out screencap -p >03-after-video.png; exit 1;
+          }
+          sleep 8
+          adb exec-out screencap -p >03-title-screen.png
+          # The title accepts taps anywhere; avoid tapping over real menu buttons.
+          tap 480 80
+          sleep 10
+          adb logcat -b all -d >menu-precheck.txt
+          if ! grep -Fq '[v4-qa] main menu constructed' menu-precheck.txt; then tap 480 80; fi
+          wait_for_game '[v4-qa] main menu constructed' menu.txt 20 || {
+            adb exec-out screencap -p >04-menu-attempt.png; exit 1;
+          }
+          sleep 6
+          adb exec-out screencap -p >04-main-menu.png
+          wait_for_game 'V4 menu atlas redmenu: 23 frames' red.txt 5
+          cap() { adb exec-out screencap -p >"$1.png"; }
+          tap 550 380
+          wait_for_game 'V4 Freeplay: create complete' freeplay.txt 24
+          grep -F '[v4-test] Freeplay songs available: 55' freeplay.txt
+          sleep 9
+          cap 05-freeplay-unlocked
+          
+          move_count() {
+            adb logcat -d -s trace | grep -Ec 'source/AmongFreeplayState.hx:[0-9]+: [a-zA-Z0-9_-]+$' || true
+          }
+          step_vertical() {
+            local direction="$1" before after
+            before=$(move_count)
+            if [[ "$direction" == next ]]; then
+              adb shell input touchscreen swipe 440 420 440 180 620
+            else
+              adb shell input touchscreen swipe 440 180 440 420 620
+            fi
+            for retry in {1..9}; do
+              sleep 1
+              after=$(move_count)
+              if (( after > before )); then sleep 2; return 0; fi
+            done
+            return 1
+          }
+          section_step() {
+            local idx="$1" direction="$2"
+            adb logcat -c
+            if [[ "$direction" == right ]]; then
+              adb shell input touchscreen swipe 290 410 670 410 640
+            else
+              adb shell input touchscreen swipe 670 410 290 410 640
+            fi
+            for retry in {1..11}; do
+              sleep 1
+              adb logcat -d -s trace >section.txt
+              if grep -Eq "source/AmongFreeplayState.hx:[0-9]+: $idx 18" section.txt; then sleep 3; return 0; fi
+            done
+            return 1
+          }
+          # Wrap back from the next section for songs closer to the bottom.
+          START=$SEC MOVES=$POS DIR=next
+          if (( LEN-POS < POS )); then START=$(((SEC+1)%9)); MOVES=$((LEN-POS)); DIR=previous; fi
+          if (( START <= 4 )); then
+            for ((i=1; i<=START; i++)); do section_step "$i" right; done
+          else
+            for ((i=8; i>=START; i--)); do section_step "$i" left; done
+          fi
+          for ((i=0; i<MOVES; i++)); do step_vertical "$DIR"; done
+          cap 06-selected
+          adb logcat -c
+          tap 260 275
+          sleep 5
+          cap 07-difficulty
+          tap 480 315
+          for poll in $(seq 1 145); do
+            adb logcat -b all -d >level.txt
+            if grep -Fq '[v4-qa] song started:' level.txt; then
+              ACTUAL=$(grep -F '[v4-qa] song started:' level.txt | tail -1 | sed 's/.*song started: //' | tr '[:upper:] ' '[:lower:]-' | tr -d '\r')
+              if [[ "$ACTUAL" != "$SONG" && ! ( "$SONG" == o2 && "$ACTUAL" == 02 ) ]]; then
+                printf 'wrong song: %s\n' "$ACTUAL" > status.txt; exit 1
+              fi
+              cap 20-gameplay
+              sleep 1
+              cap 21-gameplay
+              for delay in 1 2 3 5 8 10 12 15 20; do
+                sleep "$delay"
+                adb shell pidof "$PKG" >/dev/null || break
+                cap "22-gameplay-plus-$delay"
+              done
+              echo 'song started' >status.txt
+              exit 0
+            fi
+            if grep -Eq 'E Exception:.*(Missing original Android|Error compiling fragment shader|Could not decode)|FATAL EXCEPTION|Fatal signal' level.txt; then
+              grep -E 'E Exception:.*(Missing original Android|Error compiling fragment shader|Could not decode)|FATAL EXCEPTION|Fatal signal' level.txt | cut -c 46-240 | head -4 >status.txt
+              exit 1
+            fi
+            if grep -Fq '[v4-level] original dialogue ready' level.txt && ! grep -Fq '[v4-level] original dialogue finished' level.txt; then
+              cap "10-dialogue-$poll"
+              tap 500 415
+            elif (( poll < 30 && poll % 3 == 0 )); then
+              cap "09-transition-$poll"
+            fi
+            sleep 1
+          done
+          echo 'song start not verified' >status.txt
+          exit 1
+          
+          CAPTURE_LEVEL
+          cat > "$RUNNER_TEMP/gallery-list.txt" <<'GALLERY_LIST'
+          01 sussus-moogus 0 0 15
+          01 sabotage 0 1 15
+          01 meltdown 0 2 15
+          01 sussus-toogus 0 3 15
+          02 lights-down 0 4 15
+          02 reactor 0 5 15
+          02 ejected 0 6 15
+          02 mando 0 7 15
+          03 dlow 0 8 15
+          03 oversight 0 9 15
+          03 danger 0 10 15
+          03 double-kill 0 11 15
+          04 defeat 0 12 15
+          04 finale 0 13 15
+          04 identity-crisis 0 14 15
+          04 ashes 1 0 10
+          05 magmatic 1 1 10
+          05 boiling-point 1 2 10
+          05 delusion 1 3 10
+          05 blackout 1 4 10
+          06 neurotic 1 5 10
+          06 heartbeat 1 6 10
+          06 pinkwave 1 7 10
+          06 pretender 1 8 10
+          07 sauces-moogus 1 9 10
+          07 o2 2 0 5
+          07 voting-time 2 1 5
+          07 turbulence 2 2 5
+          08 victory 2 3 5
+          08 roomcode 2 4 5
+          08 sussy-bussy 3 0 4
+          08 rivals 3 1 4
+          09 chewmate 3 2 4
+          09 tomongus-tuesday 3 3 4
+          09 christmas 4 0 2
+          09 spookpostor 4 1 2
+          10 titular 5 0 4
+          10 greatest-plan 5 1 4
+          10 reinforcements 5 2 4
+          10 armed 5 3 4
+          11 alpha-moogus 6 0 2
+          11 actin-sus 6 1 2
+          11 ow 7 0 10
+          11 who 7 1 10
+          12 insane-streamer 7 2 10
+          12 sussus-nuzzus 7 3 10
+          12 idk 7 4 10
+          12 esculent 7 5 10
+          13 drippypop 7 6 10
+          13 crewicide 7 7 10
+          13 monotone-attack 7 8 10
+          13 top-10 7 9 10
+          14 chippin 8 0 3
+          14 chipping 8 1 3
+          14 torture 8 2 3
+          GALLERY_LIST
+          while read -r batch song section position length <&3; do
+            [[ "$batch" == "$BATCH" ]] || continue
+            [[ "$song" == ejected ]] || continue
+            dest="$PWD/qa/Section-$section/$song"
+            mkdir -p "$dest"
+            if timeout 580 bash "$RUNNER_TEMP/capture-level.sh" "$song" "$section" "$position" "$length" "$dest" </dev/null >"$dest/test.txt" 2>&1; then
+              echo "$song started"
+            elif [[ ! -s "$dest/status.txt" ]]; then
+              echo 'Could not verify song start; inspect test trace and menu shots.' >"$dest/status.txt"
+            fi
+            tail -12 "$dest/test.txt" >"$dest/trace-summary.txt"
+            adb logcat -b all -d </dev/null | grep -Ei 'Ejected|vlc|video|cutscene|fragment shader|FATAL|Exception' | tail -100 >"$dest/diagnostic.log" || true
+            find "$dest" -name '*.txt' ! -name status.txt ! -name trace-summary.txt -delete
+            # Keep startup/transition evidence only where useful; don't archive silent menu waits.
+            find "$dest" -name '09-transition-*.png' | sort -V | head -n -4 | xargs -r rm -f
+            adb shell am force-stop "$PKG" </dev/null || true
+          done 3< "$RUNNER_TEMP/gallery-list.txt"
+      - name: Save level screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ejected-extended-${{ matrix.batch }}
+          path: qa/
+          retention-days: 7
