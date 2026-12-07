@@ -1,0 +1,32 @@
+name: Audit Legacy Android startup assets
+on:
+  workflow_dispatch:
+  push:
+    branches: [impostor-legacy-android]
+    paths: ['.github/workflows/impostor-legacy-asset-audit.yml']
+permissions:
+  contents: read
+concurrency: impostor-legacy-asset-audit
+jobs:
+  audit:
+    if: github.event.repository.private && github.repository == 'Zeptoreal1/Android-Game-Ports' && github.ref == 'refs/heads/impostor-legacy-android'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Install Haxe manifest decoder runtime
+        run: |
+          mkdir -p "$RUNNER_TEMP/legacy-haxe"
+          curl -fsSL --retry 2 https://github.com/HaxeFoundation/haxe/releases/download/4.3.7/haxe-4.3.7-linux64.tar.gz | tar -xz --strip-components=1 -C "$RUNNER_TEMP/legacy-haxe"
+          echo "$RUNNER_TEMP/legacy-haxe" >> "$GITHUB_PATH"
+      - name: Read the exact signed private Test 2 APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl --http1.1 --location --fail --silent --show-error --retry 2 --connect-timeout 15 --max-time 160 -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/octet-stream' "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/assets/846550853" -o "$RUNNER_TEMP/legacy-test2-audit.apk"
+          echo "a5845093841e89b898174696f7b6ab6c867d451239e271bde84996802bf5cee8  $RUNNER_TEMP/legacy-test2-audit.apk" | sha256sum -c -
+      - name: Check the intro and original menu graphics in the APK
+        working-directory: legacy-android/qa
+        run: |
+          python3 test-audit-apk-assets.py
+          python3 audit-apk-assets.py "$RUNNER_TEMP/legacy-test2-audit.apk"
