@@ -1,0 +1,33 @@
+name: Legacy Android touch build
+on:
+  workflow_dispatch:
+  push:
+    branches: [impostor-legacy-android]
+    paths: ['legacy-android/**', '.github/workflows/impostor-legacy-android.yml']
+permissions:
+  contents: read
+concurrency:
+  group: impostor-legacy-android
+  cancel-in-progress: false
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Build and verify exact Legacy APK
+        run: bash legacy-android/build-legacy.sh
+      - name: Save build evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: legacy-android-build-evidence
+          path: legacy-evidence/
+      - name: Save signed APK
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: legacy-android-signed
+          path: legacy-output/
+          compression-level: 0
+          if-no-files-found: error
