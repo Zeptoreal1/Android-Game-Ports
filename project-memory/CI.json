@@ -2,12 +2,12 @@
   "schema": 1,
   "repository": "Zeptoreal1/Android-Game-Ports",
   "branch": "impostor-v4-menu-repair",
-  "run_id": 47737433085,
-  "head_sha": "b4ca2e736b9e479930249996d28e73b5932a7eba",
-  "run_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47737433085",
+  "run_id": 47762113191,
+  "head_sha": "7098f296157c300bc3b6f03709901e85404c3d95",
+  "run_url": "https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47762113191",
   "jobs": {
     "build": "success",
-    "story": "in_progress",
+    "story": "success",
     "freeplay": "success"
   },
   "note": "Job status only. An emulator or physical phone gameplay result needs separate evidence."
