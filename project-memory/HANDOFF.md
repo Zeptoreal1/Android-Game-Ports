@@ -33,6 +33,10 @@
 
 [Run 47758292613](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47758292613) reached rendered Voting Time gameplay with the signed clean17 APK and a disposable test save. Credits swipes worked in both directions but its X did not leave the screen. [Clean18 commit](https://github.com/Zeptoreal1/Android-Game-Ports/commit/7098f296157c300bc3b6f03709901e85404c3d95) fixes the coordinate mismatch between the unzoomed X and the zoomed Credits camera, then rechecks Story, Freeplay and Credits.
 
+### Current signed candidate: Clean18
+
+[Run 47762113191](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47762113191), commit `7098f296157c300bc3b6f03709901e85404c3d95`, built and signed ARM64 package `io.vsimpostor.v4.clean18`. All three emulator checks passed: Credits swipe and X return to main (screens verified), Freeplay menu, and Story Sussus Moogus song start with original UI and stage. This does not certify every song, sustained 90 FPS or a Samsung device. Voting Time gameplay was independently verified on clean17 above, not repeated on clean18. [Private Actions ZIP](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47762113191/artifacts/16034969411) (1,901,516,366 bytes, expires 2026-12-10 06:40 UTC) contains the signed APK and SHA256.txt; ZIP SHA-256 `30e59d14574a7928db4a4b9936d232f6bfb86dc0c85d763c411fe3ee54cd7975`. Candidate link and actual screenshots were delivered. It installs alongside clean17; no GitHub Release was published.
+
 ## Next decisions
 
 1. Verify that Story Mode and Freeplay stay on screen and start a song. Capture real screenshots for both screens, the first level, Voting Time, and the invisible lanes annotated on a gameplay screenshot. Report unavailable screenshots honestly.
