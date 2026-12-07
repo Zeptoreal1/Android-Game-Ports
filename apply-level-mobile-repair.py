@@ -129,3 +129,28 @@ edit('OptionsState.hx','else if(ClientPrefs.framerate > 240) ClientPrefs.framera
                         #else
                         else if(ClientPrefs.framerate > 240) ClientPrefs.framerate = 240;
                         #end""")
+
+# Android exposes these Ogg stems as packaged music, not a generic SOUND lookup.
+# Resolve the exact bytes with AssetManager and keep the original shared sound cache.
+edit('Paths.hx', '\tpublic static function returnSound(path:String, key:String, ?library:String) {',
+     '''\tpublic static function returnSound(path:String, key:String, ?library:String) {
+        #if android
+        if (path == "songs") {
+            final id = 'assets/songs/$key.$SOUND_EXT';
+            if (!currentTrackedSounds.exists(id)) {
+                final packaged = AndroidPackagedText.resolveFile(id);
+                if (packaged == null) throw "Missing original Android song audio: " + id;
+                trace("[v4-level] decode original song audio: " + id);
+                final decoded = Sound.fromFile(packaged);
+                if (decoded == null) throw "Could not decode original Android song audio: " + id;
+                currentTrackedSounds.set(id, decoded);
+                trace("[v4-level] original song audio ready: " + id);
+            }
+            localTrackedAssets.push(id);
+            return currentTrackedSounds.get(id);
+        }
+        #end''')
+edit('PlayState.hx', '\t\tvar file:String = Paths.json(songName + \'/events\');\n\t\t#if sys',
+     '\t\tvar file:String = Paths.json(songName + \'/events\');\n\t\t#if android\n\t\tif (AndroidPackagedText.resolveFile(file) != null)\n\t\t{\n\t\t#elseif sys')
+point('PlayState.hx','rmtjData = Song.loadFromJson(otherChartData + \'-other\', otherChartData).notes;','load original voting chart')
+point('PlayState.hx','var playerCounter:Int = 0;','auxiliary chart loaded')

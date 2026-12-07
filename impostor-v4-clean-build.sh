@@ -323,7 +323,7 @@ from pathlib import Path
 p = Path('Project.xml')
 s = p.read_text()
 old = 'packageName="io.vsimpostor.v4.clean9" package="io.vsimpostor.v4.clean9"'
-new = 'packageName="io.vsimpostor.v4.clean13" package="io.vsimpostor.v4.clean13"'
+new = 'packageName="io.vsimpostor.v4.clean14" package="io.vsimpostor.v4.clean14"'
 assert s.count(old) == 1
 p.write_text(s.replace(old, new))
 PY
@@ -355,8 +355,8 @@ w="$RUNNER_TEMP/v4-package"; mkdir -p "$w"/{java,classes,dex}
 python3 - "$a/AndroidManifest.xml" "$w/AndroidManifest.xml" <<'PY'
 import sys,xml.etree.ElementTree as E
 ns='http://schemas.android.com/apk/res/android'; E.register_namespace('android',ns)
-doc=E.parse(sys.argv[1]); root=doc.getroot(); root.set('package','io.vsimpostor.v4.clean13')
-root.set('{'+ns+'}versionCode','13'); root.find('application').set('{'+ns+'}extractNativeLibs','true')
+doc=E.parse(sys.argv[1]); root=doc.getroot(); root.set('package','io.vsimpostor.v4.clean14')
+root.set('{'+ns+'}versionCode','14'); root.find('application').set('{'+ns+'}extractNativeLibs','true')
 doc.write(sys.argv[2],encoding='utf-8',xml_declaration=True)
 PY
 "$bt/aapt2" compile --dir "$a/res" -o "$w/resources.zip"
@@ -367,7 +367,7 @@ javac -encoding UTF-8 -source 8 -target 8 -classpath "$plat" -d "$w/classes" @"$
 jar --create --file "$w/classes.jar" -C "$w/classes" .
 "$bt/d8" --lib "$plat" --min-api 21 --output "$w/dex" "$w/classes.jar"
 for dex in "$w"/dex/classes*.dex; do "$bt/dexdump" "$dex"; done > "$w/dex-check.txt"
-grep -E "Class descriptor.*'Lio/vsimpostor/v4/clean13/MainActivity;'" "$w/dex-check.txt"
+grep -E "Class descriptor.*'Lio/vsimpostor/v4/clean14/MainActivity;'" "$w/dex-check.txt"
 python3 - "$a" "$w" "$d/libs" "$base" <<'PY'
 import sys,zipfile,hashlib,json
 from pathlib import Path
@@ -384,13 +384,13 @@ with zipfile.ZipFile(w/'unsigned.apk','a',compresslevel=4,allowZip64=False) as z
    rel=Path(dest.removeprefix('assets/assets/')); f=next((q for q in (Path('assets')/rel,Path('assets/preload')/rel) if q.is_file()),p)
   z.write(f,dest,zipfile.ZIP_STORED if f.suffix.lower() in ('.mp4','.ogg','.png','.jpg','.mp3','.webp') else zipfile.ZIP_DEFLATED)
  for n,digest in json.loads((base/'evidence/original-assets.json').read_text()).items():
-  if not (n.endswith(('.mp4','.lua')) or '/menuBooba/' in n):continue
+  if not (n.endswith(('.mp4','.lua')) or '/menuBooba/' in n or (n.startswith('assets/songs/') and n.endswith('.ogg'))):continue
   name='assets/'+n.replace('assets/preload/','assets/',1); info=z.getinfo(name)
   h=hashlib.sha1(f'blob {info.file_size}\0'.encode())
   with z.open(name) as f:
    for b in iter(lambda:f.read(2**20),b''):h.update(b)
   assert h.hexdigest()==digest,n
-print('Verified every original MP4 and Lua script in the new APK.')
+print('Verified every original MP4, Lua script and song Ogg in the new APK.')
 PY
 "$bt/zipalign" -f -P 16 4 "$w/unsigned.apk" "$w/aligned.apk"
 rm "$w/unsigned.apk"
@@ -404,7 +404,7 @@ rm "$key" "$w/aligned.apk"; unset pass
 "$bt/apksigner" verify --verbose "$apk" | tee "$base/evidence/signature.txt"
 "$bt/zipalign" -c -P 16 4 "$apk"
 "$bt/aapt2" dump badging "$apk" >"$base/evidence/badging.txt"
-grep -F "package: name='io.vsimpostor.v4.clean13' versionCode='13'" "$base/evidence/badging.txt"
+grep -F "package: name='io.vsimpostor.v4.clean14' versionCode='14'" "$base/evidence/badging.txt"
 grep -F "native-code: 'arm64-v8a'" "$base/evidence/badging.txt"
 chmod 644 "$apk"
 (cd "$base/output"; sha256sum VS-Impostor-V4-Clean-Android-arm64.apk | tee SHA256.txt)
