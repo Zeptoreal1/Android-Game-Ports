@@ -17,6 +17,8 @@
 
 [Run 47711690788](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47711690788) compiled signed ARM64 candidate `clean11` from commit `d11f8a9337480c38eebb70ea4548e06b23de019a`. APK SHA-256: `8b8ef6a15f836b3c06eacb5023e12629bb23f2cdfc8d83328c9658e0db007ee1`. The emulator verified the Freeplay menu. Story loaded the original stage metadata and Polus textures, then hit an SDL-thread segmentation fault during the first Lua script's startup, before song start. This candidate should not be distributed. [Run 47717828633](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47717828633) rebuilds the Android LuaJIT interpreter with matching headers and separates original Lua script compilation from execution in its logs. Gameplay is unverified.
 
+[Run 47717828633](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47717828633) confirmed the native crash is during Lua compilation, before execution, even with LuaJIT rebuilt without JIT code generation. [Run 47721064349](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47721064349) tests a portable Lua 5.1 VM and validates original scripts without modifying their bytes. A swipe starting off the ship advanced Story to Week 1 in the emulator; gameplay remains unverified.
+
 ## Next decisions
 
 1. Verify that Story Mode and Freeplay stay on screen and start a song. Capture real screenshots for both screens, the first level, Voting Time, and the invisible lanes annotated on a gameplay screenshot. Report unavailable screenshots honestly.
