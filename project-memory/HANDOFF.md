@@ -19,6 +19,8 @@
 
 [Run 47717828633](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47717828633) confirmed the native crash is during Lua compilation, before execution, even with LuaJIT rebuilt without JIT code generation. [Run 47721064349](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47721064349) tests a portable Lua 5.1 VM and validates original scripts without modifying their bytes. That build passed compilation and execution of the original Polus Lua script on Android. Story then exited on a separate lookup error: Lime treated the original Sussus Moogus `Voices.ogg` as a missing generic SOUND asset. Commit `34d3dcc61ecba04346ab5fad1e2f6a5a8d02f946` resolves the original song files directly, verifies APK audio integrity, and preserves event charts. A swipe starting off the ship advanced Story to Week 1 in the emulator; gameplay remains unverified.
 
+[Run 47724382136](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47724382136) verified that both original Ogg stems for Sussus Moogus and Voting Time are in the signed APK. The Story test still exited because the resolver called a throwing Lime manifest lookup before reaching Android's file fallback. Commit `1c5ce063d92e30d60f867e5224f476cf27750420` reverses that order and uses Android's asset bridge directly for song stems. The first gameplay frame is not yet verified.
+
 ## Next decisions
 
 1. Verify that Story Mode and Freeplay stay on screen and start a song. Capture real screenshots for both screens, the first level, Voting Time, and the invisible lanes annotated on a gameplay screenshot. Report unavailable screenshots honestly.
