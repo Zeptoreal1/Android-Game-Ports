@@ -23,6 +23,8 @@
 
 [Run 47730940243](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47730940243) decoded both original Sussus Moogus Ogg stems and loaded the original chart, events, and HUD. Story then reached its opening dialogue, where the engine requested a hyphenated filename and failed to find the original space-named dialogue Ogg. Commit `b4ca2e736b9e479930249996d28e73b5932a7eba` adds exact-path audio resolution and the original naming fallback, allows touch to advance dialogue, and extends CI through dialogue toward playable notes. No verified gameplay screenshot yet.
 
+[Run 47737433085](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47737433085) decoded the original dialogue audio and visibly rendered Red's opening dialogue on the Polus stage in the Android emulator. No crash was recorded at that point; the test timed out waiting for the original `DialogueBox.hx` to accept input. [Run 47744407293](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47744407293) adds touch to that screen and tests through it. A real Story intro screenshot was captured; notes and gameplay are still unverified.
+
 ## Next decisions
 
 1. Verify that Story Mode and Freeplay stay on screen and start a song. Capture real screenshots for both screens, the first level, Voting Time, and the invisible lanes annotated on a gameplay screenshot. Report unavailable screenshots honestly.
