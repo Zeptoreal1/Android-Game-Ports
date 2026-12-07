@@ -21,6 +21,8 @@
 
 [Run 47724382136](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47724382136) verified that both original Ogg stems for Sussus Moogus and Voting Time are in the signed APK. The Story test still exited because the resolver called a throwing Lime manifest lookup before reaching Android's file fallback. Commit `1c5ce063d92e30d60f867e5224f476cf27750420` reverses that order and uses Android's asset bridge directly for song stems. The first gameplay frame is not yet verified.
 
+[Run 47730940243](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47730940243) decoded both original Sussus Moogus Ogg stems and loaded the original chart, events, and HUD. Story then reached its opening dialogue, where the engine requested a hyphenated filename and failed to find the original space-named dialogue Ogg. Commit `b4ca2e736b9e479930249996d28e73b5932a7eba` adds exact-path audio resolution and the original naming fallback, allows touch to advance dialogue, and extends CI through dialogue toward playable notes. No verified gameplay screenshot yet.
+
 ## Next decisions
 
 1. Verify that Story Mode and Freeplay stay on screen and start a song. Capture real screenshots for both screens, the first level, Voting Time, and the invisible lanes annotated on a gameplay screenshot. Report unavailable screenshots honestly.
