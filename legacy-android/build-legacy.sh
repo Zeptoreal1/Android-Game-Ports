@@ -16,15 +16,40 @@ git -C "$source" apply "$root/legacy-android/touch.patch"
 cp "$source/source/funkin/input/mobile/"{LaneInput,GestureCore}.hx "$build/tests/funkin/input/mobile/"
 cp "$source/tests/LegacyTouchTest.hx" "$build/tests/"
 (cd "$build/tests"; haxe -cp . -main LegacyTouchTest --interp) | tee "$root/legacy-evidence/touch-tests.txt"
+# Hxpkg could not resolve Legacy's pinned hxcpp fork commit on the runner.
+# Fetch exactly the upstream dependency pin, not the fork's current branch.
+hxcpp_pin=bfe01edc20cdc54fe7f54f1f2124b8959646144c
+export HAXELIB_PATH="$build/tools"
+mkdir -p "$build"/{hxcpp-pinned,hxpkg-deps}
+python3 - "$source/.hxpkg" "$build/hxpkg-deps/.hxpkg" "$hxcpp_pin" <<'PY'
+import json,sys
+from pathlib import Path
+src,dst,pin=sys.argv[1:]
+profiles=json.loads(Path(src).read_text())
+matches=[p for group in profiles for p in group['pkgs'] if p['name']=='hxcpp']
+assert len(matches)==1 and matches[0].get('branch')==pin and matches[0].get('link')=='https://github.com/FunkinCrew/hxcpp',matches
+for group in profiles:
+    group['pkgs']=[p for p in group['pkgs'] if p['name']!='hxcpp']
+Path(dst).write_text(json.dumps(profiles))
+PY
+git -C "$build/hxcpp-pinned" init -q
+git -C "$build/hxcpp-pinned" fetch --depth 1 https://github.com/FunkinCrew/hxcpp.git "$hxcpp_pin"
+git -C "$build/hxcpp-pinned" checkout -q --detach FETCH_HEAD
+test "$(git -C "$build/hxcpp-pinned" rev-parse HEAD)" = "$hxcpp_pin"
+haxelib dev hxcpp "$build/hxcpp-pinned"
+test "$(realpath "$(haxelib libpath hxcpp | head -1)")" = "$(realpath "$build/hxcpp-pinned")"
+(cd "$build/hxcpp-pinned/tools/hxcpp"; haxe compile.hxml)
+test -s "$build/hxcpp-pinned/hxcpp.n"
+printf 'Verified and compiled exact Legacy hxcpp pin %s\n' "$hxcpp_pin" | tee "$root/legacy-evidence/hxcpp-pin.txt"
 export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/27.2.12479018" ANDROID_SDK="$ANDROID_HOME" ANDROID_SETUP=true
 export HXCPP_COMPILE_THREADS=4 HXCPP_EXIT_ON_ERROR=1
 sdk_tool="$(find "$ANDROID_HOME/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -1)"
 [[ -x "$sdk_tool" ]] || { echo "::error::Android SDK command-line tools (sdkmanager) were not found under ANDROID_HOME"; exit 127; }
 "$sdk_tool" 'ndk;27.2.12479018' 'build-tools;36.0.0' 'platforms;android-35'
 cd "$source"
-haxelib setup "$build/tools"
 haxelib install hxpkg --quiet
-haxelib run hxpkg install 2>&1 | tee "$root/legacy-evidence/libraries.txt"
+(cd "$build/hxpkg-deps"; haxelib run hxpkg install) 2>&1 | tee "$root/legacy-evidence/libraries.txt"
+test "$(realpath "$(haxelib libpath hxcpp | head -1)")" = "$(realpath "$build/hxcpp-pinned")"
 haxelib install hxp 1.3.0 --quiet
 haxelib install format 3.8.0 --quiet
 haxelib install tink_core 1.26.0 --quiet
@@ -33,7 +58,7 @@ limedir="$(haxelib libpath lime | head -1)"
 hxdir="$(haxelib libpath hxcpp | head -1)"
 test -d "$limedir"; test -d "$hxdir"
 git -C "$limedir" submodule update --init --recursive --jobs 4
-(cd "$hxdir/tools/hxcpp"; haxe compile.hxml)
+test -s "$hxdir/hxcpp.n"
 if [[ ! -s "$limedir/ndll/Android/liblime-64.so" ]]; then
  (cd "$limedir"; haxelib run lime rebuild android -eval -nocffi -nocolor -release -arm64 -D HXCPP_ARM64)
 fi
