@@ -130,27 +130,58 @@ edit('OptionsState.hx','else if(ClientPrefs.framerate > 240) ClientPrefs.framera
                         else if(ClientPrefs.framerate > 240) ClientPrefs.framerate = 240;
                         #end""")
 
-# Android exposes these Ogg stems as packaged music, not a generic SOUND lookup.
-# Resolve the exact bytes with AssetManager and keep the original shared sound cache.
+# On Android the filesystem-backed Ogg path works for songs and other original packed audio.
+# Original dialogue filenames contain spaces while the song title is normalized in scripts.
 edit('Paths.hx', '\tpublic static function returnSound(path:String, key:String, ?library:String) {',
      '''\tpublic static function returnSound(path:String, key:String, ?library:String) {
         #if android
+        final relative = '$path/$key.$SOUND_EXT';
+        final dialogue = path == "music" && StringTools.startsWith(key, "dialogue/");
+        final candidates:Array<String> = [];
         if (path == "songs") {
-            final id = 'assets/songs/$key.$SOUND_EXT';
+            candidates.push("assets/" + relative);
+        } else {
+            if (library != null) candidates.push(getLibraryPath(relative, library));
+            if (dialogue) candidates.push(getLibraryPath(relative, "impostor"));
+            if (currentLevel != null && currentLevel.length > 0) candidates.push(getLibraryPath(relative, currentLevel));
+            candidates.push(getLibraryPath(relative, "shared"));
+            candidates.push("assets/" + relative);
+            if (dialogue) {
+                final title = key.substr("dialogue/".length);
+                if (title.indexOf("-") >= 0) {
+                    final spaced = "music/dialogue/" + StringTools.replace(title, "-", " ") + "." + SOUND_EXT;
+                    if (library != null) candidates.push(getLibraryPath(spaced, library));
+                    candidates.push(getLibraryPath(spaced, "impostor"));
+                    candidates.push("assets/" + spaced);
+                }
+            }
+        }
+        for (id in candidates) {
             if (!currentTrackedSounds.exists(id)) {
-                trace("[v4-level] read original song audio from APK: " + id);
                 final packaged = mobile.AndroidApkAssets.resolve(null, id);
-                if (packaged == null) throw "Missing original Android song audio: " + id;
-                trace("[v4-level] decode original song audio: " + id);
+                if (packaged == null || !sys.FileSystem.exists(packaged)) continue;
+                if (path == "songs" || dialogue) trace("[v4-level] decode original audio: " + id);
                 final decoded = Sound.fromFile(packaged);
-                if (decoded == null) throw "Could not decode original Android song audio: " + id;
+                if (decoded == null) throw "Could not decode original Android audio: " + id;
                 currentTrackedSounds.set(id, decoded);
-                trace("[v4-level] original song audio ready: " + id);
+                if (path == "songs" || dialogue) trace("[v4-level] original audio ready: " + id);
             }
             localTrackedAssets.push(id);
             return currentTrackedSounds.get(id);
         }
+        if (path == "songs" || dialogue) throw "Missing original Android audio: " + relative;
         #end''')
+# Original dialogue takes the same advance action on touch release as on the keyboard.
+edit('DialogueBoxPsych.hx','\t\t\tif(PlayerSettings.player1.controls.ACCEPT) {',
+     '''\t\t\tvar accepted = PlayerSettings.player1.controls.ACCEPT;
+            #if android
+            for (touch in FlxG.touches.justReleased()) accepted = true;
+            #end
+            if(accepted) {''')
+edit('DialogueBoxPsych.hx','\t\tadd(box);\n\n\t\tstartNextDialog();',
+     '\t\tadd(box);\n\n\t\tstartNextDialog();\n\t\t#if android\n\t\ttrace("[v4-level] original dialogue ready");\n\t\t#end')
+edit('DialogueBoxPsych.hx','\t\t\t\tfinishThing();',
+     '\t\t\t\t#if android\n\t\t\t\ttrace("[v4-level] original dialogue finished");\n\t\t\t\t#end\n\t\t\t\tfinishThing();')
 edit('PlayState.hx', '\t\tvar file:String = Paths.json(songName + \'/events\');\n\t\t#if sys',
      '\t\tvar file:String = Paths.json(songName + \'/events\');\n\t\t#if android\n\t\tif (AndroidPackagedText.resolveFile(file) != null)\n\t\t{\n\t\t#elseif sys')
 point('PlayState.hx','rmtjData = Song.loadFromJson(otherChartData + \'-other\', otherChartData).notes;','load original voting chart')

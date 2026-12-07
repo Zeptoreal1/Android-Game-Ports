@@ -62,6 +62,7 @@ jobs:
           with zipfile.ZipFile('VS-Impostor-V4-Clean-Android-arm64.apk') as apk:
               names = set(apk.namelist())
               stems = [f"assets/assets/songs/{song}/{stem}.ogg" for song in ("sussus-moogus","voting-time") for stem in ("Inst","Voices")]
+              stems.append("assets/assets/impostor/music/dialogue/sussus moogus.ogg")
               for stem in stems:
                   assert stem in names, f"Original song stem not packaged: {stem}"
                   with apk.open(stem) as f:
@@ -92,7 +93,7 @@ jobs:
           set -euo pipefail
           mkdir -p qa
           APK=VS-Impostor-V4-Clean-Android-arm64.apk
-          PKG=io.vsimpostor.v4.clean15
+          PKG=io.vsimpostor.v4.clean16
           sha256sum -c SHA256.txt
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
           sdkmanager 'emulator' 'platform-tools' 'system-images;android-30;google_apis;x86_64'
@@ -162,7 +163,13 @@ jobs:
                 echo "Game process exited before: $marker" >&2
                 return 1
               fi
-              sleep 4
+              if [[ "$marker" == '[v4-qa] song started:' ]] && grep -Fq '[v4-level] original dialogue ready' "$output" && ! grep -Fq '[v4-level] original dialogue finished' "$output"; then
+                if [[ ! -s qa/06b-story-dialogue.png ]]; then adb exec-out screencap -p >qa/06b-story-dialogue.png; fi
+                adb shell input touchscreen swipe 500 415 500 415 190
+                sleep 1
+              else
+                sleep 4
+              fi
             done
             echo "Game did not log: $marker" >&2
             return 1
@@ -192,7 +199,7 @@ jobs:
             sleep 4
             adb exec-out screencap -p >qa/05-freeplay-menu.png
             adb shell dumpsys activity activities >qa/freeplay-window.txt
-            grep -E '([mM]ResumedActivity|topResumedActivity).*io\.vsimpostor\.v4\.clean15' qa/freeplay-window.txt
+            grep -E '([mM]ResumedActivity|topResumedActivity).*io\.vsimpostor\.v4\.clean16' qa/freeplay-window.txt
             adb logcat -d >qa/freeplay-final.txt
             if grep -q 'Error compiling fragment shader' qa/freeplay-final.txt; then
               echo 'Game hit a shader compile failure'; exit 1
@@ -213,11 +220,11 @@ jobs:
           sleep 14
           adb logcat -b all -d >qa/level.txt
           if ! grep -Fq '[v4-qa] song started:' qa/level.txt; then tap 480 315; fi
-          wait_for_game '[v4-qa] song started:' qa/level.txt 20 || {
+          wait_for_game '[v4-qa] song started:' qa/level.txt 38 || {
             adb exec-out screencap -p >qa/07-level-attempt.png; exit 1;
           }
           adb shell dumpsys activity activities >qa/story-window.txt
-          grep -E '([mM]ResumedActivity|topResumedActivity).*io\.vsimpostor\.v4\.clean15' qa/story-window.txt
+          grep -E '([mM]ResumedActivity|topResumedActivity).*io\.vsimpostor\.v4\.clean16' qa/story-window.txt
           adb exec-out screencap -p >qa/07-gameplay.png
           sleep 3
           adb exec-out screencap -p >qa/08-gameplay.png
