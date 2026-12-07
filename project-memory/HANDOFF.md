@@ -29,6 +29,8 @@
 
 [Extended QA run 47751520981](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47751520981) captured the original Settings X, but its tap did not produce a return marker. The Voting check reached Freeplay but stopped on a back tap before it reached the Voting fixture. [Retry 47754552868](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47754552868) tests the same signed APK and records X, Android Back and Credits separately. Voting no longer depends on the Freeplay back tap.
 
+[Run 47754552868](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47754552868) verified Settings X returns to the main menu, and Freeplay launched Magmatic on the exact APK. Credits and its original X rendered, but swipe and X did not respond in that check; Android system Back returned to the launcher instead. Voting was not reached: the second horizontal swipe did not reach section 2. [Run 47758292613](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47758292613) gates progression on the section transition trace and probes Credits swipe directions separately.
+
 ## Next decisions
 
 1. Verify that Story Mode and Freeplay stay on screen and start a song. Capture real screenshots for both screens, the first level, Voting Time, and the invisible lanes annotated on a gameplay screenshot. Report unavailable screenshots honestly.
