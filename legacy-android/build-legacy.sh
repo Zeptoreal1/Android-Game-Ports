@@ -23,7 +23,19 @@ cd "$source"
 haxelib setup "$build/tools"
 haxelib install hxpkg --quiet
 haxelib run hxpkg install 2>&1 | tee "$root/legacy-evidence/libraries.txt"
-haxelib run lime build Project.xml android -release -arm64 -D HXCPP_ARM64 -D ANDROID_PLATFORM=android-23 2>&1 | tee "$root/legacy-evidence/build.txt"
+haxelib install hxp 1.3.0 --quiet
+haxelib install format 3.8.0 --quiet
+haxelib install tink_core 1.26.0 --quiet
+# The pinned FunkinCrew Lime fork uses symbols that are absent from stock Lime's native binaries.
+limedir="$(haxelib libpath lime | head -1)"
+hxdir="$(haxelib libpath hxcpp | head -1)"
+test -d "$limedir"; test -d "$hxdir"
+git -C "$limedir" submodule update --init --recursive --jobs 4
+(cd "$hxdir/tools/hxcpp"; haxe compile.hxml)
+if [[ ! -s "$limedir/ndll/Android/liblime-64.so" ]]; then
+ (cd "$limedir"; haxelib run lime rebuild android -eval -nocffi -nocolor -release -arm64 -D HXCPP_ARM64)
+fi
+haxelib run lime build Project.xml android -eval -nocffi -release -arm64 -D HXCPP_ARM64 2>&1 | tee "$root/legacy-evidence/build.txt"
 apk="$(find export/release/android -type f -iname '*.apk' | head -1)"
 test -n "$apk"; test -s "$apk"
 python3 - "$apk" <<'PY'
