@@ -92,7 +92,7 @@ jobs:
           set -euo pipefail
           mkdir -p qa
           APK=VS-Impostor-V4-Clean-Android-arm64.apk
-          PKG=io.vsimpostor.v4.clean14
+          PKG=io.vsimpostor.v4.clean15
           sha256sum -c SHA256.txt
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
           sdkmanager 'emulator' 'platform-tools' 'system-images;android-30;google_apis;x86_64'
@@ -125,6 +125,7 @@ jobs:
             timeout 10 adb logcat -b all -d >qa/logcat.txt
             timeout 10 adb shell dumpsys activity exit-info "$PKG" >qa/exits.txt
             grep -E '\[v4-qa\]|\[v4-level\]|V4 Android chart:' qa/logcat.txt | tail -65
+            grep -E 'E Exception:|FATAL EXCEPTION|Failed loading|Could not decode|Missing original Android|SIGSEGV' qa/logcat.txt | tail -18
             tail -35 qa/crash.txt
           }
           trap collect EXIT
@@ -153,6 +154,10 @@ jobs:
             for ((attempt=0; attempt<attempts; attempt++)); do
               adb logcat -b all -d >"$output"
               if grep -F "$marker" "$output" | tail -n 1; then return 0; fi
+              if grep -E 'E Exception:.*(lime.utils.Assets|Missing original Android|Could not decode)' "$output" | tail -n 1; then
+                echo "Game hit a fatal asset error before: $marker" >&2
+                return 1
+              fi
               if ! adb shell pidof "$PKG"; then
                 echo "Game process exited before: $marker" >&2
                 return 1
@@ -187,7 +192,7 @@ jobs:
             sleep 4
             adb exec-out screencap -p >qa/05-freeplay-menu.png
             adb shell dumpsys activity activities >qa/freeplay-window.txt
-            grep -E '([mM]ResumedActivity|topResumedActivity).*io\.vsimpostor\.v4\.clean14' qa/freeplay-window.txt
+            grep -E '([mM]ResumedActivity|topResumedActivity).*io\.vsimpostor\.v4\.clean15' qa/freeplay-window.txt
             adb logcat -d >qa/freeplay-final.txt
             if grep -q 'Error compiling fragment shader' qa/freeplay-final.txt; then
               echo 'Game hit a shader compile failure'; exit 1
@@ -212,7 +217,7 @@ jobs:
             adb exec-out screencap -p >qa/07-level-attempt.png; exit 1;
           }
           adb shell dumpsys activity activities >qa/story-window.txt
-          grep -E '([mM]ResumedActivity|topResumedActivity).*io\.vsimpostor\.v4\.clean14' qa/story-window.txt
+          grep -E '([mM]ResumedActivity|topResumedActivity).*io\.vsimpostor\.v4\.clean15' qa/story-window.txt
           adb exec-out screencap -p >qa/07-gameplay.png
           sleep 3
           adb exec-out screencap -p >qa/08-gameplay.png

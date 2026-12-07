@@ -264,9 +264,10 @@ Path('source/AndroidPackagedText.hx').write_text("""package;
 #if android
 class AndroidPackagedText {
     public static function resolveFile(id:String):Null<String> {
-        var path = lime.utils.Assets.getPath(id);
-        if (path == null || !sys.FileSystem.exists(path))
-            path = mobile.AndroidApkAssets.resolve(null, id);
+        // Ask AssetManager first: a valid APK file need not be registered under this Lime ID.
+        var path = mobile.AndroidApkAssets.resolve(null, id);
+        if (path == null && lime.utils.Assets.exists(id))
+            path = lime.utils.Assets.getPath(id);
         return path != null && sys.FileSystem.exists(path) ? path : null;
     }
     public static function read(id:String):Null<String> {
@@ -323,7 +324,7 @@ from pathlib import Path
 p = Path('Project.xml')
 s = p.read_text()
 old = 'packageName="io.vsimpostor.v4.clean9" package="io.vsimpostor.v4.clean9"'
-new = 'packageName="io.vsimpostor.v4.clean14" package="io.vsimpostor.v4.clean14"'
+new = 'packageName="io.vsimpostor.v4.clean15" package="io.vsimpostor.v4.clean15"'
 assert s.count(old) == 1
 p.write_text(s.replace(old, new))
 PY
@@ -355,8 +356,8 @@ w="$RUNNER_TEMP/v4-package"; mkdir -p "$w"/{java,classes,dex}
 python3 - "$a/AndroidManifest.xml" "$w/AndroidManifest.xml" <<'PY'
 import sys,xml.etree.ElementTree as E
 ns='http://schemas.android.com/apk/res/android'; E.register_namespace('android',ns)
-doc=E.parse(sys.argv[1]); root=doc.getroot(); root.set('package','io.vsimpostor.v4.clean14')
-root.set('{'+ns+'}versionCode','14'); root.find('application').set('{'+ns+'}extractNativeLibs','true')
+doc=E.parse(sys.argv[1]); root=doc.getroot(); root.set('package','io.vsimpostor.v4.clean15')
+root.set('{'+ns+'}versionCode','15'); root.find('application').set('{'+ns+'}extractNativeLibs','true')
 doc.write(sys.argv[2],encoding='utf-8',xml_declaration=True)
 PY
 "$bt/aapt2" compile --dir "$a/res" -o "$w/resources.zip"
@@ -367,7 +368,7 @@ javac -encoding UTF-8 -source 8 -target 8 -classpath "$plat" -d "$w/classes" @"$
 jar --create --file "$w/classes.jar" -C "$w/classes" .
 "$bt/d8" --lib "$plat" --min-api 21 --output "$w/dex" "$w/classes.jar"
 for dex in "$w"/dex/classes*.dex; do "$bt/dexdump" "$dex"; done > "$w/dex-check.txt"
-grep -E "Class descriptor.*'Lio/vsimpostor/v4/clean14/MainActivity;'" "$w/dex-check.txt"
+grep -E "Class descriptor.*'Lio/vsimpostor/v4/clean15/MainActivity;'" "$w/dex-check.txt"
 python3 - "$a" "$w" "$d/libs" "$base" <<'PY'
 import sys,zipfile,hashlib,json
 from pathlib import Path
@@ -404,7 +405,7 @@ rm "$key" "$w/aligned.apk"; unset pass
 "$bt/apksigner" verify --verbose "$apk" | tee "$base/evidence/signature.txt"
 "$bt/zipalign" -c -P 16 4 "$apk"
 "$bt/aapt2" dump badging "$apk" >"$base/evidence/badging.txt"
-grep -F "package: name='io.vsimpostor.v4.clean14' versionCode='14'" "$base/evidence/badging.txt"
+grep -F "package: name='io.vsimpostor.v4.clean15' versionCode='15'" "$base/evidence/badging.txt"
 grep -F "native-code: 'arm64-v8a'" "$base/evidence/badging.txt"
 chmod 644 "$apk"
 (cd "$base/output"; sha256sum VS-Impostor-V4-Clean-Android-arm64.apk | tee SHA256.txt)

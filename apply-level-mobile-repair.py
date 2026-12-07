@@ -138,7 +138,8 @@ edit('Paths.hx', '\tpublic static function returnSound(path:String, key:String, 
         if (path == "songs") {
             final id = 'assets/songs/$key.$SOUND_EXT';
             if (!currentTrackedSounds.exists(id)) {
-                final packaged = AndroidPackagedText.resolveFile(id);
+                trace("[v4-level] read original song audio from APK: " + id);
+                final packaged = mobile.AndroidApkAssets.resolve(null, id);
                 if (packaged == null) throw "Missing original Android song audio: " + id;
                 trace("[v4-level] decode original song audio: " + id);
                 final decoded = Sound.fromFile(packaged);
