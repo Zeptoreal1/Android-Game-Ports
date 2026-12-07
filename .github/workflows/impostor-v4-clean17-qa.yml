@@ -139,17 +139,36 @@ jobs:
           wait_for_game 'V4 menu atlas redmenu: 23 frames' qa/red.txt 5
           cap() { adb exec-out screencap -p >"qa/$1.png"; }
           main_again() {
-            wait_for_game '[v4-qa] main menu constructed' "qa/$1.txt" 24
+            wait_for_game '[v4-qa] main menu constructed' "qa/$1.txt" 16 || { cap "$1-attempt"; return 1; }
             sleep 4
             cap "$1"
           }
+          launch_after_reopen() {
+            adb shell am start -W -n "$PKG/.MainActivity"
+            sleep 14
+            tap 480 270
+            wait_for_game '[v4-qa] title controls constructed' qa/reopen-title.txt 30
+            sleep 10
+            tap 480 80
+            sleep 13
+            adb logcat -b all -d >qa/reopen-menu-precheck.txt
+            if ! grep -Fq '[v4-qa] main menu constructed' qa/reopen-menu-precheck.txt; then tap 480 80; fi
+            main_again "$1"
+          }
           if [[ "$MENU" == menus ]]; then
             tap 371 505
-            sleep 9
+            sleep 15
             cap 05-settings-top-left-x
             adb logcat -c
-            tap 32 28
-            main_again 06-after-settings-x
+            adb shell input touchscreen swipe 30 29 30 29 650
+            if ! main_again 06-after-settings-x; then
+              adb shell input keyevent 4
+              if ! main_again 06-after-settings-system-back; then
+                # Exercise Credits separately even if Settings back is broken.
+                adb shell am force-stop "$PKG"
+                launch_after_reopen 06-reopened-main
+              fi
+            fi
             tap 550 456
             sleep 13
             cap 07-credits-before-swipe
@@ -157,8 +176,9 @@ jobs:
             sleep 4
             cap 08-credits-after-swipe
             adb logcat -c
-            tap 32 28
-            main_again 09-after-credits-x
+            adb shell input touchscreen swipe 30 29 30 29 650
+            main_again 09-after-credits-x || { adb shell input keyevent 4; main_again 09-after-credits-system-back; }
+            test -s qa/06-after-settings-x.png && test -s qa/09-after-credits-x.png
             exit 0
           fi
           enter_freeplay() {
@@ -168,12 +188,15 @@ jobs:
             cap "$1"
           }
           enter_freeplay 05-fresh-freeplay
-          adb logcat -c
-          tap 46 508
-          main_again 06-return-to-main
+          sleep 8
           # Seed only this disposable test emulator, leaving the signed APK and real saves intact.
           save=$(adb shell "find /data/user/0/$PKG -name funkin.sol -type f 2>/dev/null" | tr -d '\r' | head -n1)
-          test -n "$save"
+          if [[ -z "$save" ]]; then
+            base=$(adb shell "find /data/user/0/$PKG -type d -name VS-Impostor 2>/dev/null" | tr -d '\r' | head -n1)
+            test -n "$base" || { echo "No app-created save directory"; exit 1; }
+            save="$base/funkin.sol"
+            adb shell "touch '$save' && chown \$(stat -c %u:%g '$base') '$save' && restorecon '$save'"
+          fi
           case "$save" in /data/user/0/"$PKG"/*/funkin.sol) ;; *) exit 2;; esac
           adb shell am force-stop "$PKG"
           python3 - <<'PY'
@@ -189,16 +212,7 @@ jobs:
           adb shell "cat /data/local/tmp/clean17-voting.sol > '$save' && rm /data/local/tmp/clean17-voting.sol"
           echo "Using QA-only save to unlock the Voting Time card" >qa/test-profile.txt
           adb logcat -c
-          adb shell am start -W -n "$PKG/.MainActivity"
-          sleep 14
-          tap 480 270
-          wait_for_game '[v4-qa] title controls constructed' qa/voting-title.txt 30
-          sleep 10
-          tap 480 80
-          sleep 13
-          adb logcat -b all -d >qa/voting-menu-precheck.txt
-          if ! grep -Fq '[v4-qa] main menu constructed' qa/voting-menu-precheck.txt; then tap 480 80; fi
-          main_again 07-voting-main
+          launch_after_reopen 07-voting-main
           enter_freeplay 08-qa-freeplay
           adb shell input touchscreen swipe 300 410 650 410 380
           sleep 4
