@@ -187,13 +187,31 @@ public final class OriginalApkAssets {
         paths.add(name);
         if (name.startsWith("assets/assets/")) paths.add(name.substring("assets/".length()));
     }
+    private static String resolveO2Alias(String name) {
+        final String data = "assets/data/o2/";
+        final String songs = "assets/songs/o2/";
+        if (name.startsWith(data)) {
+            String leaf = name.substring(data.length());
+            if (leaf.startsWith("o2-") || leaf.equals("o2.json")) leaf = "O2" + leaf.substring(2);
+            return "assets/data/O2/" + leaf;
+        }
+        if (name.startsWith(songs)) return "assets/songs/O2/" + name.substring(songs.length());
+        return null;
+    }
     public static synchronized String stage(Context context, String manifestPath, String assetId) {
         if (context == null) return null;
         final LinkedHashSet<String> candidates = new LinkedHashSet<>();
         add(candidates, manifestPath);
         add(candidates, assetId);
+        // Keep original archive paths byte-for-byte; try only this song's known aliases.
+        for (String name : new LinkedHashSet<>(candidates)) {
+            final String alias = resolveO2Alias(name);
+            if (alias != null) candidates.add(alias);
+        }
         final File root = new File(context.getCacheDir(), "v4-original-" + new File(context.getApplicationInfo().sourceDir).lastModified());
         for (String path : candidates) {
+            if (path.startsWith("assets/data/O2/") || path.startsWith("assets/songs/O2/"))
+                Log.d("OriginalApkAssets", "Resolving original O2 asset " + path);
             final File out = new File(root, path);
             if (out.isFile() && out.length() > 0) return out.getAbsolutePath();
             try (InputStream in = context.getAssets().open(path)) {
@@ -314,6 +332,14 @@ replace('RimlightShader.hx', '\t\tshader.bounds.value = [refSprite.frame.uv.left
 PY
 python3 "$base/apply-level-mobile-repair.py" .
 python3 "$base/apply-level-test.py" .
+python3 - <<'PY'
+from pathlib import Path
+shader = Path("source/ChromaticAbberation.hx")
+original = shader.read_text()
+assert original.count("texture(tex, PincushionDistortion(") == 3
+shader.write_text(original.replace("texture(tex, PincushionDistortion(", "texture2D(tex, PincushionDistortion("))
+print("Android GLSL: kept Boiling Point RGB offsets and changed only the three sampler calls.")
+PY
 mkdir -p "$d/lane-unit"
 cp source/MobileLaneRouter.hx "$base/tests/MobileLaneRouterTest.hx" "$d/lane-unit/"
 (cd "$d/lane-unit"; haxe -cp . -main MobileLaneRouterTest --interp) | tee "$base/evidence/mobile-lanes.txt"
@@ -328,7 +354,7 @@ from pathlib import Path
 p = Path('Project.xml')
 s = p.read_text()
 old = 'packageName="io.vsimpostor.v4.clean9" package="io.vsimpostor.v4.clean9"'
-new = 'packageName="io.vsimpostor.v4.clean19" package="io.vsimpostor.v4.clean19"'
+new = 'packageName="io.vsimpostor.v4.clean20" package="io.vsimpostor.v4.clean20"'
 assert s.count(old) == 1
 p.write_text(s.replace(old, new))
 PY
@@ -360,8 +386,8 @@ w="$RUNNER_TEMP/v4-package"; mkdir -p "$w"/{java,classes,dex}
 python3 - "$a/AndroidManifest.xml" "$w/AndroidManifest.xml" <<'PY'
 import sys,xml.etree.ElementTree as E
 ns='http://schemas.android.com/apk/res/android'; E.register_namespace('android',ns)
-doc=E.parse(sys.argv[1]); root=doc.getroot(); root.set('package','io.vsimpostor.v4.clean19')
-root.set('{'+ns+'}versionCode','19'); root.find('application').set('{'+ns+'}extractNativeLibs','true'); root.find('application').set('{'+ns+'}label','VS Impostor V4 Level Test')
+doc=E.parse(sys.argv[1]); root=doc.getroot(); root.set('package','io.vsimpostor.v4.clean20')
+root.set('{'+ns+'}versionCode','20'); root.find('application').set('{'+ns+'}extractNativeLibs','true'); root.find('application').set('{'+ns+'}label','VS Impostor V4 Level Test')
 doc.write(sys.argv[2],encoding='utf-8',xml_declaration=True)
 PY
 "$bt/aapt2" compile --dir "$a/res" -o "$w/resources.zip"
@@ -372,7 +398,7 @@ javac -encoding UTF-8 -source 8 -target 8 -classpath "$plat" -d "$w/classes" @"$
 jar --create --file "$w/classes.jar" -C "$w/classes" .
 "$bt/d8" --lib "$plat" --min-api 21 --output "$w/dex" "$w/classes.jar"
 for dex in "$w"/dex/classes*.dex; do "$bt/dexdump" "$dex"; done > "$w/dex-check.txt"
-grep -E "Class descriptor.*'Lio/vsimpostor/v4/clean19/MainActivity;'" "$w/dex-check.txt"
+grep -E "Class descriptor.*'Lio/vsimpostor/v4/clean20/MainActivity;'" "$w/dex-check.txt"
 python3 - "$a" "$w" "$d/libs" "$base" <<'PY'
 import sys,zipfile,hashlib,json
 from pathlib import Path
@@ -389,13 +415,13 @@ with zipfile.ZipFile(w/'unsigned.apk','a',compresslevel=4,allowZip64=False) as z
    rel=Path(dest.removeprefix('assets/assets/')); f=next((q for q in (Path('assets')/rel,Path('assets/preload')/rel) if q.is_file()),p)
   z.write(f,dest,zipfile.ZIP_STORED if f.suffix.lower() in ('.mp4','.ogg','.png','.jpg','.mp3','.webp') else zipfile.ZIP_DEFLATED)
  for n,digest in json.loads((base/'evidence/original-assets.json').read_text()).items():
-  if not (n.endswith(('.mp4','.lua')) or '/menuBooba/' in n or (n.startswith('assets/songs/') and n.endswith('.ogg'))):continue
+  if not (n.endswith(('.mp4','.lua')) or '/menuBooba/' in n or (n.startswith('assets/songs/') and n.endswith('.ogg')) or (n.startswith('assets/preload/data/O2/') and n.endswith('.json'))):continue
   name='assets/'+n.replace('assets/preload/','assets/',1); info=z.getinfo(name)
   h=hashlib.sha1(f'blob {info.file_size}\0'.encode())
   with z.open(name) as f:
    for b in iter(lambda:f.read(2**20),b''):h.update(b)
   assert h.hexdigest()==digest,n
-print('Verified every original MP4, Lua script and song Ogg in the new APK.')
+print('Verified every original MP4, Lua script and song Ogg, and both O2 JSONs in the new APK.')
 PY
 "$bt/zipalign" -f -P 16 4 "$w/unsigned.apk" "$w/aligned.apk"
 rm "$w/unsigned.apk"
@@ -409,7 +435,7 @@ rm "$key" "$w/aligned.apk"; unset pass
 "$bt/apksigner" verify --verbose "$apk" | tee "$base/evidence/signature.txt"
 "$bt/zipalign" -c -P 16 4 "$apk"
 "$bt/aapt2" dump badging "$apk" >"$base/evidence/badging.txt"
-grep -F "package: name='io.vsimpostor.v4.clean19' versionCode='19'" "$base/evidence/badging.txt"
+grep -F "package: name='io.vsimpostor.v4.clean20' versionCode='20'" "$base/evidence/badging.txt"
 grep -F "native-code: 'arm64-v8a'" "$base/evidence/badging.txt"
 chmod 644 "$apk"
 (cd "$base/output"; sha256sum VS-Impostor-V4-Clean-Android-arm64.apk | tee SHA256.txt)
