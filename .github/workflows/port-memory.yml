@@ -33,11 +33,31 @@ jobs:
           gh api 'repos/Zeptoreal1/Android-Game-Ports/actions/workflows/impostor-v4-menu-repair.yml/runs?branch=impostor-v4-menu-repair&per_page=12' > "$RUNNER_TEMP/run-metadata.json"
           python3 project-memory/refresh.py "$RUNNER_TEMP/run-metadata.json" --with-actions > "$RUNNER_TEMP/RECENT-CI.json"
           cp "$RUNNER_TEMP/RECENT-CI.json" project-memory/RECENT-CI.json
+          python3 - <<'PY'
+          import json, pathlib
+          recent = json.loads(pathlib.Path("project-memory/RECENT-CI.json").read_text())
+          path = pathlib.Path("project-memory/CI.json")
+          old = json.loads(path.read_text())
+          if not recent["runs"]:
+              raise SystemExit(0)
+          head = recent["runs"][0]
+          if head["run_id"] < old["run_id"]:
+              raise SystemExit(0)
+          valid = {"not_started", "queued", "in_progress", "waiting", "pending", "requested", "success", "failure", "cancelled", "skipped", "neutral", "timed_out", "action_required", "startup_failure", "stale"}
+          jobs = {}
+          for name in ("build", "story", "freeplay"):
+              status = head.get("jobs", {}).get(name, {}).get("status", "not_started")
+              jobs[name] = status if status in valid else "not_started"
+          new = dict(old, run_id=head["run_id"], head_sha=head["head_sha"],
+                     run_url=head["run_url"], jobs=jobs)
+          if new != old:
+              path.write_text(json.dumps(new, indent=2) + "\n")
+          PY
       - name: Save the project-only CI timeline if it changed
         shell: bash
         run: |
           set -euo pipefail
-          git add -- project-memory/RECENT-CI.json
+          git add -- project-memory/RECENT-CI.json project-memory/CI.json
           git diff --cached --quiet && exit 0
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Refresh Port Memory build timeline'
           git push origin HEAD:main
