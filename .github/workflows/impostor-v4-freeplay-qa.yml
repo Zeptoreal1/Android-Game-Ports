@@ -2,7 +2,7 @@ name: Impostor V4 Freeplay gameplay screenshots
 on:
   push:
     branches: [impostor-v4-freeplay-qa]
-    paths: ['.github/freeplay-qa-run.txt']
+    paths: ['.github/freeplay-qa-run.txt', '.github/workflows/impostor-v4-freeplay-qa.yml']
 permissions:
   contents: read
   actions: read
@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        song: [who, top-10, voting-time, boiling-point, torture]
+        song: [voting-time, torture, sussus-moogus]
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -182,9 +182,10 @@ jobs:
           case "$SONG" in
             who) section 8 left; section 7 left; scroll_to who next ;;
             top-10) section 8 left; scroll_to top previous ;;
-            voting-time) section 1 right; section 2 right; scroll_to votingtime next ;;
+            voting-time) section 1 right; section 2 right; scroll_to warchief next ;;
             boiling-point) section 1 right; scroll_to bpmar next ;;
             torture) section 8 left; scroll_to torture next ;;
+            sussus-moogus) grep -Eq 'source/AmongFreeplayState.hx:[0-9]+: red$' qa/freeplay.txt ;;
             *) exit 2 ;;
           esac
           cap 08-song-selected
@@ -201,6 +202,11 @@ jobs:
               cap "11-$SONG-gameplay"
               adb shell dumpsys activity activities >qa/window.txt
               grep -E '(mResumedActivity|topResumedActivity).*io\.vsimpostor\.v4\.clean19' qa/window.txt
+              for delay in 1 2 3 5 8 13; do
+                sleep "$delay"
+                adb shell pidof "$PKG" >/dev/null || break
+                cap "12-$SONG-gameplay-plus-$delay"
+              done
               exit 0
             fi
             if ! adb shell pidof "$PKG" >/dev/null || grep -Fq '[v4-qa] song started:' qa/level.txt; then break; fi
