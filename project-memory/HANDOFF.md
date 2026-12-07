@@ -27,6 +27,8 @@
 
 [Run 47744407293](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47744407293) passed build, Freeplay menu, and Story. Taps completed the original dialogue and Sussus Moogus started; the original note lanes and stage are visible in two emulator screenshots. Signed APK SHA-256 `b6c575dffd47d9445a24eecc368a556f2351bbc2832feb8a47bb6cc1d82a6fec`; the [candidate artifact](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47744407293/artifacts/16028332904) is a ZIP containing that APK. Both the raw gameplay screenshot and a separate invisible-hitbox guide were delivered. No physical phone, Voting Time, or all-level pass is claimed. An isolated QA workflow on branch `impostor-v4-clean17-qa` tests both remaining menus and Voting Time against that exact APK, without a rebuild or production progression changes.
 
+[Extended QA run 47751520981](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47751520981) captured the original Settings X, but its tap did not produce a return marker. The Voting check reached Freeplay but stopped on a back tap before it reached the Voting fixture. [Retry 47754552868](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47754552868) tests the same signed APK and records X, Android Back and Credits separately. Voting no longer depends on the Freeplay back tap.
+
 ## Next decisions
 
 1. Verify that Story Mode and Freeplay stay on screen and start a song. Capture real screenshots for both screens, the first level, Voting Time, and the invisible lanes annotated on a gameplay screenshot. Report unavailable screenshots honestly.
