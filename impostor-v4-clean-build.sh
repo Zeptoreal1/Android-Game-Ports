@@ -314,7 +314,9 @@ replace('RimlightShader.hx', '\t\tshader.bounds.value = [refSprite.frame.uv.left
 PY
 python3 "$base/apply-level-mobile-repair.py" .
 python3 "$base/apply-level-test.py" .
-haxe -cp source -cp "$base/tests" -main MobileLaneRouterTest --interp | tee "$base/evidence/mobile-lanes.txt"
+mkdir -p "$d/lane-unit"
+cp source/MobileLaneRouter.hx "$base/tests/MobileLaneRouterTest.hx" "$d/lane-unit/"
+(cd "$d/lane-unit"; haxe -cp . -main MobileLaneRouterTest --interp) | tee "$base/evidence/mobile-lanes.txt"
 # Check every original script against the portable parser before starting the native build.
 find assets -type f -name '*.lua' -print0 | xargs -0 -r -n1 -P4 "$d/lua-host/src/luac" -p
 find assets -type f -name '*.lua' | wc -l | tee "$base/evidence/lua-parsed-count.txt"
