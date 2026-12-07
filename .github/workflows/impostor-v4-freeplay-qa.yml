@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        song: [voting-time, torture, sussus-moogus]
+        song: [finale, identity-crisis, sauces-moogus, roomcode, tomongus-tuesday]
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -180,7 +180,11 @@ jobs:
             return 1
           }
           case "$SONG" in
-            who) section 8 left; section 7 left; scroll_to who next ;;
+            finale) section 1 right; scroll_to monotone previous; scroll_to finale previous ;;
+            identity-crisis) section 1 right; scroll_to monotone previous ;;
+            sauces-moogus) section 1 right; section 2 right; scroll_to chef previous ;;
+            roomcode) section 1 right; section 2 right; section 3 right; scroll_to powers previous ;;
+            tomongus-tuesday) section 1 right; section 2 right; section 3 right; section 4 right; scroll_to tomo previous ;;
             top-10) section 8 left; scroll_to top previous ;;
             voting-time) section 1 right; section 2 right; scroll_to warchief next ;;
             boiling-point) section 1 right; scroll_to bpmar next ;;
