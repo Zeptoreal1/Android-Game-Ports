@@ -1,0 +1,17 @@
+{
+  "run_id": "47877290068",
+  "commit": "66762106a0841032b3159440846c4f62434e1a23",
+  "step_status": "failure",
+  "base_apk_sha256": "a5845093841e89b898174696f7b6ab6c867d451239e271bde84996802bf5cee8",
+  "diagnostic_delta_sha256": "1029225d3cb87a3ec923390bb09c8d10e5da1aa7fdddb01c6bf2e1bf4db3a9cf",
+  "emulator_only": true,
+  "evidence_folder": "legacy-qa/results-47877290068",
+  "screenshots_captured": [
+    "01-fresh-launch.png",
+    "02-after-disable.png",
+    "03-after-intro-tap.png",
+    "04-after-enable.png",
+    "05-after-title-taps.png"
+  ],
+  "visual_verification": "pending"
+}

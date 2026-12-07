@@ -1,0 +1,83 @@
+12-07 17:22:44.596  5060  5060 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-07 17:22:44.619  5060  5060 I AndroidRuntime: Using default boot image
+12-07 17:22:44.619  5060  5060 I AndroidRuntime: Leaving lock profiling enabled
+12-07 17:22:45.527  5060  5060 D AndroidRuntime: Calling main entry com.android.commands.input.Input
+12-07 17:22:45.646  5060  5060 D AndroidRuntime: Shutting down VM
+12-07 17:22:48.416  4918  4978 I trace   : source/funkin/states/MainMenuState.hx:63: LegacyBoot main:create
+12-07 17:22:48.655  4918  4978 I chatty  : uid=10167(io.vsimpostor.legacy.android) identical 3 lines
+12-07 17:22:48.743  4918  4978 I chatty  : uid=10167(io.vsimpostor.legacy.android) identical 3 lines
+12-07 17:22:48.759  4918  4978 I chatty  : uid=10167(io.vsimpostor.legacy.android) identical 3 lines
+12-07 17:22:48.991  4918  4978 I trace   : source/funkin/states/MainMenuState.hx:94: LegacyBoot main:panel-created
+12-07 17:22:49.081  4918  4978 F libc    : Fatal signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x50 in tid 4978 (SDLThread), pid 4918 (SDLActivity)
+12-07 17:22:49.711  5085  5085 F DEBUG   : pid: 4918, tid: 4978, name: SDLThread  >>> io.vsimpostor.legacy.android <<<
+12-07 17:22:49.788   492  1542 I ActivityManager: Force stopping io.vsimpostor.legacy.android appid=10167 user=0: clear data
+12-07 17:22:49.789   492  1542 I ActivityManager: Killing 4918:io.vsimpostor.legacy.android/u0a167 (adj 0): stop io.vsimpostor.legacy.android due to clear data
+12-07 17:22:49.791   492   585 W InputDispatcher: channel 'c34b737 io.vsimpostor.legacy.android/io.vsimpostor.legacy.android.MainActivity (server)' ~ Consumer closed input channel or an error occurred.  events=0x9
+12-07 17:22:49.792   492   585 E InputDispatcher: channel 'c34b737 io.vsimpostor.legacy.android/io.vsimpostor.legacy.android.MainActivity (server)' ~ Channel is unrecoverably broken and will be disposed!
+12-07 17:22:49.826   492  1542 W ActivityTaskManager: Force removing ActivityRecord{e48f3aa u0 io.vsimpostor.legacy.android/.MainActivity t9 f}}: app died, no saved state
+12-07 17:22:50.076   492  1542 W InputDispatcher: Attempted to unregister already unregistered input channel 'c34b737 io.vsimpostor.legacy.android/io.vsimpostor.legacy.android.MainActivity (server)'
+12-07 17:22:50.499   492   532 I ActivityManager: Force stopping io.vsimpostor.legacy.android appid=10167 user=-1: clearApplicationUserData
+12-07 17:22:50.848  1141  1141 I GeofencerStateMachine: removeGeofences: removeRequest=RemoveGeofencingRequest[REMOVE_ALL packageName=io.vsimpostor.legacy.android]
+12-07 17:22:51.131   492   797 I ActivityTaskManager: START u0 {flg=0x10000000 cmp=io.vsimpostor.legacy.android/.MainActivity} from uid 2000
+12-07 17:22:51.265   492   533 I ActivityManager: Start proc 5116:io.vsimpostor.legacy.android/u0a167 for pre-top-activity {io.vsimpostor.legacy.android/io.vsimpostor.legacy.android.MainActivity}
+12-07 17:22:52.444  5116  5116 W linker  : Warning: "/data/app/~~PyeYquybLDeYZiIL5nrbNA==/io.vsimpostor.legacy.android-rRm3K3mC5s7sqlEe0Brxpg==/lib/arm64/libc++_shared.so" unused DT entry: unknown processor-specific (type 0x70000001 arg 0x0) (ignoring)
+12-07 17:22:52.650  1467  2805 I MediaProvider: Begin Intent { act=android.intent.action.PACKAGE_DATA_CLEARED dat=package:io.vsimpostor.legacy.android flg=0x1000010 cmp=com.google.android.providers.media.module/com.android.providers.media.MediaService (has extras) }
+12-07 17:22:52.662  1467  2805 I MediaProvider: End Intent { act=android.intent.action.PACKAGE_DATA_CLEARED dat=package:io.vsimpostor.legacy.android flg=0x1000010 cmp=com.google.android.providers.media.module/com.android.providers.media.MediaService (has extras) }
+12-07 17:22:52.683  1275  2553 I Icing   : doRemovePackageData io.vsimpostor.legacy.android [CONTEXT service_id=21 ]
+12-07 17:22:52.841  5116  5215 V SDL     : Running main function hxcpp_main from library libApplicationMain.so
+12-07 17:22:53.144   492   531 W system_server: Failed to determine oat file name for dex location /data/app/~~PyeYquybLDeYZiIL5nrbNA==/io.vsimpostor.legacy.android-rRm3K3mC5s7sqlEe0Brxpg==/base.apk: Dalvik cache directory does not exist
+12-07 17:22:53.150   492   531 D ArtManagerInternalImpl: /data/misc/iorapd/io.vsimpostor.legacy.android/10104/io.vsimpostor.legacy.android.MainActivity/compiled_traces/compiled_trace.pb doesn't exist
+12-07 17:22:53.163   492   531 I ActivityTaskManager: Displayed io.vsimpostor.legacy.android/.MainActivity: +2s3ms
+12-07 17:22:55.045  5116  5215 D openal  : [ALSOFT] (II) Loading config /data/data/io.vsimpostor.legacy.android/files/audio-config.conf...
+12-07 17:22:57.152   420  5112 I iorapd  : Perfetto TraceBuffer saved to file: /data/misc/iorapd/io.vsimpostor.legacy.android/10104/io.vsimpostor.legacy.android.MainActivity/raw_traces/1796664177110541307.perfetto_trace.pb
+12-07 17:23:00.486   339   339 E SurfaceFlinger: [SurfaceView - io.vsimpostor.legacy.android/io.vsimpostor.legacy.android.MainActivity#0] rejecting buffer: bufWidth=960, bufHeight=516, front.active_legacy.{w=960, h=540}
+12-07 17:23:04.832  5283  5283 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-07 17:23:04.875  5283  5283 I AndroidRuntime: Using default boot image
+12-07 17:23:04.877  5283  5283 I AndroidRuntime: Leaving lock profiling enabled
+12-07 17:23:05.987  5283  5283 D AndroidRuntime: Calling main entry com.android.commands.input.Input
+12-07 17:23:06.122  5283  5283 D AndroidRuntime: Shutting down VM
+12-07 17:23:09.807  5307  5307 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-07 17:23:09.812  5307  5307 I AndroidRuntime: Using default boot image
+12-07 17:23:09.813  5307  5307 I AndroidRuntime: Leaving lock profiling enabled
+12-07 17:23:10.592  5307  5307 D AndroidRuntime: Calling main entry com.android.commands.input.Input
+12-07 17:23:10.723  5307  5307 D AndroidRuntime: Shutting down VM
+12-07 17:23:11.271  5116  5215 I trace   : source/Splash.hx:40: LegacyBoot splash:create
+12-07 17:23:11.378  5116  5215 I trace   : source/Splash.hx:48: LegacyBoot intro:before-jni-bind
+12-07 17:23:11.387  5116  5215 I trace   : source/Splash.hx:50: LegacyBoot intro:after-jni-bind true
+12-07 17:23:11.387  5116  5215 I trace   : source/Splash.hx:52: LegacyBoot intro:asset assets/videos/intro.mp4
+12-07 17:23:11.398  5116  5215 I trace   : source/Splash.hx:54: LegacyBoot intro:asset-ready false
+12-07 17:23:11.399  5116  5215 I trace   : source/Splash.hx:60: LegacyBoot intro:token 0
+12-07 17:23:11.400  5116  5215 I trace   : source/Splash.hx:181: LegacyBoot splash:complete -> funkin.states.TitleState
+12-07 17:23:11.424  5116  5215 I trace   : source/funkin/states/TitleState.hx:62: LegacyBoot title:create
+12-07 17:23:11.424  5116  5215 I trace   : source/funkin/states/TitleState.hx:83: LegacyBoot title:before-init
+12-07 17:23:11.528  5116  5215 I trace   : source/funkin/states/TitleState.hx:85: LegacyBoot title:after-init
+12-07 17:23:11.531  5116  5215 I trace   : source/funkin/states/TitleState.hx:91: LegacyBoot title:before-startIntro
+12-07 17:23:11.532  5116  5215 I trace   : source/funkin/states/TitleState.hx:113: LegacyBoot title:before-music
+12-07 17:23:11.534  5116  5215 I trace   : source/funkin/states/TitleState.hx:115: LegacyBoot title:after-music
+12-07 17:23:11.545  5116  5215 I trace   : source/funkin/states/TitleState.hx:124: LegacyBoot title:starBG flixel/images/logo/default.png 16x16
+12-07 17:23:11.547  5116  5215 I trace   : source/funkin/states/TitleState.hx:130: LegacyBoot title:starFG flixel/images/logo/default.png 16x16
+12-07 17:23:11.556  5116  5215 I trace   : source/funkin/states/TitleState.hx:93: LegacyBoot title:after-startIntro
+12-07 17:23:14.436  5320  5320 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-07 17:23:14.469  5320  5320 I AndroidRuntime: Using default boot image
+12-07 17:23:14.469  5320  5320 I AndroidRuntime: Leaving lock profiling enabled
+12-07 17:23:14.650  5320  5320 D AndroidRuntime: Calling main entry com.android.commands.input.Input
+12-07 17:23:14.827  5320  5320 D AndroidRuntime: Shutting down VM
+12-07 17:23:16.359  5333  5333 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-07 17:23:16.380  5333  5333 I AndroidRuntime: Using default boot image
+12-07 17:23:16.380  5333  5333 I AndroidRuntime: Leaving lock profiling enabled
+12-07 17:23:16.652  5333  5333 D AndroidRuntime: Calling main entry com.android.commands.input.Input
+12-07 17:23:16.770  5333  5333 D AndroidRuntime: Shutting down VM
+12-07 17:23:17.440  5116  5215 I trace   : source/funkin/states/MainMenuState.hx:63: LegacyBoot main:create
+12-07 17:23:17.725  5116  5215 I chatty  : uid=10167(io.vsimpostor.legacy.android) identical 3 lines
+12-07 17:23:17.735  5116  5215 I chatty  : uid=10167(io.vsimpostor.legacy.android) identical 3 lines
+12-07 17:23:18.074  5116  5215 I trace   : source/funkin/states/MainMenuState.hx:94: LegacyBoot main:panel-created
+12-07 17:23:18.159  5116  5215 F libc    : Fatal signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x50 in tid 5215 (SDLThread), pid 5116 (SDLActivity)
+12-07 17:23:18.366  5455  5455 F DEBUG   : pid: 5116, tid: 5215, name: SDLThread  >>> io.vsimpostor.legacy.android <<<
+12-07 17:23:18.605  5455  5455 F DEBUG   : backtrace:
+12-07 17:23:19.809   492  5507 W ActivityTaskManager:   Force finishing activity io.vsimpostor.legacy.android/.MainActivity
+12-07 17:23:19.883   492   585 W InputDispatcher: channel '92ba5a9 io.vsimpostor.legacy.android/io.vsimpostor.legacy.android.MainActivity (server)' ~ Consumer closed input channel or an error occurred.  events=0x9
+12-07 17:23:19.883   492   585 E InputDispatcher: channel '92ba5a9 io.vsimpostor.legacy.android/io.vsimpostor.legacy.android.MainActivity (server)' ~ Channel is unrecoverably broken and will be disposed!
+12-07 17:23:20.096   492  1525 I WindowManager: WIN DEATH: Window{92ba5a9 u0 io.vsimpostor.legacy.android/io.vsimpostor.legacy.android.MainActivity}
+12-07 17:23:20.096   492  1525 W InputDispatcher: Attempted to unregister already unregistered input channel '92ba5a9 io.vsimpostor.legacy.android/io.vsimpostor.legacy.android.MainActivity (server)'
+12-07 17:23:20.125   492   520 I ActivityManager: Process io.vsimpostor.legacy.android (pid 5116) has died: prcp TOP 
+12-07 17:23:20.313   492   526 W ActivityTaskManager: Activity top resumed state loss timeout for ActivityRecord{9a1c210 u0 io.vsimpostor.legacy.android/.MainActivity t-1 f}}

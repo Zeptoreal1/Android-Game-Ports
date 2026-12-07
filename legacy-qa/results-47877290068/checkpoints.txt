@@ -1,0 +1,9 @@
+01-fresh-launch PID=4918
+    mResumedActivity: ActivityRecord{e48f3aa u0 io.vsimpostor.legacy.android/.MainActivity t9}
+02-after-disable PID=4918
+    mResumedActivity: ActivityRecord{e48f3aa u0 io.vsimpostor.legacy.android/.MainActivity t9}
+03-after-intro-tap PID=4918
+    mResumedActivity: ActivityRecord{e48f3aa u0 io.vsimpostor.legacy.android/.MainActivity t9}
+04-after-enable PID=5116
+    mResumedActivity: ActivityRecord{9a1c210 u0 io.vsimpostor.legacy.android/.MainActivity t10}
+05-after-title-taps PID=
