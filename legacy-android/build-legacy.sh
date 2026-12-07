@@ -20,6 +20,19 @@ cp "$source/tests/LegacyTouchTest.hx" "$build/tests/"
 # Fetch exactly the upstream dependency pin, not the fork's current branch.
 hxcpp_pin=bfe01edc20cdc54fe7f54f1f2124b8959646144c
 export HAXELIB_PATH="$build/tools"
+resolve_legacy_lib() {
+ local name="$1" result path
+ if ! result="$(haxelib libpath "$name")"; then
+  printf "::error::haxelib libpath failed for Legacy library %s\n" "$name" >&2
+  return 1
+ fi
+ path="${result%%$'\n'*}"
+ if [[ -z "$path" || ! -d "$path" ]]; then
+  printf "::error::Legacy library %s is missing from %s (active Haxelib repository: %s)\n" "$name" "$PWD" "$(haxelib config 2>/dev/null || true)" >&2
+  return 1
+ fi
+ realpath -e -- "$path"
+}
 mkdir -p "$build"/{hxcpp-pinned,hxpkg-deps}
 python3 - "$source/.hxpkg" "$build/hxpkg-deps/.hxpkg" "$hxcpp_pin" <<'PY'
 import json,sys
@@ -37,7 +50,8 @@ git -C "$build/hxcpp-pinned" fetch --depth 1 https://github.com/FunkinCrew/hxcpp
 git -C "$build/hxcpp-pinned" checkout -q --detach FETCH_HEAD
 test "$(git -C "$build/hxcpp-pinned" rev-parse HEAD)" = "$hxcpp_pin"
 haxelib dev hxcpp "$build/hxcpp-pinned"
-test "$(realpath "$(haxelib libpath hxcpp | head -1)")" = "$(realpath "$build/hxcpp-pinned")"
+hxdir="$(resolve_legacy_lib hxcpp)"
+[[ "$hxdir" == "$(realpath -e -- "$build/hxcpp-pinned")" ]] || { echo "::error::Unexpected Legacy hxcpp path: $hxdir"; exit 1; }
 (cd "$build/hxcpp-pinned/tools/hxcpp"; haxe compile.hxml)
 test -s "$build/hxcpp-pinned/hxcpp.n"
 printf 'Verified and compiled exact Legacy hxcpp pin %s\n' "$hxcpp_pin" | tee "$root/legacy-evidence/hxcpp-pin.txt"
@@ -48,15 +62,27 @@ sdk_tool="$(find "$ANDROID_HOME/cmdline-tools" -type f -path '*/bin/sdkmanager' 
 "$sdk_tool" 'ndk;27.2.12479018' 'build-tools;36.0.0' 'platforms;android-35'
 cd "$source"
 haxelib install hxpkg --quiet
-(cd "$build/hxpkg-deps"; haxelib run hxpkg install) 2>&1 | tee "$root/legacy-evidence/libraries.txt"
-test "$(realpath "$(haxelib libpath hxcpp | head -1)")" = "$(realpath "$build/hxcpp-pinned")"
+# Use the same per-run library repository from both sibling directories.
+(cd "$build/hxpkg-deps"; haxelib run hxpkg install --global) 2>&1 | tee "$root/legacy-evidence/libraries.txt"
+hxdir="$(resolve_legacy_lib hxcpp)"
+[[ "$hxdir" == "$(realpath -e -- "$build/hxcpp-pinned")" ]] || { echo "::error::Unexpected Legacy hxcpp path: $hxdir"; exit 1; }
 haxelib install hxp 1.3.0 --quiet
 haxelib install format 3.8.0 --quiet
 haxelib install tink_core 1.26.0 --quiet
 # The pinned FunkinCrew Lime fork uses symbols that are absent from stock Lime's native binaries.
-limedir="$(haxelib libpath lime | head -1)"
-hxdir="$(haxelib libpath hxcpp | head -1)"
-test -d "$limedir"; test -d "$hxdir"
+# Resolve runtime libraries from the actual engine checkout before invoking Lime.
+librepo="$(realpath "$HAXELIB_PATH")"
+printf "Legacy Haxelib repository: %s\n" "$(haxelib config)"
+limedir="$(resolve_legacy_lib lime)"
+openfldir="$(resolve_legacy_lib openfl)"
+hxvlcdir="$(resolve_legacy_lib hxvlc)"
+hxdir="$(resolve_legacy_lib hxcpp)"
+for dep in "$limedir" "$openfldir" "$hxvlcdir"; do
+ [[ "$dep" == "$librepo/"* ]] || { echo "::error::Unexpected Legacy dependency path: $dep"; exit 1; }
+done
+[[ "$hxdir" == "$(realpath "$build/hxcpp-pinned")" ]] || { echo "::error::Unexpected Legacy hxcpp path: $hxdir"; exit 1; }
+test "$(git -C "$hxdir" rev-parse HEAD)" = "$hxcpp_pin"
+printf "Legacy libraries resolved: Lime=%s OpenFL=%s hxvlc=%s hxcpp=%s\n" "$limedir" "$openfldir" "$hxvlcdir" "$hxdir" | tee "$root/legacy-evidence/library-paths.txt"
 git -C "$limedir" submodule update --init --recursive --jobs 4
 test -s "$hxdir/hxcpp.n"
 if [[ ! -s "$limedir/ndll/Android/liblime-64.so" ]]; then
@@ -97,7 +123,7 @@ find "$a/java" "$target/bin/deps/extension-api/src/main/java" "$w/java" -type f 
 javac -encoding UTF-8 -source 8 -target 8 -classpath "$platform" -d "$w/classes" @"$w/sources.txt"
 jar --create --file "$w/classes.jar" -C "$w/classes" .
 "$tools/d8" --lib "$platform" --min-api 28 --output "$w/dex" "$w/classes.jar"
-vlc="$(haxelib libpath hxvlc | head -1)/project/vlc/lib/Android"
+vlc="$hxvlcdir/project/vlc/lib/Android"
 python3 - "$a" "$w" "$limedir" "$vlc" <<'PY'
 import hashlib,sys,zipfile
 from pathlib import Path
