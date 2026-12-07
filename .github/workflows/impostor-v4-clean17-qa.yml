@@ -170,14 +170,20 @@ jobs:
               fi
             fi
             tap 550 456
-            sleep 13
+            sleep 20
             cap 07-credits-before-swipe
-            adb shell input touchscreen swipe 720 380 340 380 350
-            sleep 4
-            cap 08-credits-after-swipe
+            adb shell input touchscreen swipe 720 380 260 380 700
+            sleep 6
+            cap 08-credits-after-left
+            adb shell input touchscreen swipe 260 380 720 380 700
+            sleep 6
+            cap 08-credits-after-right
+            adb shell input touchscreen swipe 500 460 500 160 650
+            sleep 6
+            cap 08-credits-after-vertical
             adb logcat -c
             adb shell input touchscreen swipe 30 29 30 29 650
-            main_again 09-after-credits-x || { adb shell input keyevent 4; main_again 09-after-credits-system-back; }
+            main_again 09-after-credits-x || { adb shell input keyevent 111; main_again 09-after-credits-escape; }
             test -s qa/06-after-settings-x.png && test -s qa/09-after-credits-x.png
             exit 0
           fi
@@ -214,18 +220,26 @@ jobs:
           adb logcat -c
           launch_after_reopen 07-voting-main
           enter_freeplay 08-qa-freeplay
-          adb shell input touchscreen swipe 300 410 650 410 380
-          sleep 4
-          adb shell input touchscreen swipe 300 410 650 410 380
-          sleep 5
-          adb shell input touchscreen swipe 440 420 440 180 380
-          sleep 4
+          for section in 1 2; do
+            for trial in 1 2 3; do
+              adb shell input touchscreen swipe 290 410 670 410 620
+              sleep 4
+              adb logcat -b all -d >"qa/section-${section}.txt"
+              if grep -Eq "source/AmongFreeplayState.hx:[0-9]+: $section 18" "qa/section-${section}.txt"; then break; fi
+            done
+            cap "08-section-${section}"
+            grep -E "source/AmongFreeplayState.hx:[0-9]+: $section 18" "qa/section-${section}.txt"
+            sleep 7
+          done
+          adb shell input touchscreen swipe 440 420 440 180 650
+          sleep 7
           cap 09-voting-time-selected
-          tap 480 300
-          sleep 4
+          tap 260 275
+          sleep 7
           cap 10-voting-difficulty
           tap 480 315
-          wait_for_game '[v4-qa] song started:' qa/voting-level.txt 38 || { cap 11-voting-attempt; exit 1; }
+          wait_for_game '[v4-qa] song started:' qa/voting-level.txt 48 || { cap 11-voting-attempt; exit 1; }
+          cap 11-actual-gameplay
           grep -Ei '\[v4-qa\] song started: voting[- ]time' qa/voting-level.txt
           sleep 3
           adb shell dumpsys activity activities >qa/voting-window.txt
