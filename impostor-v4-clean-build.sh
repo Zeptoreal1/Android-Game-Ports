@@ -20,25 +20,52 @@ for spec in 'HaxeFoundation/hxcpp 4cff17a5a5e2076750f00a1bf74379a9f1ee57e9 hxcpp
  mkdir -p "$d/$lib"
  curl -fsSL --retry 2 "https://codeload.github.com/$repo/tar.gz/$pin" | tar -xz --strip-components=1 -C "$d/$lib"
 done
-# Cross-build a pinned LuaJIT interpreter from matching sources and headers.
-# Keep all original Lua and LuaJIT libraries; do not generate JIT machine code on Android.
-lua_rev=b82d612fe6d4d9901e63cb9fb9d7ddd201b03180
-lua_src="$d/luajit-src"
-git init -q "$lua_src"
-git -C "$lua_src" fetch --depth 1 https://github.com/LuaJIT/LuaJIT.git "$lua_rev"
-git -C "$lua_src" checkout --detach FETCH_HEAD
-test "$(git -C "$lua_src" rev-parse HEAD)" = "$lua_rev"
+# Build the portable Lua 5.1 VM for Android; the original script bytes are unchanged.
+# Both ARM assembly LuaJIT variants crashed inside the parser under Android translation.
+lua_src="$d/lua-5.1.5"
+curl -fsSL --retry 2 https://www.lua.org/ftp/lua-5.1.5.tar.gz -o "$d/lua-5.1.5.tar.gz"
+printf '%s  %s\n' 2640fc56a795f29d28ef15e13c34a47e223960b0240e8cb0a82d9b0738695333 "$d/lua-5.1.5.tar.gz" | sha256sum -c
+tar -xzf "$d/lua-5.1.5.tar.gz" -C "$d"
+cp -a "$lua_src" "$d/lua-host"
+make -C "$d/lua-host/src" -j4 generic
 ndk_bin="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
 ndk_cc="$ndk_bin/aarch64-linux-android21-clang"
-make -C "$lua_src/src" -j4 BUILDMODE=static TARGET_SYS=Linux \
-  CROSS="$ndk_bin/aarch64-linux-android-" STATIC_CC="$ndk_cc" DYNAMIC_CC="$ndk_cc -fPIC" \
-  TARGET_CC="$ndk_cc" TARGET_LD="$ndk_cc" TARGET_AR="$ndk_bin/llvm-ar rcus" \
-  TARGET_STRIP="$ndk_bin/llvm-strip" TARGET_CFLAGS=-fPIC XCFLAGS=-DLUAJIT_DISABLE_JIT
-cp "$lua_src/src/libluajit.a" "$d/luajit/lib/lua/lib/Android/libluajit-64.a"
-cp "$lua_src/src/"{lua.h,luaconf.h,lauxlib.h,lualib.h,lua.hpp,luajit.h} "$d/luajit/lib/lua/src/"
-"$ndk_bin/llvm-readelf" -h "$lua_src/src/libluajit.a" >"$base/evidence/luajit-architecture.txt"
-grep -q 'AArch64' "$base/evidence/luajit-architecture.txt"
-echo "Android LuaJIT $lua_rev built as interpreter"
+make -C "$lua_src/src" -j4 CC="$ndk_cc" AR="$ndk_bin/llvm-ar rcu" RANLIB="$ndk_bin/llvm-ranlib" MYCFLAGS="-fPIC -DLUA_USE_POSIX" liblua.a
+cp "$lua_src/src/liblua.a" "$d/luajit/lib/lua/lib/Android/libluajit-64.a"
+cp "$lua_src/src/"{lua.h,luaconf.h,lauxlib.h,lualib.h} "$d/luajit/lib/lua/src/"
+cat >"$d/luajit/lib/lua/src/luajit.h" <<'EOF'
+#ifndef V4_LUA_VERSION_COMPAT
+#define V4_LUA_VERSION_COMPAT
+#define LUAJIT_VERSION "Lua 5.1.5 (portable Android VM)"
+#endif
+EOF
+# The binding uses luaL_traceback only in its error handler. Implement it with the standard debug API.
+python3 - "$d/luajit/linc/linc_lua.cpp" <<'PY'
+from pathlib import Path
+import sys
+p=Path(sys.argv[1])
+s=p.read_text()
+old='''            if (msg)
+                luaL_traceback(L, L, msg, 1);'''
+new='''            if (msg) {
+#if defined(__ANDROID__)
+                lua_getglobal(L, "debug");
+                if (!lua_istable(L, -1)) { lua_pop(L, 1); return 1; }
+                lua_getfield(L, -1, "traceback");
+                if (!lua_isfunction(L, -1)) { lua_pop(L, 2); return 1; }
+                lua_pushvalue(L, 1);
+                lua_pushinteger(L, 2);
+                if (lua_pcall(L, 2, 1, 0) != 0) lua_pop(L, 2);
+#else
+                luaL_traceback(L, L, msg, 1);
+#endif
+            }'''
+assert s.count(old)==1
+p.write_text(s.replace(old,new))
+PY
+"$ndk_bin/llvm-readelf" -h "$lua_src/src/liblua.a" >"$base/evidence/lua-architecture.txt"
+grep -q 'AArch64' "$base/evidence/lua-architecture.txt"
+echo "Android portable Lua 5.1.5 built"
 (cd "$d/hxcpp/tools/hxcpp"; haxe compile.hxml)
 haxelib dev hxcpp "$d/hxcpp"; haxelib dev linc_luajit "$d/luajit"
 git init -q engine
@@ -285,13 +312,18 @@ replace('RimlightShader.hx', '\t\tshader.bounds.value = [refSprite.frame.uv.left
         shader.bounds.value = [refSprite.frame.uv.left""")
 PY
 python3 "$base/apply-level-mobile-repair.py" .
+# Check every original script against the portable parser before starting the native build.
+find assets -type f -name '*.lua' -print0 | xargs -0 -r -n1 -P4 "$d/lua-host/src/luac" -p
+find assets -type f -name '*.lua' | wc -l | tee "$base/evidence/lua-parsed-count.txt"
+test "$(cat "$base/evidence/lua-parsed-count.txt")" -gt 0
+
 # Keep the generated Java package and the Android application ID identical.
 python3 - <<'PY'
 from pathlib import Path
 p = Path('Project.xml')
 s = p.read_text()
 old = 'packageName="io.vsimpostor.v4.clean9" package="io.vsimpostor.v4.clean9"'
-new = 'packageName="io.vsimpostor.v4.clean12" package="io.vsimpostor.v4.clean12"'
+new = 'packageName="io.vsimpostor.v4.clean13" package="io.vsimpostor.v4.clean13"'
 assert s.count(old) == 1
 p.write_text(s.replace(old, new))
 PY
@@ -323,8 +355,8 @@ w="$RUNNER_TEMP/v4-package"; mkdir -p "$w"/{java,classes,dex}
 python3 - "$a/AndroidManifest.xml" "$w/AndroidManifest.xml" <<'PY'
 import sys,xml.etree.ElementTree as E
 ns='http://schemas.android.com/apk/res/android'; E.register_namespace('android',ns)
-doc=E.parse(sys.argv[1]); root=doc.getroot(); root.set('package','io.vsimpostor.v4.clean12')
-root.set('{'+ns+'}versionCode','12'); root.find('application').set('{'+ns+'}extractNativeLibs','true')
+doc=E.parse(sys.argv[1]); root=doc.getroot(); root.set('package','io.vsimpostor.v4.clean13')
+root.set('{'+ns+'}versionCode','13'); root.find('application').set('{'+ns+'}extractNativeLibs','true')
 doc.write(sys.argv[2],encoding='utf-8',xml_declaration=True)
 PY
 "$bt/aapt2" compile --dir "$a/res" -o "$w/resources.zip"
@@ -335,7 +367,7 @@ javac -encoding UTF-8 -source 8 -target 8 -classpath "$plat" -d "$w/classes" @"$
 jar --create --file "$w/classes.jar" -C "$w/classes" .
 "$bt/d8" --lib "$plat" --min-api 21 --output "$w/dex" "$w/classes.jar"
 for dex in "$w"/dex/classes*.dex; do "$bt/dexdump" "$dex"; done > "$w/dex-check.txt"
-grep -E "Class descriptor.*'Lio/vsimpostor/v4/clean12/MainActivity;'" "$w/dex-check.txt"
+grep -E "Class descriptor.*'Lio/vsimpostor/v4/clean13/MainActivity;'" "$w/dex-check.txt"
 python3 - "$a" "$w" "$d/libs" "$base" <<'PY'
 import sys,zipfile,hashlib,json
 from pathlib import Path
@@ -372,7 +404,7 @@ rm "$key" "$w/aligned.apk"; unset pass
 "$bt/apksigner" verify --verbose "$apk" | tee "$base/evidence/signature.txt"
 "$bt/zipalign" -c -P 16 4 "$apk"
 "$bt/aapt2" dump badging "$apk" >"$base/evidence/badging.txt"
-grep -F "package: name='io.vsimpostor.v4.clean12' versionCode='12'" "$base/evidence/badging.txt"
+grep -F "package: name='io.vsimpostor.v4.clean13' versionCode='13'" "$base/evidence/badging.txt"
 grep -F "native-code: 'arm64-v8a'" "$base/evidence/badging.txt"
 chmod 644 "$apk"
 (cd "$base/output"; sha256sum VS-Impostor-V4-Clean-Android-arm64.apk | tee SHA256.txt)
