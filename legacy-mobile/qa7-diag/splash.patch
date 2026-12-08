@@ -1,0 +1,135 @@
+diff --git a/source/Splash.hx b/source/Splash.hx
+index b2778ab7ad1fc91832b87589a555d8f61bcc659b..4f119e820734074268ea8b7df1031768ad63d2ee 100644
+--- a/source/Splash.hx
++++ b/source/Splash.hx
+@@ -23,6 +23,34 @@ class Splash extends FlxState
+ 	
+ 	var initialTimer:Null<FlxTimer> = null;
+ 	
++	#if (android && VIDEOS_ALLOWED)
++	var openingVideo:Null<FunkinVideoSprite>;
++	var openingAttached:Bool = false;
++	var openingEnded:Bool = false;
++	var openingFinished:Bool = false;
++
++	function releaseOpeningVideo(reason:String):Void
++	{
++		final video = openingVideo;
++		if (video == null) return;
++		openingVideo = null; // Late callbacks must not touch this instance.
++		openingEnded = false;
++		if (openingAttached) remove(video, true);
++		openingAttached = false;
++		trace('LegacyIntroVideo:dispose-begin:' + reason);
++		video.destroy(); // Wrapper stops VLC and releases its global display-list child.
++		trace('LegacyIntroVideo:dispose-end:' + reason);
++	}
++
++	override public function destroy():Void
++	{
++		openingFinished = true;
++		initialTimer?.cancel();
++		releaseOpeningVideo('state-destroy');
++		super.destroy();
++	}
++	#end
++
+ 	override function create()
+ 	{
+ 		_cachedAutoPause = FlxG.autoPause;
+@@ -30,23 +58,61 @@ class Splash extends FlxState
+ 		
+ 		#if VIDEOS_ALLOWED
+ 		var canPlayVid:Bool = false;
++		#if android
++		var video = new FunkinVideoSprite(0, 0, false);
++		openingVideo = video;
++		video.onStart(() -> {
++			if (openingVideo == video) trace('LegacyIntroVideo:opening');
++		}, true);
++		#else
+ 		var video = new FunkinVideoSprite();
++		#end
+ 		video.onFormat(() -> {
++			#if android
++			if (openingFinished || openingVideo != video) return;
++			trace('LegacyIntroVideo:format');
++			#end
+ 			video.setGraphicSize(0, FlxG.height);
+ 			video.updateHitbox();
+ 			video.screenCenter();
++			#if android
++			if (!openingAttached) {
++				add(video);
++				openingAttached = true;
++			}
++			#else
+ 			add(video);
++			#end
+ 		});
+ 		
+ 		canPlayVid = video.load(Paths.video('intro'));
++		#if android
++		trace('LegacyIntroVideo:load:' + canPlayVid);
++		#end
+ 		#end
+ 		
+ 		initialTimer = FlxTimer.wait(1, () ->
+ 			{
+ 				#if VIDEOS_ALLOWED
++				#if android
++				if (openingFinished || openingVideo != video) return;
++				video.onEnd(() -> {
++					if (openingVideo != video) return;
++					trace('LegacyIntroVideo:end');
++					openingEnded = true; // Clean up on the next state update, outside native callbacks.
++				}, true);
++				if (canPlayVid) {
++					final started = video.play();
++					trace('LegacyIntroVideo:play:' + started);
++					if (!started) openingEnded = true;
++				} else openingEnded = true;
++				#else
+ 				video.onEnd(logoFunc);
+-				
+-				if (canPlayVid) video.play() else #end logoFunc();
++				if (canPlayVid) video.play() else logoFunc();
++				#end
++				#else
++				logoFunc();
++				#end
+ 			});
+ 	}
+ 	
+@@ -54,7 +120,14 @@ class Splash extends FlxState
+ 	{
+ 		#if android
+ 		mobileTouch.poll(elapsed);
+-
++		#end
++		#if (android && VIDEOS_ALLOWED)
++		if (openingFinished) return;
++		if (openingEnded) {
++			releaseOpeningVideo('ended-or-start-failed');
++			logoFunc();
++			if (openingFinished) return;
++		}
+ 		#end
+ 		super.update(elapsed);
+ 		
+@@ -113,7 +186,15 @@ class Splash extends FlxState
+ 	
+ 	function finish()
+ 	{
++		#if (android && VIDEOS_ALLOWED)
++		if (openingFinished) return;
++		openingFinished = true;
++		trace('LegacyIntroVideo:finish');
++		#end
+ 		initialTimer?.cancel();
++		#if (android && VIDEOS_ALLOWED)
++		releaseOpeningVideo('skip-or-finish');
++		#end
+ 		complete();
+ 	}
+ 	

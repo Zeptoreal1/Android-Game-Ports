@@ -1,0 +1,119 @@
+name: Legacy internal candidate diagnostics (not released QA7)
+'on':
+  push:
+    branches: [impostor-legacy-android]
+    paths: ['.github/workflows/impostor-legacy-internal-candidate.yml']
+permissions:
+  contents: read
+concurrency:
+  group: impostor-legacy-internal-candidate-diagnostic
+  cancel-in-progress: false
+jobs:
+  diagnose:
+    if: >-
+      github.event_name == 'push' && github.event.repository.private && github.repository == 'Zeptoreal1/Android-Game-Ports' &&
+      github.ref == 'refs/heads/impostor-legacy-android' && github.run_attempt == 1 &&
+      github.event.head_commit.message == 'Run internal Legacy candidate diagnostics without uploading APK'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 105
+    defaults:
+      run:
+        shell: bash
+        working-directory: pinned
+    steps:
+      - name: Check out exact input tree (read-only token, no saved credential)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: d8bdab11dda1225c38334497c05b6c0b96ec28fc
+          path: pinned
+          persist-credentials: false
+      - name: Read diagnostic overlay only
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: diag-tools
+          sparse-checkout: legacy-mobile/qa7-diag
+          persist-credentials: false
+      - name: Prepare isolated candidate and verify source identity
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == d8bdab11dda1225c38334497c05b6c0b96ec28fc ]]
+          [[ "$(git -C "$GITHUB_WORKSPACE/diag-tools" rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          tools="$GITHUB_WORKSPACE/diag-tools/legacy-mobile/qa7-diag"
+          echo "LEGACY_DIAG_TOOLS=$tools" >> "$GITHUB_ENV"
+          python3 -B "$tools/prepare.py" "$RUNNER_TEMP/legacy-candidate"
+          echo "CANDIDATE-ONLY RUN: $GITHUB_RUN_ID; input commit $(git rev-parse HEAD); overlay commit $GITHUB_SHA"
+      - name: Verify local tools and offline evidence fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! /usr/bin/python3 -c 'from PIL import Image; import numpy, scipy.signal' || ! command -v tesseract || ! command -v ffmpeg || ! command -v ffprobe; then
+            sudo apt-get -q update
+            sudo apt-get -q install -y --no-install-recommends python3-pil python3-numpy python3-scipy tesseract-ocr tesseract-ocr-eng ffmpeg
+          fi
+          tesseract --list-langs | grep -Fx eng
+          /usr/bin/python3 -B legacy-mobile/qa7-retest/test_offline.py
+          /usr/bin/python3 -B "$LEGACY_DIAG_TOOLS/test_candidate.py"
+      - name: Build workspace-only APK (no release or artifact)
+        run: bash "$RUNNER_TEMP/legacy-candidate/legacy-mobile/build-unlocked.sh"
+      - name: Bind the unique signed candidate identity
+        run: |
+          set -euo pipefail
+          apk="$PWD/legacy-output/VS-Impostor-Legacy-Unlocked-QA-Android-arm64.apk"
+          test -s "$apk"
+          (cd legacy-output; sha256sum -c SHA256.txt)
+          mkdir -p qa7-evidence
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          "$bt/apksigner" verify --verbose --print-certs "$apk" > qa7-evidence/candidate-signer.txt
+          "$bt/aapt" dump badging "$apk" > "$RUNNER_TEMP/candidate-badging.txt"
+          grep -E "^package: name='io\.vsimpostor\.legacy\.qa\.unlocked' versionCode='10109'" "$RUNNER_TEMP/candidate-badging.txt"
+          grep -E "^native-code:.*'arm64-v8a'" "$RUNNER_TEMP/candidate-badging.txt"
+          mapfile -t fingerprints < <(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([0-9a-f]{64})$/\1/p' qa7-evidence/candidate-signer.txt)
+          [[ "${#fingerprints[@]}" == 1 ]]
+          digest="$(sha256sum "$apk" | cut -d' ' -f1)"
+          [[ "$digest" =~ ^[a-f0-9]{64}$ && "$digest" != 6df60f2b221d9bc6bbec9f5b10870a84b4267bed0a6aeddb63c56c7cb127fae9 ]]
+          [[ "${fingerprints[0]}" != 6436df1aa400ced72378447cf1ce7a485453b670b49d3688e5f49faca6dbae2a ]]
+          printf '%s\n' "$digest" > qa7-evidence/apk.sha256
+          printf 'APK=%s\nLEGACY_DIAG_SHA256=%s\n' "$apk" "$digest" >> "$GITHUB_ENV"
+          printf 'INTERNAL CANDIDATE ONLY run=%s overlay=%s apk_sha256=%s signer_sha256=%s; never installed on user phone or uploaded.\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" "$digest" "${fingerprints[0]}" | tee qa7-evidence/candidate-receipt.txt
+      - name: Reclaim generated Legacy build files before emulator setup
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd legacy-output; sha256sum -c SHA256.txt)
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify legacy-output/VS-Impostor-Legacy-Unlocked-QA-Android-arm64.apk
+          df -hP "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$ANDROID_HOME"
+          df -iP "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$ANDROID_HOME"
+          python3 - <<'PY'
+          from pathlib import Path
+          import os, shutil
+
+          def reclaim(temp, workspace, sdk):
+              runner = Path(temp).resolve(strict=True)
+              scratch = runner / 'legacy-build'
+              protected = (Path(workspace).resolve(strict=True), Path(sdk).resolve(strict=True))
+              if runner == Path('/') or scratch.is_symlink() or any(
+                  p == scratch or scratch in p.parents or p in scratch.parents
+                  for p in protected
+              ):
+                  raise SystemExit('::error::Refusing cleanup outside the dedicated Legacy build scratch directory')
+              if not scratch.is_dir() or scratch.resolve(strict=True) != scratch or scratch.is_mount():
+                  raise SystemExit('::error::Expected a non-mounted Legacy scratch directory')
+              shutil.rmtree(scratch)
+              print(f'Reclaimed generated Legacy build files: {scratch}')
+
+          if __name__ == '__main__':
+              reclaim(os.environ['RUNNER_TEMP'], os.environ['GITHUB_WORKSPACE'], os.environ['ANDROID_HOME'])
+          PY
+          (cd legacy-output; sha256sum -c SHA256.txt)
+          df -hP "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$ANDROID_HOME"
+          df -iP "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$ANDROID_HOME"
+      - name: Test internal candidate on disposable emulator
+        run: bash "$RUNNER_TEMP/legacy-candidate/boot-candidate.sh"
+      - name: Print private candidate evidence only; never upload APK
+        if: always()
+        run: |
+          set -euo pipefail
+          printf '%s\n' '=== Internal-signed-candidate emulator evidence (NOT original QA7) ==='
+          if [[ -f qa7-evidence/candidate-receipt.txt ]]; then cat qa7-evidence/candidate-receipt.txt; fi
+          if [[ -f qa7-evidence/intro-summary.json ]]; then cat qa7-evidence/intro-summary.json; fi
+          /usr/bin/python3 -B legacy-mobile/qa7-retest/report.py | sed -e 's/^LEGACY_SHOT_/LEGACY_CANDIDATE_SHOT_/'

@@ -1,0 +1,23 @@
+--- a/legacy-mobile/build-unlocked.sh
++++ b/legacy-mobile/build-unlocked.sh
+@@ -244,13 +244,15 @@
+  edit(p,a,"options["+i+"] == 'mobileoptions' ? Lang.str('opt_category_mobileoptions', 'Mobile Options') : "+a)
+ edit(p,'if(!blockAllInput && mobileTouch.gesture.tap) for(txt','if(!blockAllInput && !blockInput && subState == null && mobileTouch.gesture.tap) for(txt')
+ p=d/'BaseOptionsMenu.hx'
++edit(p,"if(!mobileTouch.hit(item) && !mobileTouch.hit(getCheckboxById(item.ID)) && !mobileTouch.hit(getAddboxID(item.ID)))continue;", """var tappedArrow:AddBox = null;
++            for (box in addGroup) if (box != null && box.ID == item.ID && mobileTouch.hit(box)) {
++                tappedArrow = box;
++                break;
++            }
++            if (!mobileTouch.hit(item) && !mobileTouch.hit(getCheckboxById(item.ID)) && tappedArrow == null) continue;""")
+ edit(p,"else if(curOption.type=='button')curOption.callback();\n\t\t\tbreak;", """else if(curOption.type=='button')curOption.callback();
+             else if (curOption.type!='label') {
+-                var step = 1;
+-                for (box in addGroup) if (box.ID == item.ID && mobileTouch.hit(box)) {
+-                    step = box.animation.curAnim?.name == 'left' ? -1 : 1;
+-                    break;
+-                }
++                final step = tappedArrow != null && tappedArrow.animation.curAnim?.name == 'left' ? -1 : 1;
+                 switch (curOption.type) {
+                     case 'string':
+                         final n = curOption.options.length;
