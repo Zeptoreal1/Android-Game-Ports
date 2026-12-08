@@ -6,13 +6,13 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: impostor-legacy-mobile-private-candidate
+  group: impostor-legacy-unlocked-private-candidate
   cancel-in-progress: false
 jobs:
   private-draft-upload:
     permissions:
       contents: write
-    if: github.event.repository.private && github.repository == 'Zeptoreal1/Android-Game-Ports' && github.ref == 'refs/heads/impostor-legacy-android' && github.event.head_commit.message == 'Build one signed Legacy QA6 with fullscreen and camera-aware taps' && github.run_attempt == 1
+    if: github.event.repository.private && github.repository == 'Zeptoreal1/Android-Game-Ports' && github.ref == 'refs/heads/impostor-legacy-android' && github.event.head_commit.message == 'Build one signed side-by-side unlocked Legacy QA7 Android APK' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     steps:
@@ -22,14 +22,14 @@ jobs:
       - name: Build and verify exact Legacy APK
         id: build
         run: |
-          bash -n legacy-mobile/build-candidate.sh legacy-mobile/test-songs.sh
-          bash legacy-mobile/build-candidate.sh
+          bash -n legacy-mobile/build-unlocked.sh legacy-mobile/test-songs.sh
+          bash legacy-mobile/build-unlocked.sh
       - name: Reclaim generated Legacy build files before emulator setup
         shell: bash
         run: |
           set -euo pipefail
           (cd legacy-output; sha256sum -c SHA256.txt)
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify legacy-output/VS-Impostor-Legacy-Android-arm64.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify legacy-output/VS-Impostor-Legacy-Unlocked-QA-Android-arm64.apk
           df -hP "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$ANDROID_HOME"
           df -iP "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$ANDROID_HOME"
           python3 - <<'PY'
@@ -68,7 +68,7 @@ jobs:
           repo=Zeptoreal1/Android-Game-Ports
           [[ "$GITHUB_REPOSITORY" == "$repo" && "$GITHUB_REF" == refs/heads/impostor-legacy-android ]]
           [[ "$(gh api "/repos/$repo" --jq '.private')" == true ]]
-          apk=legacy-output/VS-Impostor-Legacy-Android-arm64.apk
+          apk=legacy-output/VS-Impostor-Legacy-Unlocked-QA-Android-arm64.apk
           checksum=legacy-output/SHA256.txt
           test -s "$apk" && test -s "$checksum"
           (cd legacy-output; sha256sum -c SHA256.txt)
@@ -78,13 +78,13 @@ jobs:
           tag="legacy-android-qa-$GITHUB_RUN_ID"
           gh release create "$tag" "$apk" "$checksum" --repo "$repo" --draft --target "$GITHUB_SHA" \
             --title "Legacy Android QA run $GITHUB_RUN_ID" \
-            --notes "Private QA draft. Exact APK SHA-256: $digest. Signed QA candidate saved before the emulator test. Legacy QA6 adds fullscreen and camera-aware menu taps while retaining original week and Cosmicube fixes. VSync stays in Graphics. Story and Freeplay verification is separate; gameplay and touch scoring are not verified by this upload. Fresh install only; QA signing key differs from Test 1."
+            --notes "Private QA draft. Exact APK SHA-256: $digest. Signed QA candidate saved before the emulator test. Legacy QA7 is an unlocked test app with a distinct Android package and save. It installs beside the normal app, not over it. All original content is retained; mode and song launch verification is separate. No uninstall needed."
           local_release="$RUNNER_TEMP/legacy-private-draft.json"
           gh api --paginate --slurp "/repos/$repo/releases?per_page=100" > "$local_release"
           url="$(jq -er --arg tag "$tag" --arg sha "$GITHUB_SHA" --arg apk "sha256:$digest" --arg sum "sha256:$sum_digest" '
             [ .[][] | select(.tag_name == $tag and .draft == true and .target_commitish == $sha) ]
             | if length != 1 then error("Expected one matching unpublished draft") else .[0] end
-            | select(([.assets[] | select(.name=="VS-Impostor-Legacy-Android-arm64.apk" and .state=="uploaded" and .digest==$apk)] | length)==1)
+            | select(([.assets[] | select(.name=="VS-Impostor-Legacy-Unlocked-QA-Android-arm64.apk" and .state=="uploaded" and .digest==$apk)] | length)==1)
             | select(([.assets[] | select(.name=="SHA256.txt" and .state=="uploaded" and .digest==$sum)] | length)==1)
             | .html_url
           ' "$local_release")"
@@ -96,7 +96,7 @@ jobs:
           set -euo pipefail
           mkdir -p qa-evidence
           (cd legacy-output; sha256sum -c SHA256.txt)
-          export APK="$PWD/legacy-output/VS-Impostor-Legacy-Android-arm64.apk" PKG=io.vsimpostor.legacy.android
+          export APK="$PWD/legacy-output/VS-Impostor-Legacy-Unlocked-QA-Android-arm64.apk" PKG=io.vsimpostor.legacy.qa.unlocked
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$APK"
           sha="$(sha256sum "$APK" | cut -d ' ' -f1)"
           printf '### Android emulator smoke test\n\nExact APK SHA-256: `%s`\n\n' "$sha" >> "$GITHUB_STEP_SUMMARY"
@@ -206,14 +206,16 @@ jobs:
           adb shell settings put global transition_animation_scale 0
           adb shell input keyevent 82
           adb logcat -c
+          [[ "$PKG" == io.vsimpostor.legacy.qa.unlocked ]]
           adb install --streaming "$APK"
+          adb shell pm path "$PKG" | grep -F 'package:'
           ANDROID_SERIAL="$(adb devices | awk '$1 ~ /^emulator-/ && $2 == "device" {print $1}')"
           [[ "$ANDROID_SERIAL" =~ ^emulator-[0-9]+$ ]]
           export ANDROID_SERIAL
           export APK_SHA="$sha" STORY_SONG=sussus-moogus FREEPLAY_SONG=sussus-moogus
           # Provisional touch points derived from the pinned camera and card layout.
           # A missed coordinate cannot pass without the exact mode and song markers.
-          export STORY_STEPS=right STORY_PICK=791,431 FREEPLAY_PICK=210,360 FREEPLAY_EXPECT_LOCKED=1
+          export STORY_STEPS=right STORY_PICK=791,431 FREEPLAY_PICK=210,360 FREEPLAY_EXPECT_LOCKED=0
           bash legacy-mobile/test-songs.sh
       - name: Keep small actual test screenshots in the private QA log
         if: always()
