@@ -105,15 +105,18 @@ case_body() {
       esac || return 1
       sleep 2
     done
+    wait_for "LegacyQA:story-node:${STORY_NODE:-week1}" 8 || return 1
     capture 05-story-selected || return 1
     point "$STORY_PICK" || return 1
     wait_for 'LegacyBoot:story:before-chart' 30 || return 1
+    wait_for "LegacyQA:story-chart:$song" 30 || return 1
   else
     tap 640 477 || return 1
     wait_for 'LegacyBoot:freeplay:initial-section-ready' || return 1
     capture 04-freeplay || return 1
     point "$FREEPLAY_PICK" || return 1
     wait_for 'LegacyBoot:freeplay:before-chart' 30 || return 1
+    wait_for "LegacyQA:freeplay-chart:$song" 30 || return 1
   fi
   wait_for 'LegacyBoot:play:stage-built' 50 || return 1
   wait_for 'LegacyBoot:play:audio-populated' 50 || return 1
