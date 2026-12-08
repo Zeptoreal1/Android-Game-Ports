@@ -1,0 +1,55 @@
+name: Verify existing signed Legacy QA7 on Android
+'on':
+  workflow_dispatch:
+  push:
+    branches: [impostor-legacy-android]
+    paths: ['.github/workflows/impostor-legacy-qa7-retest.yml']
+permissions:
+  contents: read
+concurrency:
+  group: impostor-legacy-fixed-qa7-verification
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: >-
+      github.repository == 'Zeptoreal1/Android-Game-Ports' && github.event.repository.private &&
+      github.ref == 'refs/heads/impostor-legacy-android' &&
+      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' &&
+      github.event.head_commit.message == 'Retest exact signed QA7 Legacy APK without rebuilding' &&
+      github.run_attempt == 1))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Read and authenticate the exact existing private QA7 draft APK
+        env:
+          GH_TOKEN: '${{ github.token }}'
+        run: bash legacy-mobile/qa7-retest/fetch.sh
+      - name: Verify local tools and offline evidence fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! /usr/bin/python3 -c 'from PIL import Image; import numpy, scipy.signal' || ! command -v tesseract || ! command -v ffmpeg || ! command -v ffprobe; then
+            sudo apt-get -q update
+            sudo apt-get -q install -y --no-install-recommends python3-pil python3-numpy python3-scipy tesseract-ocr tesseract-ocr-eng ffmpeg
+          fi
+          tesseract --list-langs | grep -Fx eng
+          /usr/bin/python3 -B legacy-mobile/qa7-retest/test_offline.py
+      - name: Independent Android launches, observed touch and separate keyboard diagnostics
+        shell: bash
+        run: bash legacy-mobile/qa7-retest/boot.sh
+      - name: Preserve a small private evidence summary even if Actions storage is full
+        if: always()
+        shell: bash
+        run: /usr/bin/python3 -B legacy-mobile/qa7-retest/report.py
+      - name: Upload only private diagnostic evidence, never the 1 GB APK
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: 'legacy-qa7-retest-${{ github.run_id }}-${{ github.run_attempt }}'
+          path: qa7-evidence/
+          retention-days: 2
+          if-no-files-found: warn
