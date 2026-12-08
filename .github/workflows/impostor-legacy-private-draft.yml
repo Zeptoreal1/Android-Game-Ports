@@ -6,13 +6,13 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: impostor-legacy-android
+  group: impostor-legacy-mobile-private-candidate
   cancel-in-progress: false
 jobs:
   private-draft-upload:
     permissions:
       contents: write
-    if: github.event.repository.private && github.repository == 'Zeptoreal1/Android-Game-Ports' && github.ref == 'refs/heads/impostor-legacy-android' && github.event.head_commit.message == 'Keep one signed Legacy QA draft before emulator testing' && github.run_attempt == 1
+    if: github.event.repository.private && github.repository == 'Zeptoreal1/Android-Game-Ports' && github.ref == 'refs/heads/impostor-legacy-android' && github.event.head_commit.message == 'Build one signed Legacy mobile candidate and test both song routes' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     steps:
@@ -21,7 +21,9 @@ jobs:
           persist-credentials: false
       - name: Build and verify exact Legacy APK
         id: build
-        run: bash legacy-android/build-legacy.sh
+        run: |
+          bash -n legacy-mobile/build-candidate.sh legacy-mobile/test-songs.sh
+          bash legacy-mobile/build-candidate.sh
       - name: Reclaim generated Legacy build files before emulator setup
         shell: bash
         run: |
@@ -76,7 +78,7 @@ jobs:
           tag="legacy-android-qa-$GITHUB_RUN_ID"
           gh release create "$tag" "$apk" "$checksum" --repo "$repo" --draft --target "$GITHUB_SHA" \
             --title "Legacy Android QA run $GITHUB_RUN_ID" \
-            --notes "Private QA draft. Exact APK SHA-256: $digest. Signed QA candidate saved before the emulator test. An earlier build from this source crashed after relaunch before the Freeplay check. Gameplay and touch scoring are not verified. Fresh install only; QA signing key differs from Test 1."
+            --notes "Private QA draft. Exact APK SHA-256: $digest. Signed QA candidate saved before the emulator test. Legacy mobile QA includes Settings, Back, warning and note layout changes. Story and Freeplay verification is separate; gameplay and touch scoring are not verified by this upload. Fresh install only; QA signing key differs from Test 1."
           local_release="$RUNNER_TEMP/legacy-private-draft.json"
           gh api --paginate --slurp "/repos/$repo/releases?per_page=100" > "$local_release"
           url="$(jq -er --arg tag "$tag" --arg sha "$GITHUB_SHA" --arg apk "sha256:$digest" --arg sum "sha256:$sum_digest" '
@@ -107,6 +109,12 @@ jobs:
             timeout 10 adb shell dumpsys activity exit-info "$PKG" >qa-evidence/exits.txt
             tail -50 qa-evidence/emulator.txt || true
             tail -80 qa-evidence/crash.txt || true
+            for mode in story freeplay; do
+              echo "### $mode last verified checkpoints"
+              cat "qa-evidence/$mode/checkpoints.txt" 2>/dev/null || true
+              grep -E 'LegacyQA:|LegacyBoot:|Fatal signal' "qa-evidence/$mode/app-log.txt" 2>/dev/null | tail -35 || true
+              tail -40 "qa-evidence/$mode/crash.txt" 2>/dev/null || true
+            done
             tail -30 qa-evidence/exits.txt || true
             { echo "Emulator navigation smoke exit: $code (not a verified song or hit)."; echo '```'; cat qa-evidence/checkpoints.txt 2>/dev/null || true; tail -30 qa-evidence/crash.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
             timeout 15 adb emu kill >/dev/null 2>&1 || true
@@ -199,78 +207,14 @@ jobs:
           adb shell input keyevent 82
           adb logcat -c
           adb install --streaming "$APK"
-          launch() { adb shell am start -W -n "$PKG/$PKG.MainActivity"; sleep 11; }
-          reset_activity() { adb shell am force-stop "$PKG"; launch; }
-          cap() {
-            local name="$1"
-            adb exec-out screencap -p >"qa-evidence/$name.png"
-            test "$(stat -c %s "qa-evidence/$name.png")" -gt 850
-            local pid
-            pid="$(adb shell pidof "$PKG" | tr -d '\r')"
-            [[ -n "$pid" ]]
-            echo "$name PID=$pid" | tee -a qa-evidence/checkpoints.txt
-            adb shell dumpsys activity activities | grep 'mResumedActivity.*io[.]vsimpostor[.]legacy[.]android' | tee -a qa-evidence/checkpoints.txt
-          }
-          launch
-          cap 01-fresh-launch
-          read -r W H < <(python3 -c 'import struct; f=open("qa-evidence/01-fresh-launch.png","rb"); f.seek(16); print(*struct.unpack(">II",f.read(8)))')
-          test "$W" -gt "$H"
-          tap() { adb shell input touchscreen swipe "$((W*$1/1280))" "$((H*$2/720))" "$((W*$1/1280))" "$((H*$2/720))" 110; }
-          swipe() { adb shell input touchscreen swipe "$((W*$1/1280))" "$((H*$2/720))" "$((W*$3/1280))" "$((H*$4/720))" 340; }
-          key() { adb shell input keyevent "$1"; }
-          title_to_menu() {
-            tap 1090 660; sleep 1
-            tap 1090 660; sleep 3
-          }
-          tap 640 414
-          sleep 2
-          cap 02-after-disable
-          tap 640 360
-          sleep 3
-          cap 03-after-intro-tap
-          if cmp -s qa-evidence/01-fresh-launch.png qa-evidence/02-after-disable.png; then echo 'Disable did not change the displayed screen'; exit 1; fi
-          # Clear only this newly installed copy on the isolated runner, never any existing device or save.
-          adb shell pm clear "$PKG" | grep -F Success
-          launch
-          tap 640 355
-          sleep 2
-          cap 04-after-enable
-          tap 640 360
-          sleep 3
-          title_to_menu
-          cap 05-after-title-taps
-          tap 640 410
-          sleep 4
-          cap 06-after-story-tap
-          swipe 430 355 810 355
-          swipe 790 355 440 355
-          sleep 1
-          cap 07-after-story-swipes
-          key KEYCODE_ENTER
-          sleep 15
-          cap 08-after-story-selection
-          reset_activity
-          tap 640 360
-          sleep 2
-          title_to_menu
-          tap 640 477
-          sleep 4
-          cap 09-after-freeplay-tap
-          swipe 358 570 358 265
-          sleep 1
-          cap 10-after-freeplay-swipe-1
-          swipe 358 580 358 290
-          sleep 1
-          cap 11-after-freeplay-swipe-2
-          swipe 358 260 358 630
-          swipe 358 260 358 630
-          key KEYCODE_ENTER
-          sleep 10
-          cap 12-after-freeplay-selection
-          sleep 2
-          cap 13-followup-frame-after-selection
-          if cmp -s qa-evidence/12-after-freeplay-selection.png qa-evidence/13-followup-frame-after-selection.png; then echo "Post-selection frames did not change"; exit 1; fi
-          echo "Navigation reached changing post-selection frames. Inspect screenshots and logs before any gameplay claim."
+          ANDROID_SERIAL="$(adb devices | awk '$1 ~ /^emulator-/ && $2 == "device" {print $1}')"
+          [[ "$ANDROID_SERIAL" =~ ^emulator-[0-9]+$ ]]
+          export ANDROID_SERIAL
+          export APK_SHA="$sha" STORY_SONG=sussus-moogus FREEPLAY_SONG=sussus-moogus
+          # Provisional touch points derived from the pinned camera and card layout.
+          # A missed coordinate cannot pass without the exact mode and song markers.
+          export STORY_STEPS=right STORY_PICK=640,455 FREEPLAY_PICK=210,360
+          bash legacy-mobile/test-songs.sh
       - name: Save private Android evidence if storage is available
         if: always()
         continue-on-error: true
