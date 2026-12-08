@@ -12,7 +12,7 @@ jobs:
   private-draft-upload:
     permissions:
       contents: write
-    if: github.event.repository.private && github.repository == 'Zeptoreal1/Android-Game-Ports' && github.ref == 'refs/heads/impostor-legacy-android' && github.event.head_commit.message == 'Build one signed Legacy mobile candidate and test both song routes' && github.run_attempt == 1
+    if: github.event.repository.private && github.repository == 'Zeptoreal1/Android-Game-Ports' && github.ref == 'refs/heads/impostor-legacy-android' && github.event.head_commit.message == 'Build one signed Legacy QA5 with original weeks and Cosmicube touch' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     steps:
@@ -78,7 +78,7 @@ jobs:
           tag="legacy-android-qa-$GITHUB_RUN_ID"
           gh release create "$tag" "$apk" "$checksum" --repo "$repo" --draft --target "$GITHUB_SHA" \
             --title "Legacy Android QA run $GITHUB_RUN_ID" \
-            --notes "Private QA draft. Exact APK SHA-256: $digest. Signed QA candidate saved before the emulator test. Legacy mobile QA includes Settings, Back, warning and note layout changes. Story and Freeplay verification is separate; gameplay and touch scoring are not verified by this upload. Fresh install only; QA signing key differs from Test 1."
+            --notes "Private QA draft. Exact APK SHA-256: $digest. Signed QA candidate saved before the emulator test. Legacy QA5 repairs original week discovery and Cosmicube touch routing. VSync stays in Graphics. Story and Freeplay verification is separate; gameplay and touch scoring are not verified by this upload. Fresh install only; QA signing key differs from Test 1."
           local_release="$RUNNER_TEMP/legacy-private-draft.json"
           gh api --paginate --slurp "/repos/$repo/releases?per_page=100" > "$local_release"
           url="$(jq -er --arg tag "$tag" --arg sha "$GITHUB_SHA" --arg apk "sha256:$digest" --arg sum "sha256:$sum_digest" '
@@ -215,6 +215,45 @@ jobs:
           # A missed coordinate cannot pass without the exact mode and song markers.
           export STORY_STEPS=right STORY_PICK=640,455 FREEPLAY_PICK=210,360
           bash legacy-mobile/test-songs.sh
+      - name: Keep small actual test screenshots in the private QA log
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import base64, hashlib, io, shutil, subprocess
+          from pathlib import Path
+          for mode in ('story', 'freeplay'):
+              folder = Path('qa-evidence') / mode
+              for label in ('03-main', '04-' + mode, '05-story-selected', '07-song-progress', 'failure'):
+                  image = folder / (label + '.png')
+                  if not image.is_file():
+                      continue
+                  fmt = 'png'
+                  try:
+                      from PIL import Image
+                      with Image.open(image) as im:
+                          im.thumbnail((640, 360))
+                          buf = io.BytesIO()
+                          im.convert('RGB').save(buf, format='JPEG', quality=65)
+                          payload = buf.getvalue()
+                          fmt = 'jpg'
+                  except ImportError:
+                      convert = shutil.which('convert')
+                      if convert:
+                          payload = subprocess.check_output([convert, str(image), '-resize', '640x360>', '-quality', '65', 'jpg:-'])
+                          fmt = 'jpg'
+                      else:
+                          payload = image.read_bytes()
+                  if len(payload) > 180000:
+                      print('Screenshot exceeds private log limit:', mode, label)
+                      continue
+                  name = f'{mode}-{label}.{fmt}'
+                  encoded = base64.b64encode(payload).decode('ascii')
+                  print('LEGACY_SHOT_BEGIN', name, len(payload), hashlib.sha256(payload).hexdigest())
+                  for i in range(0, len(encoded), 180):
+                      print('LEGACY_SHOT_DATA', encoded[i:i+180])
+                  print('LEGACY_SHOT_END', name)
+          PY
       - name: Save private Android evidence if storage is available
         if: always()
         continue-on-error: true
