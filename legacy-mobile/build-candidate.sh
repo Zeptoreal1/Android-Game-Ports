@@ -151,6 +151,41 @@ def apply_android(android):
     private static final java.util.concurrent.atomic.AtomicBoolean legacyBack =
         new java.util.concurrent.atomic.AtomicBoolean();
     public static boolean consumeLegacyBack() { return legacyBack.getAndSet(false); }
+    @Override protected void onCreate(android.os.Bundle state) {
+        super.onCreate(state);
+        getWindow().getDecorView().post(this::legacyImmersive);
+    }
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) getWindow().getDecorView().post(this::legacyImmersive);
+    }
+    private void legacyImmersive() {
+        final android.view.Window w = getWindow();
+        final android.view.View decor = w.getDecorView();
+        w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN);
+        android.view.WindowManager.LayoutParams lp = w.getAttributes();
+        lp.layoutInDisplayCutoutMode = android.os.Build.VERSION.SDK_INT >= 30
+            ? android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            : android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        w.setAttributes(lp);
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                w.setDecorFitsSystemWindows(false);
+                android.view.WindowInsetsController bars = w.getInsetsController();
+                if (bars != null) {
+                    bars.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    bars.hide(android.view.WindowInsets.Type.systemBars());
+                }
+            } else {
+                decor.setSystemUiVisibility(
+                    android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY |
+                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
+                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN |
+                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION |
+                    android.view.View.SYSTEM_UI_FLAG_FULLSCREEN |
+                    android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                );
+            }
+    }
     @Override public void onBackPressed() { legacyBack.set(true); }
     @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
         if (event.getKeyCode() != android.view.KeyEvent.KEYCODE_BACK)
@@ -611,6 +646,42 @@ if __name__ == "__main__":
     main(Path(sys.argv[1]))
 LEGACY_CUBE_TOUCH_PY
 python3 "$build/cube-touch.py" "$source"
+# Android uses the full drawable surface and performs menu taps in the correct camera.
+python3 - "$source" <<'LEGACY_FULLSCREEN_TOUCH_PY'
+from pathlib import Path
+import sys
+root = Path(sys.argv[1])
+def update(path, before, after):
+    p = root / path
+    raw = p.read_text()
+    if raw.count(before) != 1:
+        raise SystemExit(f'Legacy fullscreen/touch anchor changed: {path}')
+    p.write_text(raw.replace(before, after, 1))
+
+update('source/funkin/backend/FunkinRatioScaleMode.hx', '\t\tvar ratio:Float = width / height;', '''        #if android
+        gameSize.set(Width, Height); // Fill the Android surface; retain logical chart dimensions below.
+        #else
+        var ratio:Float = width / height;''')
+update('source/funkin/backend/FunkinRatioScaleMode.hx', '\t\t@:privateAccess {', '''        #end
+        @:privateAccess {''')
+update('source/funkin/input/mobile/MenuTouch.hx', '''        final p=FlxPoint.get(gesture.x,gesture.y);
+        final result=object.overlapsPoint(p,true,cam==null?FlxG.camera:cam);'''.replace('        ', '\t\t'), '''        // Match the pinned FlxPointer.getWorldPosition conversion for this release.
+        final c = cam == null ? FlxG.camera : cam;
+        if (c == null || c.zoom <= 0) return false;
+        final p = FlxPoint.get(
+            Std.int((gesture.x - c.x) / c.zoom + c.viewMarginX) + c.scroll.x,
+            Std.int((gesture.y - c.y) / c.zoom + c.viewMarginY) + c.scroll.y
+        );
+        final result = object.overlapsPoint(p, true, c);''')
+update('source/funkin/states/FreeplayState.hx', '''\t\tif (ws_lock[curSelect])
+\t\t{
+\t\t\tif (s.lock == 'shop') localCurrency = s.currency;''', '''        if (ws_lock[curSelect])
+        {
+            #if android
+            trace('LegacyQA:freeplay-locked:' + Paths.sanitize(s.songName));
+            #end
+            if (s.lock == 'shop') localCurrency = s.currency;''')
+LEGACY_FULLSCREEN_TOUCH_PY
 cp "$source/source/funkin/input/mobile/"{LaneInput,GestureCore}.hx "$build/tests/funkin/input/mobile/"
 cp "$source/tests/LegacyTouchTest.hx" "$build/tests/"
 (cd "$build/tests"; haxe -cp . -main LegacyTouchTest --interp) | tee "$root/legacy-evidence/touch-tests.txt"
@@ -721,8 +792,8 @@ if len(matches) != 1:
     raise SystemExit('Expected one matching MainActivity in generated Legacy manifest')
 root.set('package', expected)
 matches[0].set(attr('name'), expected+'.MainActivity')
-root.set(attr('versionCode'), '10107')
-root.set(attr('versionName'), '1.1.3-android-qa5')
+root.set(attr('versionCode'), '10108')
+root.set(attr('versionName'), '1.1.3-android-qa6')
 app.set(attr('extractNativeLibs'), 'true')
 doc.write(dst,encoding='utf-8',xml_declaration=True)
 PY
