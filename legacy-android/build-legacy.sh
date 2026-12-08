@@ -13,6 +13,52 @@ git -C "$source" sparse-checkout set source projFiles assets content
 git -C "$source" fetch --depth 1 --filter=blob:none origin "$ref"
 git -C "$source" checkout --detach "$ref"
 git -C "$source" apply "$root/legacy-android/touch.patch"
+# Label Android route entry and song startup, so a native shutdown has a last-known phase.
+python3 - "$source" <<'PY'
+from pathlib import Path
+import sys
+
+states = Path(sys.argv[1]) / 'source/funkin/states'
+marks = [["MainMenuState","switch (curMenuItem)","main:mode-dispatch","before"],["StoryMenuState","maze = new StoryNode('root');","story:before-root-node","before"],["StoryMenuState","initStory();","story:before-init","before"],["StoryMenuState","PlayState.SONG = Chart.fromSong(PlayState.storyMeta.playlist[0], PlayState.storyMeta.difficulty);","story:before-chart","before"],["FreeplayState","CosmeticsSubstate.preloadForFreeplay();","freeplay:before-cosmetics","before"],["FreeplayState","addWeeks();","freeplay:before-add-weeks","before"],["FreeplayState","final ret = PlayState.prepareForSong(song);","freeplay:before-chart","before"],["PlayState","FlxG.sound.music?.stop();","play:create","before"],["PlayState","stage = new Stage(SONG.stage);","play:before-stage","before"],["PlayState","stage.buildStage();","play:before-stage-build","before"],["PlayState","songStartCallback();","play:before-countdown","before"],["PlayState","FunkinAssets.cache.clearUnusedMemory();","play:before-cache-trim","before"],["StoryMenuState","FlxG.camera.snapToTarget();","story:camera-ready","after"],["FreeplayState","changeSection(0, false);","freeplay:initial-section-ready","after"],["PlayState","stage.buildStage();","play:stage-built","after"],["PlayState","audio.populate(SONG);","play:before-audio-populate","before"],["PlayState","audio.populate(SONG);","play:audio-populated","after"],["PlayState","FunkinAssets.cache.clearUnusedMemory();","play:cache-trimmed","after"]]
+for state, anchor, stage, side in marks:
+    path = states / (state + '.hx')
+    lines = path.read_text().splitlines(keepends=True)
+    matches = [i for i, line in enumerate(lines) if line.strip() == anchor]
+    if len(matches) != 1:
+        raise SystemExit(f'Expected one Legacy phase anchor: {state}:{stage}')
+    i = matches[0]
+    indent = lines[i][:len(lines[i]) - len(lines[i].lstrip())]
+    lines.insert(i + (1 if side == "after" else 0), indent + "#if android\n" + indent + "trace('LegacyBoot:" + stage + "');\n" + indent + "#end\n")
+    path.write_text(''.join(lines))
+
+# Do not dispatch Story/gameplay from a missing node during a touch transition.
+story = states / 'StoryMenuState.hx'
+code = story.read_text()
+anchor = "\t\tvar node:StoryNode = cast cruiser.followingNode;\n\t\t\n\t\tif (node.curScript?.executeFunc('onAccept', [], node) == ScriptConstants.STOP_FUNC) return;"
+if code.count(anchor) != 1:
+    raise SystemExit('Legacy Story accept anchor changed')
+replacement = anchor.replace("\n\t\t\n", "\n\t\t#if android\n\t\tif (node == null) return;\n\t\t#end\n\t\t\n", 1)
+story.write_text(code.replace(anchor, replacement, 1))
+
+# Ignore stale or unavailable song entries instead of dereferencing them on touch.
+freeplay = states / 'FreeplayState.hx'
+code = freeplay.read_text()
+anchor = "\tfunction acceptSong()\n\t{\n\t\tvar s:SongInformation = week_songs[curSelect];"
+if code.count(anchor) != 1:
+    raise SystemExit('Legacy Freeplay accept anchor changed')
+guard = "\n\t\t#if android\n\t\tif (week_songs == null || curSelect < 0 || curSelect >= week_songs.length) return;\n\t\t#end"
+replacement = anchor.replace("\n\t\tvar s:", guard + "\n\t\tvar s:", 1)
+replacement += "\n\t\t#if android\n\t\tif (s == null) return;\n\t\t#end"
+freeplay.write_text(code.replace(anchor, replacement, 1))
+
+# Keep APK-manifest lookups on a single-slash path, including Cosmicube item grids.
+cube = states.parent / 'data/CosmicubeData.hx'
+code = cube.read_text()
+anchor = "getShopItems('$dir/$fileName/', meta)"
+if code.count(anchor) != 1:
+    raise SystemExit('Legacy Cosmicube item directory anchor changed')
+cube.write_text(code.replace(anchor, "getShopItems('$dir$fileName/', meta)", 1))
+PY
 cp "$source/source/funkin/input/mobile/"{LaneInput,GestureCore}.hx "$build/tests/funkin/input/mobile/"
 cp "$source/tests/LegacyTouchTest.hx" "$build/tests/"
 (cd "$build/tests"; haxe -cp . -main LegacyTouchTest --interp) | tee "$root/legacy-evidence/touch-tests.txt"
