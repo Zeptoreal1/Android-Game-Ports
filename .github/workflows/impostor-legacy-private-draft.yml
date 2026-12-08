@@ -1,0 +1,291 @@
+name: Legacy Android one-time private draft
+on:
+  push:
+    branches: [impostor-legacy-android]
+    paths: ['.github/workflows/impostor-legacy-private-draft.yml']
+permissions:
+  contents: read
+concurrency:
+  group: impostor-legacy-android
+  cancel-in-progress: false
+jobs:
+  private-draft-upload:
+    permissions:
+      contents: write
+    if: github.event.repository.private && github.repository == 'Zeptoreal1/Android-Game-Ports' && github.ref == 'refs/heads/impostor-legacy-android' && github.event.head_commit.message == 'Save one signed Legacy QA build to an unpublished private draft' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build and verify exact Legacy APK
+        id: build
+        run: bash legacy-android/build-legacy.sh
+      - name: Reclaim generated Legacy build files before emulator setup
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd legacy-output; sha256sum -c SHA256.txt)
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify legacy-output/VS-Impostor-Legacy-Android-arm64.apk
+          df -hP "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$ANDROID_HOME"
+          df -iP "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$ANDROID_HOME"
+          python3 - <<'PY'
+          from pathlib import Path
+          import os, shutil
+
+          def reclaim(temp, workspace, sdk):
+              runner = Path(temp).resolve(strict=True)
+              scratch = runner / 'legacy-build'
+              protected = (Path(workspace).resolve(strict=True), Path(sdk).resolve(strict=True))
+              if runner == Path('/') or scratch.is_symlink() or any(
+                  p == scratch or scratch in p.parents or p in scratch.parents
+                  for p in protected
+              ):
+                  raise SystemExit('::error::Refusing cleanup outside the dedicated Legacy build scratch directory')
+              if not scratch.is_dir() or scratch.resolve(strict=True) != scratch or scratch.is_mount():
+                  raise SystemExit('::error::Expected a non-mounted Legacy scratch directory')
+              shutil.rmtree(scratch)
+              print(f'Reclaimed generated Legacy build files: {scratch}')
+
+          if __name__ == '__main__':
+              reclaim(os.environ['RUNNER_TEMP'], os.environ['GITHUB_WORKSPACE'], os.environ['ANDROID_HOME'])
+          PY
+          (cd legacy-output; sha256sum -c SHA256.txt)
+          df -hP "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$ANDROID_HOME"
+          df -iP "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$ANDROID_HOME"
+      - name: Smoke-test the exact signed Legacy APK before any upload
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p qa-evidence
+          (cd legacy-output; sha256sum -c SHA256.txt)
+          export APK="$PWD/legacy-output/VS-Impostor-Legacy-Android-arm64.apk" PKG=io.vsimpostor.legacy.android
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$APK"
+          sha="$(sha256sum "$APK" | cut -d ' ' -f1)"
+          printf '### Android emulator smoke test\n\nExact APK SHA-256: `%s`\n\n' "$sha" >> "$GITHUB_STEP_SUMMARY"
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          collect() {
+            local code=$?
+            set +e
+            timeout 10 adb logcat -b crash -d >qa-evidence/crash.txt
+            timeout 12 adb logcat -d -t 1200 | grep -Ei 'LegacyBoot|LegacyIntroVideo|legacy[.]android|AndroidRuntime|Fatal signal|DEBUG.*backtrace|libApplicationMain|libvlc|OpenGLRender' | tail -200 >qa-evidence/app-log.txt
+            timeout 10 adb shell dumpsys activity exit-info "$PKG" >qa-evidence/exits.txt
+            tail -50 qa-evidence/emulator.txt || true
+            tail -80 qa-evidence/crash.txt || true
+            tail -30 qa-evidence/exits.txt || true
+            { echo "Emulator navigation smoke exit: $code (not a verified song or hit)."; echo '```'; cat qa-evidence/checkpoints.txt 2>/dev/null || true; tail -30 qa-evidence/crash.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            timeout 15 adb emu kill >/dev/null 2>&1 || true
+          }
+          trap collect EXIT
+          test -e /dev/kvm
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          sdk_tool="$(find "$ANDROID_HOME/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -1)"
+          test -x "$sdk_tool"
+          # Keep SDK unpacking and the sparse AVD staging budgets separate unless they share a mount.
+          storage_preflight() {
+            local phase="$1"
+            df -hP "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$ANDROID_HOME"
+            df -iP "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$ANDROID_HOME"
+            python3 - "$phase" <<'PY'
+          import os, sys
+          from pathlib import Path
+
+          sdk = Path(os.environ['ANDROID_HOME'])
+          temp = Path(os.environ['RUNNER_TEMP'])
+          def check(path, gib):
+              stats = os.statvfs(path)
+              available = stats.f_bavail * stats.f_frsize
+              if available < gib * 1024**3 or (stats.f_files and stats.f_favail < 10000):
+                  raise SystemExit(f'::error::Legacy host storage ({sys.argv[1]}): {path} '
+                                   f'has {available / 1024**3:.1f} GiB free and {stats.f_favail} free inodes; '
+                                   f'need at least {gib} GiB and 10000 inodes where reported')
+
+          if sys.argv[1] == 'before-sdk':
+              image = sdk / 'system-images/android-30/google_apis/x86_64/system.img'
+              sdk_budget = 1 if image.is_file() and image.stat().st_size > 0 else 6
+              if os.stat(sdk).st_dev == os.stat(temp).st_dev:
+                  check(sdk, sdk_budget + 3)
+              else:
+                  check(sdk, sdk_budget)
+                  check(temp, 3)
+          else:
+              check(temp, 3)
+          PY
+          }
+          storage_preflight before-sdk
+          "$sdk_tool" 'emulator' 'platform-tools' 'system-images;android-30;google_apis;x86_64'
+          storage_preflight before-avd
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/port-avds"
+          mkdir -p "$ANDROID_AVD_HOME/port-qa.avd"
+          printf 'path=%s\ntarget=android-30\navd.ini.encoding=UTF-8\n' "$ANDROID_AVD_HOME/port-qa.avd" > "$ANDROID_AVD_HOME/port-qa.ini"
+          cat > "$ANDROID_AVD_HOME/port-qa.avd/config.ini" <<AVD
+          AvdId=port-qa
+          target=android-30
+          abi.type=x86_64
+          hw.cpu.arch=x86_64
+          image.sysdir.1=$ANDROID_HOME/system-images/android-30/google_apis/x86_64/
+          tag.id=google_apis
+          tag.display=Google APIs
+          hw.ramSize=2048
+          hw.cpu.ncore=2
+          hw.lcd.width=960
+          hw.lcd.height=540
+          hw.lcd.density=160
+          hw.initialOrientation=landscape
+          hw.keyboard=yes
+          hw.gpu.enabled=yes
+          disk.dataPartition.size=8G
+          fastboot.forceColdBoot=yes
+          AVD
+          emulator -list-avds | grep -Fx port-qa
+          truncate -s 8G "$RUNNER_TEMP/port-qa-data.img"
+          "$ANDROID_HOME/emulator/bin64/mkfs.ext4" -q -F -m 0 -L data "$RUNNER_TEMP/port-qa-data.img"
+          emulator -avd port-qa -accel on -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -data "$RUNNER_TEMP/port-qa-data.img" -no-boot-anim >qa-evidence/emulator.txt 2>&1 &
+          emulator_pid=$!
+          for attempt in $(seq 1 30); do
+            kill -0 "$emulator_pid" || { echo 'Emulator process stopped before ADB became ready'; exit 1; }
+            if timeout 3 adb shell getprop ro.build.version.sdk 2>/dev/null | grep -Fx 30; then break; fi
+            sleep 3
+          done
+          timeout 15 adb wait-for-device
+          for attempt in $(seq 1 48); do
+            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
+            sleep 5
+          done
+          [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
+          adb shell getprop ro.product.cpu.abilist | tee qa-evidence/abis.txt
+          grep -Eq '(^|,)arm64-v8a(,|[[:space:]]|$)' qa-evidence/abis.txt || { echo "Emulator does not advertise ARM64"; exit 1; }
+          adb shell svc wifi disable || true
+          adb shell svc data disable || true
+          adb shell df -h /data
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell input keyevent 82
+          adb logcat -c
+          adb install --streaming "$APK"
+          launch() { adb shell am start -W -n "$PKG/$PKG.MainActivity"; sleep 11; }
+          reset_activity() { adb shell am force-stop "$PKG"; launch; }
+          cap() {
+            local name="$1"
+            adb exec-out screencap -p >"qa-evidence/$name.png"
+            test "$(stat -c %s "qa-evidence/$name.png")" -gt 850
+            local pid
+            pid="$(adb shell pidof "$PKG" | tr -d '\r')"
+            [[ -n "$pid" ]]
+            echo "$name PID=$pid" | tee -a qa-evidence/checkpoints.txt
+            adb shell dumpsys activity activities | grep 'mResumedActivity.*io[.]vsimpostor[.]legacy[.]android' | tee -a qa-evidence/checkpoints.txt
+          }
+          launch
+          cap 01-fresh-launch
+          read -r W H < <(python3 -c 'import struct; f=open("qa-evidence/01-fresh-launch.png","rb"); f.seek(16); print(*struct.unpack(">II",f.read(8)))')
+          test "$W" -gt "$H"
+          tap() { adb shell input touchscreen swipe "$((W*$1/1280))" "$((H*$2/720))" "$((W*$1/1280))" "$((H*$2/720))" 110; }
+          swipe() { adb shell input touchscreen swipe "$((W*$1/1280))" "$((H*$2/720))" "$((W*$3/1280))" "$((H*$4/720))" 340; }
+          key() { adb shell input keyevent "$1"; }
+          title_to_menu() {
+            tap 1090 660; sleep 1
+            tap 1090 660; sleep 3
+          }
+          tap 640 414
+          sleep 2
+          cap 02-after-disable
+          tap 640 360
+          sleep 3
+          cap 03-after-intro-tap
+          if cmp -s qa-evidence/01-fresh-launch.png qa-evidence/02-after-disable.png; then echo 'Disable did not change the displayed screen'; exit 1; fi
+          # Clear only this newly installed copy on the isolated runner, never any existing device or save.
+          adb shell pm clear "$PKG" | grep -F Success
+          launch
+          tap 640 355
+          sleep 2
+          cap 04-after-enable
+          tap 640 360
+          sleep 3
+          title_to_menu
+          cap 05-after-title-taps
+          tap 640 410
+          sleep 4
+          cap 06-after-story-tap
+          swipe 430 355 810 355
+          swipe 790 355 440 355
+          sleep 1
+          cap 07-after-story-swipes
+          key KEYCODE_ENTER
+          sleep 15
+          cap 08-after-story-selection
+          reset_activity
+          tap 640 360
+          sleep 2
+          title_to_menu
+          tap 640 477
+          sleep 4
+          cap 09-after-freeplay-tap
+          swipe 358 570 358 265
+          sleep 1
+          cap 10-after-freeplay-swipe-1
+          swipe 358 580 358 290
+          sleep 1
+          cap 11-after-freeplay-swipe-2
+          swipe 358 260 358 630
+          swipe 358 260 358 630
+          key KEYCODE_ENTER
+          sleep 10
+          cap 12-after-freeplay-selection
+          sleep 2
+          cap 13-followup-frame-after-selection
+          if cmp -s qa-evidence/12-after-freeplay-selection.png qa-evidence/13-followup-frame-after-selection.png; then echo "Post-selection frames did not change"; exit 1; fi
+          echo "Navigation reached changing post-selection frames. Inspect screenshots and logs before any gameplay claim."
+      - name: Save private Android evidence if storage is available
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: legacy-android-smoke-evidence
+          path: qa-evidence/
+          retention-days: 2
+          if-no-files-found: ignore
+      - name: Record evidence in the private job summary
+        if: always()
+        shell: bash
+        run: |
+          for f in touch-tests.txt library-paths.txt signature.txt badging.txt startup-assets.txt; do
+            if [[ -s "legacy-evidence/$f" ]]; then
+              printf '\n### %s\n\n' "$f" >> "$GITHUB_STEP_SUMMARY"
+              tail -12 "legacy-evidence/$f" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+
+      - name: Save this signed APK and checksum to a private draft only
+        if: success() && github.run_attempt == 1
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=Zeptoreal1/Android-Game-Ports
+          [[ "$GITHUB_REPOSITORY" == "$repo" && "$GITHUB_REF" == refs/heads/impostor-legacy-android ]]
+          [[ "$(gh api "/repos/$repo" --jq '.private')" == true ]]
+          apk=legacy-output/VS-Impostor-Legacy-Android-arm64.apk
+          checksum=legacy-output/SHA256.txt
+          test -s "$apk" && test -s "$checksum"
+          (cd legacy-output; sha256sum -c SHA256.txt)
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
+          digest="$(sha256sum "$apk" | cut -d' ' -f1)"
+          sum_digest="$(sha256sum "$checksum" | cut -d' ' -f1)"
+          tag="legacy-android-qa-$GITHUB_RUN_ID"
+          gh release create "$tag" "$apk" "$checksum" --repo "$repo" --draft --target "$GITHUB_SHA" \
+            --title "Legacy Android QA run $GITHUB_RUN_ID" \
+            --notes "Private QA draft. Exact APK SHA-256: $digest. Emulator navigation smoke passed. Named-song gameplay and touch scoring are not verified. Fresh install only; QA signing key differs from Test 1."
+          local_release="$RUNNER_TEMP/legacy-private-draft.json"
+          gh api --paginate --slurp "/repos/$repo/releases?per_page=100" > "$local_release"
+          url="$(jq -er --arg tag "$tag" --arg sha "$GITHUB_SHA" --arg apk "sha256:$digest" --arg sum "sha256:$sum_digest" '
+            [ .[][] | select(.tag_name == $tag and .draft == true and .target_commitish == $sha) ]
+            | if length != 1 then error("Expected one matching unpublished draft") else .[0] end
+            | select(([.assets[] | select(.name=="VS-Impostor-Legacy-Android-arm64.apk" and .state=="uploaded" and .digest==$apk)] | length)==1)
+            | select(([.assets[] | select(.name=="SHA256.txt" and .state=="uploaded" and .digest==$sum)] | length)==1)
+            | .html_url
+          ' "$local_release")"
+          [[ "$url" == "https://github.com/$repo/releases/"* ]]
+          printf 'Verified unpublished Legacy QA draft: %s\nExact APK SHA-256: %s\n' "$url" "$digest" | tee -a "$GITHUB_STEP_SUMMARY"
