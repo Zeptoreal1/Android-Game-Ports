@@ -70,6 +70,7 @@ jobs:
             timeout 10 adb shell dumpsys activity exit-info "$PKG" >qa-evidence/exits.txt
             tail -50 qa-evidence/emulator.txt || true
             tail -80 qa-evidence/crash.txt || true
+            tail -100 qa-evidence/app-log.txt || true
             tail -30 qa-evidence/exits.txt || true
             { echo "Emulator navigation smoke exit: $code (not a verified song or hit)."; echo '```'; cat qa-evidence/checkpoints.txt 2>/dev/null || true; tail -30 qa-evidence/crash.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
             timeout 15 adb emu kill >/dev/null 2>&1 || true
@@ -171,7 +172,7 @@ jobs:
             local pid
             pid="$(adb shell pidof "$PKG" | tr -d '\r')"
             [[ -n "$pid" ]]
-            echo "$name PID=$pid" | tee -a qa-evidence/checkpoints.txt
+            printf '%s %s PID=%s\n' "$(date -u +%FT%TZ)" "$name" "$pid" | tee -a qa-evidence/checkpoints.txt
             adb shell dumpsys activity activities | grep 'mResumedActivity.*io[.]vsimpostor[.]legacy[.]android' | tee -a qa-evidence/checkpoints.txt
           }
           launch
@@ -212,10 +213,25 @@ jobs:
           key KEYCODE_ENTER
           sleep 15
           cap 08-after-story-selection
+          # Preserve saved data and separate a cold-launch failure from input failures.
+          echo "$(date -u +%FT%TZ) phase=relaunch-after-story-no-input"
           reset_activity
+          cap 08a-relaunch-no-input
+          sleep 16
+          cap 08b-relaunch-idle
+          echo "$(date -u +%FT%TZ) phase=post-relaunch-intro-tap"
           tap 640 360
+          sleep 4
+          cap 08c-after-relaunch-intro-tap
+          echo "$(date -u +%FT%TZ) phase=post-relaunch-first-title-tap"
+          tap 1090 660
           sleep 2
-          title_to_menu
+          cap 08d-after-relaunch-first-title-tap
+          echo "$(date -u +%FT%TZ) phase=post-relaunch-second-title-tap"
+          tap 1090 660
+          sleep 4
+          cap 08e-after-relaunch-second-title-tap
+          echo "$(date -u +%FT%TZ) phase=freeplay-menu-tap"
           tap 640 477
           sleep 4
           cap 09-after-freeplay-tap
