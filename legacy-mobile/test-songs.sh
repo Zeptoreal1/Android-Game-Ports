@@ -115,6 +115,12 @@ case_body() {
     wait_for 'LegacyBoot:freeplay:initial-section-ready' || return 1
     capture 04-freeplay || return 1
     point "$FREEPLAY_PICK" || return 1
+    if [[ ${FREEPLAY_EXPECT_LOCKED:-0} == 1 ]]; then
+      wait_for "LegacyQA:freeplay-locked:$song" 15 || return 1
+      capture 05-freeplay-locked || return 1
+      echo "EXPECTED LOCK $song on fresh Freeplay save; no song launch or gameplay claim."
+      return 0
+    fi
     wait_for 'LegacyBoot:freeplay:before-chart' 30 || return 1
     wait_for "LegacyQA:freeplay-chart:$song" 30 || return 1
   fi
