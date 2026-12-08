@@ -12,7 +12,7 @@ jobs:
   private-draft-upload:
     permissions:
       contents: write
-    if: github.event.repository.private && github.repository == 'Zeptoreal1/Android-Game-Ports' && github.ref == 'refs/heads/impostor-legacy-android' && github.event.head_commit.message == 'Build one signed side-by-side unlocked Legacy QA7 Android APK' && github.run_attempt == 1
+    if: github.event.repository.private && github.repository == 'Zeptoreal1/Android-Game-Ports' && github.ref == 'refs/heads/impostor-legacy-android' && github.event.head_commit.message == 'Build signed unlocked Legacy QA7 with bounded Lime setup' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     steps:
@@ -22,7 +22,8 @@ jobs:
       - name: Build and verify exact Legacy APK
         id: build
         run: |
-          bash -n legacy-mobile/build-unlocked.sh legacy-mobile/test-songs.sh
+          bash -n legacy-mobile/build-unlocked.sh
+          bash -n legacy-mobile/test-songs.sh
           bash legacy-mobile/build-unlocked.sh
       - name: Reclaim generated Legacy build files before emulator setup
         shell: bash
