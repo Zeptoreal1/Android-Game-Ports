@@ -751,16 +751,20 @@ resolve_legacy_lib() {
  fi
  realpath -e -- "$path"
 }
-mkdir -p "$build"/{hxcpp-pinned,hxpkg-deps}
-python3 - "$source/.hxpkg" "$build/hxpkg-deps/.hxpkg" "$hxcpp_pin" <<'PY'
+lime_pin=6421de16b9dfa4fb55c19f12db65d392a57585c8
+mkdir -p "$build"/{hxcpp-pinned,hxpkg-deps} "$HAXELIB_PATH/lime-pinned"
+python3 - "$source/.hxpkg" "$build/hxpkg-deps/.hxpkg" "$hxcpp_pin" "$lime_pin" <<'PY'
 import json,sys
 from pathlib import Path
-src,dst,pin=sys.argv[1:]
+src,dst,hxcpp_pin,lime_pin=sys.argv[1:]
 profiles=json.loads(Path(src).read_text())
-matches=[p for group in profiles for p in group['pkgs'] if p['name']=='hxcpp']
-assert len(matches)==1 and matches[0].get('branch')==pin and matches[0].get('link')=='https://github.com/FunkinCrew/hxcpp',matches
+pins={'hxcpp': hxcpp_pin, 'lime': lime_pin}
+for name,pin in pins.items():
+    matches=[p for group in profiles for p in group['pkgs'] if p['name']==name]
+    if len(matches)!=1 or matches[0].get('branch')!=pin or matches[0].get('link')!=f'https://github.com/FunkinCrew/{name}':
+        raise SystemExit(f'Unexpected upstream {name} pin')
 for group in profiles:
-    group['pkgs']=[p for p in group['pkgs'] if p['name']!='hxcpp']
+    group['pkgs']=[p for p in group['pkgs'] if p['name'] not in pins]
 Path(dst).write_text(json.dumps(profiles))
 PY
 git -C "$build/hxcpp-pinned" init -q
@@ -779,9 +783,30 @@ sdk_tool="$(find "$ANDROID_HOME/cmdline-tools" -type f -path '*/bin/sdkmanager' 
 [[ -x "$sdk_tool" ]] || { echo "::error::Android SDK command-line tools (sdkmanager) were not found under ANDROID_HOME"; exit 127; }
 "$sdk_tool" 'ndk;27.2.12479018' 'build-tools;36.0.0' 'platforms;android-35'
 cd "$source"
-haxelib install hxpkg --quiet
+# Avoid haxelib's implicit recursive Lime clone, which gave no progress after hxvlc.
+export GIT_TERMINAL_PROMPT=0
+git_limit() {
+  timeout -k 15s "$1" env GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1024 -c http.lowSpeedTime=60 "${@:2}"
+}
+lime_checkout="$HAXELIB_PATH/lime-pinned"
+git -C "$lime_checkout" init -q
+git -C "$lime_checkout" remote add origin https://github.com/FunkinCrew/lime.git
+echo "Fetching exact Legacy Lime pin $lime_pin (no submodules yet)"
+for attempt in 1 2; do
+  if git_limit 150s -C "$lime_checkout" fetch --progress --depth 1 --no-tags --no-recurse-submodules origin "$lime_pin"; then break; fi
+  if [[ "$attempt" == 2 ]]; then echo '::error::Pinned Lime checkout failed twice'; exit 1; fi
+done
+git -C "$lime_checkout" checkout -q --detach FETCH_HEAD
+test "$(git -C "$lime_checkout" rev-parse HEAD)" = "$lime_pin"
+haxelib dev lime "$lime_checkout"
+printf 'Verified pinned Lime checkout: %s\n' "$lime_pin"
+timeout -k 15s 2m haxelib install hxpkg 1.6.2 --quiet
+echo 'Installing remaining Legacy Haxe packages (10-minute limit)'
 # Use the same per-run library repository from both sibling directories.
-(cd "$build/hxpkg-deps"; haxelib run hxpkg install --global) 2>&1 | tee "$root/legacy-evidence/libraries.txt"
+if ! (cd "$build/hxpkg-deps"; timeout -k 15s 10m haxelib run hxpkg install --global) 2>&1 | tee "$root/legacy-evidence/libraries.txt"; then
+  echo '::error::Legacy Haxe dependency installation failed or reached its 10-minute limit'
+  exit 1
+fi
 hxdir="$(resolve_legacy_lib hxcpp)"
 [[ "$hxdir" == "$(realpath -e -- "$build/hxcpp-pinned")" ]] || { echo "::error::Unexpected Legacy hxcpp path: $hxdir"; exit 1; }
 haxelib install hxp 1.3.0 --quiet
@@ -801,7 +826,24 @@ done
 [[ "$hxdir" == "$(realpath "$build/hxcpp-pinned")" ]] || { echo "::error::Unexpected Legacy hxcpp path: $hxdir"; exit 1; }
 test "$(git -C "$hxdir" rev-parse HEAD)" = "$hxcpp_pin"
 printf "Legacy libraries resolved: Lime=%s OpenFL=%s hxvlc=%s hxcpp=%s\n" "$limedir" "$openfldir" "$hxvlcdir" "$hxdir" | tee "$root/legacy-evidence/library-paths.txt"
-git -C "$limedir" submodule update --init --recursive --jobs 4
+[[ "$limedir" == "$(realpath -e -- "$lime_checkout")" ]]
+test "$(git -C "$limedir" rev-parse HEAD)" = "$lime_pin"
+# GitLab's Cairo clone stalled here. Use read-only mirrors with the same gitlink
+# objects; the post-checkout validation below rejects any different revision.
+git -C "$limedir" submodule init -- project/lib/cairo project/lib/pixman
+git -C "$limedir" config submodule.project/lib/cairo.url https://github.com/sailfishos-mirror/cairo.git
+git -C "$limedir" config submodule.project/lib/pixman.url https://github.com/sailfishos-mirror/pixman.git
+echo 'Fetching pinned Lime native submodules (8-minute limit, progress enabled)'
+if ! git_limit 8m -C "$limedir" submodule update --init --recursive --depth 1 --jobs 4 --progress; then
+  echo '::error::Pinned Lime submodule checkout failed or timed out; see the Git paths above'
+  exit 1
+fi
+git -C "$limedir" submodule status --recursive | tee "$root/legacy-evidence/lime-submodules.txt"
+if grep -Eq '^[-+U]' "$root/legacy-evidence/lime-submodules.txt"; then
+  echo '::error::A Lime submodule is missing or not at its pinned revision'
+  exit 1
+fi
+echo 'Pinned Lime native submodules ready'
 test -s "$hxdir/hxcpp.n"
 if [[ ! -s "$limedir/ndll/Android/liblime-64.so" ]]; then
  (cd "$limedir"; haxelib run lime rebuild android -eval -nocffi -nocolor -release -arm64 -D HXCPP_ARM64)
