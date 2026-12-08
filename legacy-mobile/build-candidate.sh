@@ -588,8 +588,8 @@ if len(matches) != 1:
     raise SystemExit('Expected one matching MainActivity in generated Legacy manifest')
 root.set('package', expected)
 matches[0].set(attr('name'), expected+'.MainActivity')
-root.set(attr('versionCode'), '10105')
-root.set(attr('versionName'), '1.1.3-android-qa3')
+root.set(attr('versionCode'), '10106')
+root.set(attr('versionName'), '1.1.3-android-qa4')
 app.set(attr('extractNativeLibs'), 'true')
 doc.write(dst,encoding='utf-8',xml_declaration=True)
 PY
