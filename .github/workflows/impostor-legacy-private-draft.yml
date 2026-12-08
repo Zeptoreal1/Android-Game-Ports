@@ -12,7 +12,7 @@ jobs:
   private-draft-upload:
     permissions:
       contents: write
-    if: github.event.repository.private && github.repository == 'Zeptoreal1/Android-Game-Ports' && github.ref == 'refs/heads/impostor-legacy-android' && github.event.head_commit.message == 'Save one signed Legacy QA build to an unpublished private draft' && github.run_attempt == 1
+    if: github.event.repository.private && github.repository == 'Zeptoreal1/Android-Game-Ports' && github.ref == 'refs/heads/impostor-legacy-android' && github.event.head_commit.message == 'Keep one signed Legacy QA draft before emulator testing' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     steps:
@@ -54,7 +54,41 @@ jobs:
           (cd legacy-output; sha256sum -c SHA256.txt)
           df -hP "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$ANDROID_HOME"
           df -iP "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$ANDROID_HOME"
-      - name: Smoke-test the exact signed Legacy APK before any upload
+      - name: Save this signed APK and checksum to a private draft only
+        id: draft
+        if: success() && github.run_attempt == 1
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=Zeptoreal1/Android-Game-Ports
+          [[ "$GITHUB_REPOSITORY" == "$repo" && "$GITHUB_REF" == refs/heads/impostor-legacy-android ]]
+          [[ "$(gh api "/repos/$repo" --jq '.private')" == true ]]
+          apk=legacy-output/VS-Impostor-Legacy-Android-arm64.apk
+          checksum=legacy-output/SHA256.txt
+          test -s "$apk" && test -s "$checksum"
+          (cd legacy-output; sha256sum -c SHA256.txt)
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
+          digest="$(sha256sum "$apk" | cut -d' ' -f1)"
+          sum_digest="$(sha256sum "$checksum" | cut -d' ' -f1)"
+          tag="legacy-android-qa-$GITHUB_RUN_ID"
+          gh release create "$tag" "$apk" "$checksum" --repo "$repo" --draft --target "$GITHUB_SHA" \
+            --title "Legacy Android QA run $GITHUB_RUN_ID" \
+            --notes "Private QA draft. Exact APK SHA-256: $digest. Signed QA candidate saved before the emulator test. An earlier build from this source crashed after relaunch before the Freeplay check. Gameplay and touch scoring are not verified. Fresh install only; QA signing key differs from Test 1."
+          local_release="$RUNNER_TEMP/legacy-private-draft.json"
+          gh api --paginate --slurp "/repos/$repo/releases?per_page=100" > "$local_release"
+          url="$(jq -er --arg tag "$tag" --arg sha "$GITHUB_SHA" --arg apk "sha256:$digest" --arg sum "sha256:$sum_digest" '
+            [ .[][] | select(.tag_name == $tag and .draft == true and .target_commitish == $sha) ]
+            | if length != 1 then error("Expected one matching unpublished draft") else .[0] end
+            | select(([.assets[] | select(.name=="VS-Impostor-Legacy-Android-arm64.apk" and .state=="uploaded" and .digest==$apk)] | length)==1)
+            | select(([.assets[] | select(.name=="SHA256.txt" and .state=="uploaded" and .digest==$sum)] | length)==1)
+            | .html_url
+          ' "$local_release")"
+          [[ "$url" == "https://github.com/$repo/releases/"* ]]
+          printf 'Verified unpublished Legacy QA draft: %s\nExact APK SHA-256: %s\n' "$url" "$digest" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Smoke-test the exact signed Legacy APK after saving the QA draft
         shell: bash
         run: |
           set -euo pipefail
@@ -257,35 +291,10 @@ jobs:
             fi
           done
 
-      - name: Save this signed APK and checksum to a private draft only
-        if: success() && github.run_attempt == 1
+
+      - name: Report any private draft upload failure
+        if: always() && steps.draft.outcome == 'failure'
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          repo=Zeptoreal1/Android-Game-Ports
-          [[ "$GITHUB_REPOSITORY" == "$repo" && "$GITHUB_REF" == refs/heads/impostor-legacy-android ]]
-          [[ "$(gh api "/repos/$repo" --jq '.private')" == true ]]
-          apk=legacy-output/VS-Impostor-Legacy-Android-arm64.apk
-          checksum=legacy-output/SHA256.txt
-          test -s "$apk" && test -s "$checksum"
-          (cd legacy-output; sha256sum -c SHA256.txt)
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
-          digest="$(sha256sum "$apk" | cut -d' ' -f1)"
-          sum_digest="$(sha256sum "$checksum" | cut -d' ' -f1)"
-          tag="legacy-android-qa-$GITHUB_RUN_ID"
-          gh release create "$tag" "$apk" "$checksum" --repo "$repo" --draft --target "$GITHUB_SHA" \
-            --title "Legacy Android QA run $GITHUB_RUN_ID" \
-            --notes "Private QA draft. Exact APK SHA-256: $digest. Emulator navigation smoke passed. Named-song gameplay and touch scoring are not verified. Fresh install only; QA signing key differs from Test 1."
-          local_release="$RUNNER_TEMP/legacy-private-draft.json"
-          gh api --paginate --slurp "/repos/$repo/releases?per_page=100" > "$local_release"
-          url="$(jq -er --arg tag "$tag" --arg sha "$GITHUB_SHA" --arg apk "sha256:$digest" --arg sum "sha256:$sum_digest" '
-            [ .[][] | select(.tag_name == $tag and .draft == true and .target_commitish == $sha) ]
-            | if length != 1 then error("Expected one matching unpublished draft") else .[0] end
-            | select(([.assets[] | select(.name=="VS-Impostor-Legacy-Android-arm64.apk" and .state=="uploaded" and .digest==$apk)] | length)==1)
-            | select(([.assets[] | select(.name=="SHA256.txt" and .state=="uploaded" and .digest==$sum)] | length)==1)
-            | .html_url
-          ' "$local_release")"
-          [[ "$url" == "https://github.com/$repo/releases/"* ]]
-          printf 'Verified unpublished Legacy QA draft: %s\nExact APK SHA-256: %s\n' "$url" "$digest" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '::error::The signed APK draft was not verified. See the private draft step.'
+          exit 1
