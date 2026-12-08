@@ -9,6 +9,37 @@ export APK PKG
 "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$APK"
 sha="$(sha256sum "$APK" | cut -d ' ' -f1)"
 export APK_SHA="$sha"
+# Only reclaim known compiler outputs on this disposable runner after signing and audit.
+test -s "$root/evidence/original-assets.json"
+test -s "$root/evidence/signature.txt"
+[[ "$root" == "$(realpath -e "${GITHUB_WORKSPACE:?}")" ]]
+runner_tmp="$(realpath -e "${RUNNER_TEMP:?}")"
+df -hP "$root" "$runner_tmp" "$ANDROID_HOME"
+for scratch in "$runner_tmp/v4-tools" "$runner_tmp/v4-package" "$root/engine/export/release/android"; do
+  [[ ! -e "$scratch" && ! -L "$scratch" ]] && continue
+  [[ -d "$scratch" && ! -L "$scratch" && "$(realpath -e "$scratch")" == "$scratch" ]]
+  if [[ "$scratch" == "$root/"* ]]; then
+    tracked="$(git ls-files -- engine/export/release/android)"
+    [[ -z "$tracked" ]]
+  fi
+  if mountpoint -q -- "$scratch"; then
+    echo "Refusing to remove a mounted build directory: $scratch" >&2
+    exit 1
+  fi
+  du -sh -- "$scratch"
+  rm -rf --one-file-system -- "$scratch"
+done
+(cd "$root/output"; sha256sum -c SHA256.txt)
+df -hP "$root" "$runner_tmp" "$ANDROID_HOME"
+df -iP "$root" "$runner_tmp" "$ANDROID_HOME"
+# Headroom for unpacking the image and running the sparse AVD.
+for mount_path in "$ANDROID_HOME" "$runner_tmp"; do
+  free_kib="$(df -Pk -- "$mount_path" | awk 'NR == 2 {print $4}')"
+  if [[ ! "$free_kib" =~ ^[0-9]+$ ]] || (( free_kib < 7*1024*1024 )); then
+    echo "Insufficient disk space for original V4 emulator: $mount_path (${free_kib:-unknown} KiB available)" >&2
+    exit 1
+  fi
+done
 sdk_tool="$(find "$ANDROID_HOME/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -1)"
 test -x "$sdk_tool"
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
@@ -68,6 +99,11 @@ for song in o2 boiling-point danger; do
     echo "PASS $song: target startup, live foreground, and touch delivered to lane handler (not a hit judgment or physical phone)." | tee -a "$summary"
   else
     echo "FAIL $song: inspect this case’s logs and evidence if artifact upload is available." | tee -a "$summary"
+    for log in "$sw/qa/level.txt" "$sw/qa/final-gameplay.txt"; do
+      if [[ -f "$log" ]]; then
+        grep -Ei 'v4-qa|v4-level|OriginalApkAssets|V4 Android chart|Fatal signal|Error compiling fragment shader|no matching overloaded function|Missing original Android' "$log" | tail -45 || true
+      fi
+    done
     fail=1
   fi
 done
