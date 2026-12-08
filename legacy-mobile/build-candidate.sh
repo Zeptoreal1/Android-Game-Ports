@@ -227,28 +227,15 @@ p=d/'MobileOptionsSubState.hx'
 if p.exists(): raise SystemExit('already exists '+str(p))
 out[p]="""package funkin.states.options;
 #if android
-import funkin.data.ClientPrefs.VsyncMode;
 class MobileOptionsSubState extends BaseOptionsMenu {
     public function new() {
         title = 'mobileoptions';
         rpcTitle = 'Mobile Options';
-        final option = new MobileVSyncOption();
-        option.onChange = () -> { ClientPrefs.updateVsyncMode(); ClientPrefs.flush(); };
-        addOption(option);
         final arrows = new Option('Arrow Hitboxes', 'Restrict touch to the bottom arrow hitboxes instead of full-height lanes.', 'arrowHitboxes', 'bool', false);
         arrows.onChange = () -> ClientPrefs.flush();
         addOption(arrows);
         super();
         titleObject.text = Lang.str('opt_category_mobileoptions', 'Mobile Options');
-    }
-}
-private class MobileVSyncOption extends Option {
-    public function new() {
-        super('VSync', 'Synchronize the game with the display to reduce tearing.', 'vsyncMode', 'bool', true);
-    }
-    override public function getValue():Dynamic return ClientPrefs.vsyncMode != VsyncMode.OFF;
-    override public function setValue(value:Dynamic):Void {
-        ClientPrefs.vsyncMode = value == true ? VsyncMode.ON : VsyncMode.OFF;
     }
 }
 #end
@@ -478,6 +465,152 @@ once(root / 'source/funkin/states/PlayState.hx',
      '\t\tif ((controls.PAUSE #if android || pollLegacyLanes() #end) && startedCountdown && canPause)',
      '\t\t#if android\n\t\tfinal legacyPauseTap = pollLegacyLanes();\n\t\t#end\n\t\tif ((controls.PAUSE #if android || legacyPauseTap || funkin.input.Controls.legacyAndroidBack #end) && startedCountdown && canPause)')
 LEGACY_PLATFORM_UI_PY
+# Discover the original APK's week metadata even when no optional weekList.txt was shipped.
+python3 - "$source" <<'LEGACY_WEEK_DISCOVERY_PY'
+from pathlib import Path
+import sys
+src = Path(sys.argv[1]) / 'source/funkin'
+def edit(path, anchor, replacement):
+    p = src / path
+    source = p.read_text()
+    if source.count(anchor) != 1:
+        raise SystemExit(f'Legacy packaged-week anchor changed: {path}: {anchor!r}')
+    p.write_text(source.replace(anchor,replacement,1))
+edit('data/WeekData.hx', '\t\tFreeplaySectionData.sort();', '''        #if android
+        final legacyCore = Paths.getCorePath();
+        for (directory in [legacyCore + 'data/weeks/', legacyCore + 'weeks/']) {
+            if (!FunkinAssets.isDirectory(directory)) continue;
+            final entries = FunkinAssets.readDirectory(directory);
+            entries.sort(function(a, b) return a < b ? -1 : (a == b ? 0 : 1));
+            for (entry in entries) {
+                if (!entry.endsWith('.json')) continue;
+                final path = Path.join([directory, entry]);
+                if (!FunkinAssets.isDirectory(path))
+                    addWeek(entry.withoutExtension(), path, legacyCore, 0, 1);
+            }
+        }
+        trace('LegacyBoot:weeks:' + weeksList.join(',') + ':sections:' + FreeplaySectionData.freeplaySectionsList.length);
+        #end
+        FreeplaySectionData.sort();''')
+edit('states/StoryMenuState.hx', '\t\tcurrentNode = node.id;', '''        currentNode = node.id;
+        #if android
+        trace('LegacyQA:story-node:' + currentNode);
+        #end''')
+edit('states/FreeplayState.hx', '\t\tFreeplaySectionData.sort();', '''        FreeplaySectionData.sort();
+        #if android
+        trace('LegacyBoot:freeplay:week-count:' + WeekData.weeksList.length + ':sections:' + FreeplaySectionData.freeplaySectionsList.length);
+        #end''')
+edit('states/FreeplayState.hx', '\t\tcurMonth += by;', '''        #if android
+        if (weeks.length == 0) {
+            trace('LegacyBoot:freeplay:no-sections');
+            return;
+        }
+        #end
+        curMonth += by;''')
+edit('states/FreeplayState.hx', '\t\tprevSel = curSelect;', '''        #if android
+        if (week_songs.length == 0) return;
+        #end
+        prevSel = curSelect;''')
+edit('states/FreeplayState.hx', '\toverride function update(elapsed:Float)\n\t{', '''    override function update(elapsed:Float)
+    {
+        #if android
+        if (weeks.length == 0) {
+            super.update(elapsed);
+            return;
+        }
+        #end''')
+LEGACY_WEEK_DISCOVERY_PY
+cat > "$build/cube-touch.py" <<'LEGACY_CUBE_TOUCH_PY'
+#!/usr/bin/env python3
+"""Add Cosmicube's native touch route after applying Legacy's pinned touch patch."""
+from pathlib import Path
+import sys
+
+def once(text, old, new, label):
+    if text.count(old) != 1:
+        raise SystemExit(f"Cosmicube {label}: expected exactly one matching source anchor")
+    return text.replace(old, new, 1)
+
+def main(root):
+    p = root / "source/funkin/states/CosmicubeSelectState.hx"
+    q = root / "source/funkin/states/substates/CosmicubeSubState.hx"
+    select, grid = p.read_text(), q.read_text()
+    if "legacyCosmicubeLauncherTouch" in select or "legacyCosmicubeGridTouch" in grid:
+        if "legacyCosmicubeLauncherTouch" in select and "legacyCosmicubeGridTouch" in grid:
+            return
+        raise SystemExit("Refusing to apply partial legacy Cosmicube touch changes")
+    select = once(select, "\tvar looksie:Bool = true;", """\tvar looksie:Bool = true;
+\t#if android
+\tfinal legacyCosmicubeLauncherTouch = new funkin.input.mobile.MenuTouch();
+\tvar legacyCosmicubeLauncherTouchPrior = false;
+\t#end""", "launcher fields")
+    select = once(select, "\toverride function update(elapsed:Float):Void\n\t{", """\toverride function update(elapsed:Float):Void
+\t{
+\t\tvar allowCubeMouse = true;
+\t\t#if android
+\t\tlegacyCosmicubeLauncherTouch.poll(elapsed);
+\t\tfinal gesture = legacyCosmicubeLauncherTouch.gesture;
+\t\tvar touchNow = gesture.active || gesture.tap;
+\t\tfor (touch in FlxG.touches.list)
+\t\t\tif (touch.pressed || touch.justPressed || touch.justReleased) touchNow = true;
+\t\tallowCubeMouse = !touchNow && !legacyCosmicubeLauncherTouchPrior;
+\t\tlegacyCosmicubeLauncherTouchPrior = touchNow;
+\t\t#end""", "launcher input owner")
+    for old, new, label in (
+        ("if (FlxG.mouse.wheel != 0)", "if (allowCubeMouse && FlxG.mouse.wheel != 0)", "launcher wheel"),
+        ("if (!lockMovement && FlxG.mouse.justPressed)", "if (!lockMovement && allowCubeMouse && FlxG.mouse.justPressed)", "launcher mouse card"),
+        ("if (!lockMovement && card.selected && (FlxG.mouse.justMoved || FlxG.mouse.justPressed))",
+         "if (!lockMovement && allowCubeMouse && card.selected && (FlxG.mouse.justMoved || FlxG.mouse.justPressed))", "launcher mouse button"),
+    ):
+        select = once(select, old, new, label)
+    select = once(select, "\n\t\tsuper.update(elapsed);", """
+\t\t#if android
+\t\tif (!lockMovement && gesture.tap)
+\t\t{
+\t\t\tfor (i => card in cards.members)
+\t\t\t{
+\t\t\t\tfinal openDetails = legacyCosmicubeLauncherTouch.hit(card.looksie, card.looksie.camera);
+\t\t\t\tfinal toggleActive = !openDetails && legacyCosmicubeLauncherTouch.hit(card.checkbox, card.checkbox.camera);
+\t\t\t\tif (!openDetails && !toggleActive && !legacyCosmicubeLauncherTouch.hit(card.border, card.border.camera)) continue;
+\t\t\t\tif (curSelect != i) select(i - curSelect);
+\t\t\t\tif (openDetails || toggleActive)
+\t\t\t\t{
+\t\t\t\t\tselectLooksie(openDetails);
+\t\t\t\t\taccept();
+\t\t\t\t}
+\t\t\t\tbreak;
+\t\t\t}
+\t\t}
+\t\t#end
+\t\tsuper.update(elapsed);""", "launcher touch reuse")
+    grid = once(grid, "\tvar movedCubeDrag=false;", "\tvar movedCubeDrag=false;\n\tvar legacyCosmicubeGridTouch = false;", "grid touch state")
+    grid = once(grid, "\t\tFlxG.mouse.getViewPosition(cubeCamera, mousePos);\n\t\t#if android", """
+\t\tvar allowCubeMouse = true;
+\t\tFlxG.mouse.getViewPosition(cubeCamera, mousePos);
+\t\t#if android""".lstrip("\n"), "grid input owner")
+    grid = once(grid, "\t\tfinal g=cubeTouch.gesture;\n", """\t\tfinal g=cubeTouch.gesture;
+\t\tvar touchNow = g.active || g.tap;
+\t\tfor (touch in FlxG.touches.list)
+\t\t\tif (touch.pressed || touch.justPressed || touch.justReleased) touchNow = true;
+\t\tallowCubeMouse = !touchNow && !legacyCosmicubeGridTouch;
+\t\tlegacyCosmicubeGridTouch = touchNow;
+\t\tif (!allowCubeMouse) dragging = dragged = false;
+""", "grid touch ownership")
+    for old, new, label in (
+        ("if (FlxG.mouse.justPressed && FlxG.mouse.overlaps(menuBackButton, overlayCamera))",
+         "if (allowCubeMouse && FlxG.mouse.justPressed && FlxG.mouse.overlaps(menuBackButton, overlayCamera))", "grid mouse back"),
+        ("if (dragging || cubeFocus)", "if (allowCubeMouse && (dragging || cubeFocus))", "grid mouse drag"),
+        ("controls.ACCEPT || (FlxG.mouse.justReleased && equipButton.alive",
+         "controls.ACCEPT || (allowCubeMouse && FlxG.mouse.justReleased && equipButton.alive", "grid mouse equip"),
+    ):
+        grid = once(grid, old, new, label)
+    p.write_text(select)
+    q.write_text(grid)
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]))
+LEGACY_CUBE_TOUCH_PY
+python3 "$build/cube-touch.py" "$source"
 cp "$source/source/funkin/input/mobile/"{LaneInput,GestureCore}.hx "$build/tests/funkin/input/mobile/"
 cp "$source/tests/LegacyTouchTest.hx" "$build/tests/"
 (cd "$build/tests"; haxe -cp . -main LegacyTouchTest --interp) | tee "$root/legacy-evidence/touch-tests.txt"
@@ -588,8 +721,8 @@ if len(matches) != 1:
     raise SystemExit('Expected one matching MainActivity in generated Legacy manifest')
 root.set('package', expected)
 matches[0].set(attr('name'), expected+'.MainActivity')
-root.set(attr('versionCode'), '10106')
-root.set(attr('versionName'), '1.1.3-android-qa4')
+root.set(attr('versionCode'), '10107')
+root.set(attr('versionName'), '1.1.3-android-qa5')
 app.set(attr('extractNativeLibs'), 'true')
 doc.write(dst,encoding='utf-8',xml_declaration=True)
 PY
@@ -655,3 +788,19 @@ grep -F "package: name='io.vsimpostor.legacy.android'" "$root/legacy-evidence/ba
 grep -F "launchable-activity: name='io.vsimpostor.legacy.android.MainActivity'" "$root/legacy-evidence/badging.txt" >/dev/null || { echo '::error::Unexpected signed APK launch activity'; exit 1; }
 (cd "$root/legacy-output"; sha256sum *.apk | tee SHA256.txt)
 python3 "$root/legacy-android/qa/audit-apk-assets.py" "$out" | tee "$root/legacy-evidence/startup-assets.txt"
+
+# Verify the signed APK can supply the original week, section and song metadata.
+python3 - "$out" <<'LEGACY_WEEK_APK_AUDIT_PY'
+from pathlib import Path
+from zipfile import ZipFile
+import hashlib, sys
+
+keys = ('data/weeks/week1.json', 'data/weeks/freeplay/story.json', 'songs/sussus-moogus/data/normal.json')
+with ZipFile(sys.argv[1]) as apk:
+    for name in keys:
+        packed = apk.read('assets/assets/' + name)
+        original = (Path('assets/legacy') / name).read_bytes()
+        if not packed or hashlib.sha256(packed).digest() != hashlib.sha256(original).digest():
+            raise SystemExit(f'Original Legacy metadata changed: {name}')
+        print('Verified original packaged metadata:', name)
+LEGACY_WEEK_APK_AUDIT_PY
