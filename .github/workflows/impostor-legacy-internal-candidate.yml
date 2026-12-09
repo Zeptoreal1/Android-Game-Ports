@@ -13,7 +13,7 @@ jobs:
     if: >-
       github.event_name == 'push' && github.event.repository.private && github.repository == 'Zeptoreal1/Android-Game-Ports' &&
       github.ref == 'refs/heads/impostor-legacy-android' && github.run_attempt == 1 &&
-      github.event.head_commit.message == 'Retest Legacy Android with build-only NDK cleanup and QA unlocks'
+      github.event.head_commit.message == 'Retest Legacy Android with main-menu recognition verified on captured frames'
     runs-on: ubuntu-24.04
     timeout-minutes: 105
     defaults:

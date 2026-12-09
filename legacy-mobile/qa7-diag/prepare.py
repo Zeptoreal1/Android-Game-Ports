@@ -29,6 +29,11 @@ echo 'CANDIDATE SOURCE: Splash ownership experiment + Settings mobile right-arro
     compile_line="haxe \"$target/haxe/release.hxml\" -D android -D PLATFORM=android-28 -D HXCPP_ARM64 -D LEGACY_UNLOCKED_QA 2>&1 | tee \"$root/legacy-evidence/haxe.txt\""
     cmd='python3 -B "$LEGACY_DIAG_TOOLS/cosmicube-unlock.py" "$source"'
     dest.write_text(once(dest.read_text(),compile_line,cmd+'\n'+compile_line))
+    candidate_qa=out/'qa7-retest'
+    shutil.copytree(ret,candidate_qa)
+    vision=TOOL/'candidate-vision.py'
+    pin(vision,'c468e6f725c5bb0e4261b428ba8ed9402ee5386028f55b4bacc3b61df448ba30')
+    shutil.copyfile(vision,candidate_qa/'vision.py')
     boot=(ret/'boot.sh').read_text()
     a='test "$(cat qa7-evidence/apk.sha256)" = '+REL
     boot=once(boot,a,'''[[ "${LEGACY_DIAG_SHA256:?}" =~ ^[a-f0-9]{64}$ ]]
@@ -38,7 +43,7 @@ echo "CANDIDATE EMULATOR: run=$GITHUB_RUN_ID candidate_sha256=$LEGACY_DIAG_SHA25
     boot=once(boot,k,'''intro_rc=0
 PYTHONPATH="$PWD/legacy-mobile/qa7-retest" timeout -k 15s 5m /usr/bin/python3 -B "$LEGACY_DIAG_TOOLS/intro_probe.py" || intro_rc=$?
 mode_rc=0
-timeout -k 15s 26m /usr/bin/python3 -B legacy-mobile/qa7-retest/driver.py || mode_rc=$?
+timeout -k 15s 26m /usr/bin/python3 -B "$RUNNER_TEMP/legacy-candidate/qa7-retest/driver.py" || mode_rc=$?
 printf 'Candidate diagnostic exit codes: intro=%s modes=%s\\n' "$intro_rc" "$mode_rc"
 [[ "$intro_rc" == 0 && "$mode_rc" == 0 ]]''')
     (out/'boot-candidate.sh').write_text(boot)
