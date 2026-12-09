@@ -16,6 +16,7 @@ def go(root,out):
     for name,sha in {'boot.sh':'70ba9bb222e46da396476b8f8fbf4a8082d7e09e7c8d5bd397e9b5ef2b28519b','driver.py':'7e068e0fb35f754011039ff7f7844df039989848096ed372533322703476a209','vision.py':'0109b2a1fa46076e854bbaae8b589f947455cd678a1815d3b538ddc6d284fe24','report.py':'732b7a505d2b47792edc156518afa0df43a72c459b03f918d8f5672f69570a09','test_offline.py':'d263b68f36bad2797c21e19e6d0b8c1fec90a6dd34459d619b6b6703de5dcd3e'}.items():pin(ret/name,sha)
     pin(TOOL/'splash.patch','04fdf57eed1b8f6a4f739b252fc888246ea02a3ba6a9f0e65e09d935c6333015')
     pin(TOOL/'settings.patch','f30cbe43d69ad8495212dc064e42690c9abc188fb3a0ee2be275c41a57fb5ce1')
+    pin(TOOL/'cosmicube-unlock.py','65834c771189cd80c75fa843fc277c299c3e0041369b4d85ec55b3fa162bbc11')
     dest.parent.mkdir();shutil.copyfile(build,dest)
     subprocess.run(['patch','--batch','--fuzz=0','-p1','-i',str(TOOL/'settings.patch')],cwd=out,check=True)
     a='git -C "$source" apply "$root/legacy-android/touch.patch"'
@@ -25,6 +26,9 @@ git -C "$source" apply "$LEGACY_DIAG_TOOLS/splash.patch"
 [[ "$(git -C "$source" hash-object source/Splash.hx)" == 4f119e820734074268ea8b7df1031768ad63d2ee ]]
 echo 'CANDIDATE SOURCE: Splash ownership experiment + Settings mobile right-arrow correction; NOT released QA7.' '''
     dest.write_text(once(dest.read_text(),a,b))
+    compile_line="haxe \"$target/haxe/release.hxml\" -D android -D PLATFORM=android-28 -D HXCPP_ARM64 -D LEGACY_UNLOCKED_QA 2>&1 | tee \"$root/legacy-evidence/haxe.txt\""
+    cmd='python3 -B "$LEGACY_DIAG_TOOLS/cosmicube-unlock.py" "$source"'
+    dest.write_text(once(dest.read_text(),compile_line,cmd+'\n'+compile_line))
     boot=(ret/'boot.sh').read_text()
     a='test "$(cat qa7-evidence/apk.sha256)" = '+REL
     boot=once(boot,a,'''[[ "${LEGACY_DIAG_SHA256:?}" =~ ^[a-f0-9]{64}$ ]]
