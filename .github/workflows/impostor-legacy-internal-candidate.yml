@@ -146,4 +146,9 @@ jobs:
           printf '%s\n' '=== Internal-signed-candidate emulator evidence (NOT original QA7) ==='
           if [[ -f qa7-evidence/candidate-receipt.txt ]]; then cat qa7-evidence/candidate-receipt.txt; fi
           if [[ -f qa7-evidence/intro-summary.json ]]; then cat qa7-evidence/intro-summary.json; fi
-          /usr/bin/python3 -B legacy-mobile/qa7-retest/report.py | sed -e 's/^LEGACY_SHOT_/LEGACY_CANDIDATE_SHOT_/'
+          report="$RUNNER_TEMP/legacy-candidate/qa7-retest/report.py"
+          if [[ -f "$report" ]]; then
+            /usr/bin/python3 -B "$report" | sed -e 's/^LEGACY_SHOT_/LEGACY_CANDIDATE_SHOT_/'
+          else
+            printf '%s\n' 'Candidate preparation did not complete; no gameplay evidence.'
+          fi

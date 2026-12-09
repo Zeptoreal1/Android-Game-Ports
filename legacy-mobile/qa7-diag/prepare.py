@@ -17,6 +17,11 @@ def go(root,out):
     pin(TOOL/'splash.patch','04fdf57eed1b8f6a4f739b252fc888246ea02a3ba6a9f0e65e09d935c6333015')
     pin(TOOL/'settings.patch','f30cbe43d69ad8495212dc064e42690c9abc188fb3a0ee2be275c41a57fb5ce1')
     pin(TOOL/'cosmicube-unlock.py','65834c771189cd80c75fa843fc277c299c3e0041369b4d85ec55b3fa162bbc11')
+    touch=TOOL/'touch-proof'
+    pin(touch/'patch_touch.py','4ce680204fbf9f12c0e87e1fd42a7d0883dc692702664575f785fdaa63a29002')
+    pin(touch/'touch_probe.py','5fb91b217791ecad051fb3c29ee867fca407d9ebd3a242da0d8dce9e59fdf05c')
+    pin(touch/'candidate-driver.py','d1a1ecbc8f533023e49d5d163f4a2da02e5324e536541822f62b36f796ea5942')
+    pin(touch/'candidate-report.py','c145fa6e843398274e4dab8ca4aa73b52fcedc12dd26368cd9c43fb697c6f125')
     dest.parent.mkdir();shutil.copyfile(build,dest)
     subprocess.run(['patch','--batch','--fuzz=0','-p1','-i',str(TOOL/'settings.patch')],cwd=out,check=True)
     a='git -C "$source" apply "$root/legacy-android/touch.patch"'
@@ -28,12 +33,15 @@ echo 'CANDIDATE SOURCE: Splash ownership experiment + Settings mobile right-arro
     dest.write_text(once(dest.read_text(),a,b))
     compile_line="haxe \"$target/haxe/release.hxml\" -D android -D PLATFORM=android-28 -D HXCPP_ARM64 -D LEGACY_UNLOCKED_QA 2>&1 | tee \"$root/legacy-evidence/haxe.txt\""
     cmd='python3 -B "$LEGACY_DIAG_TOOLS/cosmicube-unlock.py" "$source"'
-    dest.write_text(once(dest.read_text(),compile_line,cmd+'\n'+compile_line))
+    touch_cmd='python3 -B "$LEGACY_DIAG_TOOLS/touch-proof/patch_touch.py" "$source"'
+    dest.write_text(once(dest.read_text(),compile_line,'\n'.join((cmd,touch_cmd,compile_line))))
     candidate_qa=out/'qa7-retest'
     shutil.copytree(ret,candidate_qa)
     vision=TOOL/'candidate-vision.py'
     pin(vision,'c468e6f725c5bb0e4261b428ba8ed9402ee5386028f55b4bacc3b61df448ba30')
     shutil.copyfile(vision,candidate_qa/'vision.py')
+    for src,dst in [('candidate-driver.py','driver.py'),('touch_probe.py','touch_probe.py'),('candidate-report.py','report.py')]:
+        shutil.copyfile(touch/src,candidate_qa/dst)
     boot=(ret/'boot.sh').read_text()
     a='test "$(cat qa7-evidence/apk.sha256)" = '+REL
     boot=once(boot,a,'''[[ "${LEGACY_DIAG_SHA256:?}" =~ ^[a-f0-9]{64}$ ]]
