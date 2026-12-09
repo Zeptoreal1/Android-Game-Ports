@@ -13,7 +13,7 @@ jobs:
     if: >-
       github.event_name == 'push' && github.event.repository.private && github.repository == 'Zeptoreal1/Android-Game-Ports' &&
       github.ref == 'refs/heads/impostor-legacy-android' && github.run_attempt == 1 &&
-      github.event.head_commit.message == 'Retry Legacy Android diagnostics with verified source checksum'
+      github.event.head_commit.message == 'Retest Legacy Android with build-only NDK cleanup and QA unlocks'
     runs-on: ubuntu-24.04
     timeout-minutes: 105
     defaults:
@@ -54,7 +54,15 @@ jobs:
           /usr/bin/python3 -B legacy-mobile/qa7-retest/test_offline.py
           /usr/bin/python3 -B "$LEGACY_DIAG_TOOLS/test_candidate.py"
       - name: Build workspace-only APK (no release or artifact)
-        run: bash "$RUNNER_TEMP/legacy-candidate/legacy-mobile/build-unlocked.sh"
+        run: |
+          set -euo pipefail
+          ndk="$ANDROID_HOME/ndk/27.2.12479018"
+          owned=0
+          if [[ ! -e "$ndk" && ! -L "$ndk" ]]; then owned=1; fi
+          bash "$RUNNER_TEMP/legacy-candidate/legacy-mobile/build-unlocked.sh"
+          if [[ "$owned" == 1 && -d "$ndk" && ! -L "$ndk" ]]; then
+            printf 'LEGACY_RUN_CREATED_NDK=1\n' >> "$GITHUB_ENV"
+          fi
       - name: Bind the unique signed candidate identity
         run: |
           set -euo pipefail
@@ -107,6 +115,28 @@ jobs:
           (cd legacy-output; sha256sum -c SHA256.txt)
           df -hP "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$ANDROID_HOME"
           df -iP "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$ANDROID_HOME"
+      - name: Reclaim only the NDK installed for this build
+        run: |
+          set -euo pipefail
+          if [[ "${LEGACY_RUN_CREATED_NDK:-0}" != 1 ]]; then
+            echo 'Preserving pre-existing or untracked NDK.'
+            exit 0
+          fi
+          sdk="$(realpath -e "$ANDROID_HOME")"
+          ndk="$sdk/ndk/27.2.12479018"
+          if [[ -L "$sdk/ndk" || -L "$ndk" || ! -d "$ndk" || "$(realpath -e "$ndk")" != "$ndk" ]] || mountpoint -q "$ndk"; then
+            echo '::error::Unexpected NDK path; refusing cleanup.'
+            exit 1
+          fi
+          grep -Eq '^Pkg\.Revision[[:space:]]*=[[:space:]]*27\.2\.12479018[[:space:]]*$' "$ndk/source.properties"
+          sdk_tool="$(find "$sdk/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -1)"
+          [[ -x "$sdk_tool" ]]
+          du -sh "$ndk"
+          timeout -k 15s 3m "$sdk_tool" --sdk_root="$sdk" --uninstall 'ndk;27.2.12479018'
+          [[ ! -e "$ndk/source.properties" ]]
+          (cd legacy-output; sha256sum -c SHA256.txt)
+          "$sdk/build-tools/36.0.0/apksigner" verify legacy-output/VS-Impostor-Legacy-Unlocked-QA-Android-arm64.apk
+          df -hP "$sdk" "$RUNNER_TEMP"
       - name: Test internal candidate on disposable emulator
         run: bash "$RUNNER_TEMP/legacy-candidate/boot-candidate.sh"
       - name: Print private candidate evidence only; never upload APK
