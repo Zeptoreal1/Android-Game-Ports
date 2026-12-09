@@ -1,0 +1,26 @@
+name: Legacy Android runner-start probe
+'on':
+  push:
+    branches: [impostor-legacy-android]
+    paths: ['.github/workflows/legacy-android-runner-start-probe.yml']
+permissions: {}
+jobs:
+  probe:
+    if: >-
+      github.event_name == 'push' && github.event.repository.private &&
+      github.repository == 'Zeptoreal1/Android-Game-Ports' &&
+      github.run_attempt == 1 &&
+      github.event.head_commit.message == 'Probe private Legacy Android runner without compiling or installing'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Check runner and emulator prerequisites without changing anything
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'Runner started. Kernel: '
+          uname -r
+          df -hP "$RUNNER_TEMP" "$ANDROID_HOME"
+          test -d "$ANDROID_HOME"
+          test -c /dev/kvm
+          printf 'Runner, Android SDK, and KVM node found.\n'
