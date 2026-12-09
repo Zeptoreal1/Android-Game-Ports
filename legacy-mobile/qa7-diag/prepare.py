@@ -12,7 +12,7 @@ def go(root,out):
     out.mkdir(exist_ok=False)
     build=root/'legacy-mobile/build-unlocked.sh'; ret=root/'legacy-mobile/qa7-retest'; dest=out/'legacy-mobile/build-unlocked.sh'
     pin(build,'22f739550d3a409e8e934cdf0634ccdc41747a4c5653aa124a4a40db050efdb2')
-    pin(root/'legacy-android/touch.patch','630315e302dc03531c50b6c36888e31d469d16f8fc9b9f93b509eac33e31e5da')
+    pin(root/'legacy-android/touch.patch','9a11781dd8770985497a2758a64bcddad887beed457b39e5c41328382516073f')
     for name,sha in {'boot.sh':'70ba9bb222e46da396476b8f8fbf4a8082d7e09e7c8d5bd397e9b5ef2b28519b','driver.py':'7e068e0fb35f754011039ff7f7844df039989848096ed372533322703476a209','vision.py':'0109b2a1fa46076e854bbaae8b589f947455cd678a1815d3b538ddc6d284fe24','report.py':'732b7a505d2b47792edc156518afa0df43a72c459b03f918d8f5672f69570a09','test_offline.py':'d263b68f36bad2797c21e19e6d0b8c1fec90a6dd34459d619b6b6703de5dcd3e'}.items():pin(ret/name,sha)
     pin(TOOL/'splash.patch','04fdf57eed1b8f6a4f739b252fc888246ea02a3ba6a9f0e65e09d935c6333015')
     pin(TOOL/'settings.patch','f30cbe43d69ad8495212dc064e42690c9abc188fb3a0ee2be275c41a57fb5ce1')
