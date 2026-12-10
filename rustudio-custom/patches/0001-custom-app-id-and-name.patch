@@ -1,0 +1,34 @@
+diff --git a/tools/android/AndroidManifest.xml b/tools/android/AndroidManifest.xml
+index 13aabf6..adecc61 100644
+--- a/tools/android/AndroidManifest.xml
++++ b/tools/android/AndroidManifest.xml
+@@ -21,7 +21,7 @@
+     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+ 
+     <application
+-        android:label="Rustudio"
++        android:label="Rustudio Custom"
+         android:icon="@mipmap/ic_launcher"
+         android:roundIcon="@mipmap/ic_launcher"
+         android:hasCode="true"
+@@ -33,7 +33,7 @@
+ 
+         <activity
+             android:name="io.github.rippelz.rustudio.RustudioActivity"
+-            android:label="Rustudio"
++            android:label="Rustudio Custom"
+             android:exported="true"
+             android:launchMode="singleTask"
+             android:screenOrientation="fullUser"
+diff --git a/tools/android/build-apk.sh b/tools/android/build-apk.sh
+index 2cf50ed..d201720 100755
+--- a/tools/android/build-apk.sh
++++ b/tools/android/build-apk.sh
+@@ -211,6 +211,7 @@ echo "==> Packaging APK with aapt2"
+     -o "$STAGE/unaligned.apk" \
+     -I "$ANDROID_JAR" \
+     --manifest "$STAGE/AndroidManifest.xml" \
++    --rename-manifest-package "${ANDROID_APP_ID:-io.github.rippelz.rustudio}" \
+     -A "$STAGE/assets" \
+     "$STAGE/res.zip"
+ 

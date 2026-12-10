@@ -1,0 +1,100 @@
+name: Rustudio custom APK
+
+# Builds rustudio at the pinned commit with rustudio-custom/patches applied.
+# Runs manually, or on a push to a claude/ branch that changes the custom build.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths:
+      - 'rustudio-custom/**'
+      - '.github/workflows/rustudio-custom-apk.yml'
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: 0
+  ANDROID_APP_ID: io.zeptoreal.rustudio.custom
+  SRC: ${{ github.workspace }}/../rustudio-src
+
+jobs:
+  build-arm64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Fetch pinned rustudio and apply patches
+        run: rustudio-custom/apply-patches.sh "$SRC"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ env.SRC }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK 35, build-tools 35 and NDK 27
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$SDK/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Use stable signing key if configured
+        env:
+          KS_B64: ${{ secrets.RUSTUDIO_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.RUSTUDIO_KEYSTORE_PASS }}
+          KS_ALIAS: ${{ secrets.RUSTUDIO_KEY_ALIAS }}
+        run: |
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ] && [ -n "$KS_ALIAS" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/rustudio.jks"
+            {
+              echo "ANDROID_KEYSTORE=$RUNNER_TEMP/rustudio.jks"
+              echo "ANDROID_KEYSTORE_PASS=$KS_PASS"
+              echo "ANDROID_KEY_PASS=$KS_PASS"
+              echo "ANDROID_KEY_ALIAS=$KS_ALIAS"
+            } >> "$GITHUB_ENV"
+            echo "Signing with the stable repository key."
+          else
+            echo "::warning::No RUSTUDIO_KEYSTORE_* secrets; using a throwaway debug key. Uninstall the previous build before installing this one."
+          fi
+
+      - name: Build arm64-v8a APK
+        working-directory: ${{ env.SRC }}
+        run: tools/android/build-apk.sh --arm64
+
+      - name: Verify APK
+        working-directory: ${{ env.SRC }}
+        run: |
+          APK=$(ls target/android/rustudio-*-arm64-v8a.apk | head -n 1)
+          BT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools/35.0.0"
+          "$BT/apksigner" verify --print-certs "$APK"
+          BADGING=$("$BT/aapt2" dump badging "$APK")
+          echo "$BADGING" | head -n 3
+          echo "$BADGING" | grep -q "package: name='$ANDROID_APP_ID'"
+          echo "$BADGING" | grep -q "application-label:'Rustudio Custom'"
+          unzip -l "$APK" | grep -q 'lib/arm64-v8a/librustudio_android.so'
+          unzip -l "$APK" | grep -q 'classes.dex'
+          unzip -l "$APK" | grep -q 'assets/resources/api-dump.json'
+          mkdir -p "$RUNNER_TEMP/out"
+          cp "$APK" "$RUNNER_TEMP/out/"
+          cd "$RUNNER_TEMP/out"
+          sha256sum *.apk > SHA256.txt
+          cat SHA256.txt
+          { echo "upstream $(git -C "$SRC" rev-parse HEAD)"; ls "$GITHUB_WORKSPACE"/rustudio-custom/patches; } > BUILD-INFO.txt
+          { echo '### Rustudio custom APK'; echo '```'; cat SHA256.txt BUILD-INFO.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: rustudio-custom-arm64-v8a
+          path: ${{ runner.temp }}/out/
+          retention-days: 14
