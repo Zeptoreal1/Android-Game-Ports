@@ -5,9 +5,18 @@ import os
 import platform
 import hashlib
 import base64
+import sys
+
+IS_ANDROID = hasattr(sys, "getandroidapilevel")
 
 
 def generate_machine_fingerprint():
+    if IS_ANDROID:
+        # Android: a random Fernet key kept in app-private storage, wrapped by
+        # an Android Keystore key (see RoBridge.fernetKey on the Java side).
+        from java import jclass
+        return str(jclass("io.rolauncher.android.RoBridge").fernetKey()).encode()
+
     os_info = platform.platform()
     node_name = platform.node()
     processor_info = platform.processor()
@@ -31,8 +40,9 @@ def decrypt_data(data: str) -> str:
 
 
 def get_database_path():
-    local_app_data = Path(os.getenv('LOCALAPPDATA'))
-    db_path = local_app_data / 'RoLauncher' / 'user_data.db'
+    # ROLAUNCHER_DATA_DIR is set by the Android host (app-private files dir).
+    data_root = os.getenv('ROLAUNCHER_DATA_DIR') or os.getenv('LOCALAPPDATA')
+    db_path = Path(data_root) / 'RoLauncher' / 'user_data.db'
     db_path.parent.mkdir(parents=True, exist_ok=True)
     return db_path
 

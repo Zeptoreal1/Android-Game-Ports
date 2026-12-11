@@ -31,7 +31,7 @@ export default function ShortcutModal(props: { data?: any; [key: string]: any })
       <Dialog.Portal>
         <Dialog.Overlay class="fixed inset-0 z-50 bg-black/50 data-expanded:animate-[overlay-in_0.4s_forwards] animate-[overlay-out_0.4s]" />
         <div class="fixed inset-0 z-50 flex items-center justify-center">
-          <Dialog.Content class="z-50 w-md outline-2 outline-white/5 rounded-3xl p-2 bg-neutral-900/80 shadow-2xl data-expanded:animate-[modal-in_0.2s_ease-out] animate-[modal-out_0.2s_ease-out] relative">
+          <Dialog.Content class="z-50 w-md max-md:w-[92vw] outline-2 outline-white/5 rounded-3xl p-2 bg-neutral-900/80 shadow-2xl data-expanded:animate-[modal-in_0.2s_ease-out] animate-[modal-out_0.2s_ease-out] relative">
             <p class="text-lg mb-2 text-center text-white/50 py-2">Create game shortcut for</p>
             <div class="flex flex-col max-h-100 overflow-y-auto gap-1">
               <For each={accounts()}>

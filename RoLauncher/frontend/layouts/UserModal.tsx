@@ -79,7 +79,7 @@ export default function UserModal(props: { data?: any; [key: string]: any }) {
       <Dialog.Portal>
         <Dialog.Overlay class="fixed inset-0 z-50 bg-black/50 data-expanded:animate-[overlay-in_0.4s_forwards] animate-[overlay-out_0.4s]" />
         <div class="fixed inset-0 z-50 grid place-items-center">
-          <Dialog.Content class="z-50 flex flex-col min-w-md p-4 bg-neutral-900/80 rounded-3xl shadow-[0_0_50px] shadow-black/50 outline-2 outline-white/5 data-expanded:animate-[modal-in_0.2s_ease-out] animate-[modal-out_0.2s_ease-out] relative">
+          <Dialog.Content class="z-50 flex flex-col min-w-md max-md:min-w-0 max-md:w-[92vw] p-4 bg-neutral-900/80 rounded-3xl shadow-[0_0_50px] shadow-black/50 outline-2 outline-white/5 data-expanded:animate-[modal-in_0.2s_ease-out] animate-[modal-out_0.2s_ease-out] relative">
             <div class="absolute top-0 left-0 w-full z-0">
               {/* <div class="bg-linear-0 from-neutral-900 from-30% to-transparent z-20 absolute inset-0 -bottom-10 rounded-3xl"></div> */}
               <LazyImage

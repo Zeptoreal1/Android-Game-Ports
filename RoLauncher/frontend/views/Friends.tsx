@@ -10,11 +10,11 @@ export default function Friends() {
     <div class="flex flex-col gap-6 relative z-10 flex-1">
       {/* friends content */}
 
-      <p class="ml-14 text-xl mt-25">Friends ({friends().length})</p>
+      <p class="ml-14 text-xl mt-25 max-md:ml-4 max-md:mt-18">Friends ({friends().length})</p>
       <div
-        class={`px-14 grid gap-2 mb-10 ${isLoading() ? "opacity-10 pointer-events-none" : ""}`}
+        class={`px-14 grid gap-2 mb-10 max-md:px-3 [--card-min:350px] max-md:[--card-min:260px] ${isLoading() ? "opacity-10 pointer-events-none" : ""}`}
         style={{
-          "grid-template-columns": "repeat(auto-fit, minmax(350px, 1fr))",
+          "grid-template-columns": "repeat(auto-fit, minmax(var(--card-min), 1fr))",
         }}>
         <For each={friends()}>{(friend) => <FriendCard friend={friend} />}</For>
       </div>

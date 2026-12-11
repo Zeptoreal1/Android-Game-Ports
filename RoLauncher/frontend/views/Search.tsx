@@ -79,15 +79,15 @@ const Search = () => {
     <div class="flex flex-col relative z-10 flex-1">
       {/* friends content */}
 
-      <p class="ml-14 text-xl mt-25 mb-5 text-white/50">
+      <p class="ml-14 text-xl mt-25 mb-5 text-white/50 max-md:ml-4 max-md:mt-18">
         User search for <span class="text-white">{searchQuery[0]()}</span>
       </p>
       <div
-        class={`px-14 grid gap-2 max-h-[390px] overflow-hidden ${
+        class={`px-14 grid gap-2 max-h-[390px] overflow-hidden max-md:px-3 [--card-min:350px] max-md:[--card-min:260px] ${
           isLoading() ? "opacity-10 pointer-events-none" : ""
         } ${expandUserResults() ? "max-h-max!" : ""}`}
         style={{
-          "grid-template-columns": "repeat(auto-fit, minmax(350px, 1fr))",
+          "grid-template-columns": "repeat(auto-fit, minmax(var(--card-min), 1fr))",
         }}>
         <Index each={userResults()}>{(user) => <FriendCard friend={user()} />}</Index>
         <For each={isLoading() ? [...Array(15)] : []}>{(user) => <FriendCard friend={user} />}</For>
@@ -103,14 +103,14 @@ const Search = () => {
         </div>
       </Show>
 
-      <p class="ml-14 text-xl my-5 text-white/50">
+      <p class="ml-14 text-xl my-5 text-white/50 max-md:ml-4">
         Game search for <span class="text-white">{searchQuery[0]()}</span>
       </p>
 
       <div
-        class={`grid gap-3 px-14 mb-10 ${isLoading() ? "opacity-10 pointer-events-none" : ""}`}
+        class={`grid gap-3 px-14 mb-10 max-md:px-4 [--card-min:250px] max-md:[--card-min:150px] ${isLoading() ? "opacity-10 pointer-events-none" : ""}`}
         style={{
-          "grid-template-columns": "repeat(auto-fit, minmax(250px, 1fr))",
+          "grid-template-columns": "repeat(auto-fit, minmax(var(--card-min), 1fr))",
         }}>
         <For each={gameResults().length === 0 ? [...Array(10)] : gameResults()}>
           {(game, i) => (

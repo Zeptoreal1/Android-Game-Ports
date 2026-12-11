@@ -44,19 +44,19 @@ function Home() {
       {/* main content */}
       <div class="flex flex-col gap-6 relative z-10 flex-1">
         {/* friends content */}
-        <div class="pt-20 flex flex-col gap-6 relative z-10">
-          <p class="ml-14 mt-5 -mb-5 text-xl">Friends</p>
+        <div class="pt-20 flex flex-col gap-6 relative z-10 max-md:pt-14 max-md:gap-4">
+          <p class="ml-14 mt-5 -mb-5 text-xl max-md:ml-4 max-md:text-lg">Friends</p>
           <div
             ref={playerCarouselRef}
             class="embla overflow-hidden mask-l-from-[calc(100%-60px)] mask-r-from-[calc(100%-60px)]">
             <div class="flex gap-3 py-2 items-center embla__container">
               <Index each={friends().length === 0 ? [...Array(15)] : friends().slice(0, 15)}>
                 {(friend,i) => (
-                  <div  class={`relative ${i === 0 ? "ml-14!" : ""} ${
-                      i === 14 ? "mr-14!" : ""
+                  <div  class={`relative ${i === 0 ? "ml-14! max-md:ml-4!" : ""} ${
+                      i === 14 ? "mr-14! max-md:mr-4!" : ""
                     } group embla__slide flex-[0_0_auto] max-w-full`}>
                     <Button
-                      class={`bg-white/10 rounded-2xl p-0 overflow-hidden size-30 shrink-0 group-hover:scale-105 group-hover:outline-white/50! ${
+                      class={`bg-white/10 rounded-2xl p-0 overflow-hidden size-30 max-md:size-20 shrink-0 group-hover:scale-105 group-hover:outline-white/50! ${
                         friend() ? "" : "animate-pulse"
                       }`}
                       onClick={() => {
@@ -92,10 +92,10 @@ function Home() {
                         />
                       </Show>
                     </Button>
-                    <p class="font-semibold text-center text-xs truncate h-5 w-30">
+                    <p class="font-semibold text-center text-xs truncate h-5 w-30 max-md:w-20">
                       {friend()?.displayName}
                     </p>
-                    <p class="text-center text-[10px] truncate w-30 h-4">
+                    <p class="text-center text-[10px] truncate w-30 h-4 max-md:w-20">
                       {friend()?.presence.type === "in_game" ? friend()?.presence.lastLocation : ""}
                       {friend()?.presence.type === "in_studio" ? "In Studio" : ""}
                     </p>
@@ -107,27 +107,27 @@ function Home() {
         </div>
         {/* continue */}
         <Show when={gameCont().length > 0}>
-          <div class="flex items-center gap-4 ml-14 h-80">
-            <p class="font-bold text-6xl text-nowrap z-20">
-              Jump <br /> back in!
-              <br />
+          <div class="flex items-center gap-4 ml-14 h-80 max-md:flex-col max-md:items-stretch max-md:ml-0 max-md:h-auto max-md:gap-0">
+            <p class="font-bold text-6xl text-nowrap z-20 max-md:text-3xl max-md:ml-4 max-md:mt-2">
+              Jump <br class="max-md:hidden" /> back in!
+              <br class="max-md:hidden" />
               <span class="text-sm font-normal block opacity-50">Continue where you left off</span>
             </p>
             <div
               ref={continueCarouselRef}
-              class="embla overflow-hidden  -ml-50 mask-l-from-[calc(100%-20vw)] mask-r-from-[calc(100%-40vw)] flex-1 h-full">
-              <div class="flex gap-3 p-10 embla__container items-center">
+              class="embla overflow-hidden  -ml-50 mask-l-from-[calc(100%-20vw)] mask-r-from-[calc(100%-40vw)] flex-1 h-full max-md:ml-0 max-md:mask-none">
+              <div class="flex gap-3 p-10 embla__container items-center max-md:p-4 max-md:px-0">
                 <For each={gameCont().length === 0 ? [...Array(10)] : gameCont()}>
                   {(game, i) => (
                     <GameCard
-                      class={`shrink-0 flex-[0_0_auto] w-80 embla__slide transition-[scale,margin,outline] duration-500 ease-out
+                      class={`shrink-0 flex-[0_0_auto] w-80 max-md:w-[72vw] embla__slide transition-[scale,margin,outline] duration-500 ease-out
                       ${
                         selectedSnapContinue() === i()
-                          ? "scale-120 mx-10 [&>button]:outline-white/50"
+                          ? "scale-120 mx-10 max-md:scale-105 max-md:mx-3 [&>button]:outline-white/50"
                           : ""
                       }
-                      ${i() === 0 ? "ml-54!" : ""} 
-                      ${i() === gameCont().length - 1 ? "mr-[30%]" : ""}
+                      ${i() === 0 ? "ml-54! max-md:ml-6!" : ""} 
+                      ${i() === gameCont().length - 1 ? "mr-[30%] max-md:mr-[14vw]" : ""}
                       `}
                       game={game}
                     />
@@ -139,11 +139,11 @@ function Home() {
         </Show>
         {/* fav */}
         <Show when={gameFav().length > 0}>
-          <p class="ml-14 mt-5 -mb-2 text-xl opacity-50">Favorites</p>
+          <p class="ml-14 mt-5 -mb-2 text-xl opacity-50 max-md:ml-4 max-md:mt-0 max-md:text-lg">Favorites</p>
           <div
-            class="grid gap-3 px-14 mb-10"
+            class="grid gap-3 px-14 mb-10 max-md:px-4 max-md:mb-4 [--card-min:250px] max-md:[--card-min:150px]"
             style={{
-              "grid-template-columns": "repeat(auto-fit, minmax(250px, 1fr))",
+              "grid-template-columns": "repeat(auto-fit, minmax(var(--card-min), 1fr))",
             }}>
             <For each={gameFav().length === 0 ? [...Array(6)] : gameFav()}>
               {(game) => <GameCard game={game} />}
@@ -152,12 +152,12 @@ function Home() {
         </Show>
 
         {/* fyp */}
-        <p class="ml-14 mt-5 -mb-2 text-xl opacity-50">For you</p>
+        <p class="ml-14 mt-5 -mb-2 text-xl opacity-50 max-md:ml-4 max-md:mt-0 max-md:text-lg">For you</p>
 
         <div
-          class="grid gap-3 px-14 mb-10"
+          class="grid gap-3 px-14 mb-10 max-md:px-4 [--card-min:250px] max-md:[--card-min:150px]"
           style={{
-            "grid-template-columns": "repeat(auto-fit, minmax(250px, 1fr))",
+            "grid-template-columns": "repeat(auto-fit, minmax(var(--card-min), 1fr))",
           }}>
           <For each={gameRecs().length === 0 ? [...Array(50)] : gameRecs()}>
             {(game) => <GameCard game={game} />}

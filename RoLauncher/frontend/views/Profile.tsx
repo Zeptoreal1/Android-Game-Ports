@@ -258,14 +258,14 @@ export default function Profile() {
     <div class="flex flex-col gap-6 relative z-10 flex-1">
       {/* Background Banner */}
       <div class="h-80 absolute mask-b-to-90% w-full bg-linear-to-t from-black/80 to-transparent z-0 opacity-50"></div>
-      <div class="pt-45 pb-10 px-8 flex flex-col gap-2 relative z-10 max-w-6xl mx-auto w-full">
+      <div class="pt-45 pb-10 px-8 flex flex-col gap-2 relative z-10 max-w-6xl mx-auto w-full max-md:pt-24 max-md:px-4">
         <AvatarRenderer
           userId={user()!.id}
-          class="w-full h-150 z-0 absolute flex left-full -translate-x-2/3 top-0 [&>canvas]:mask-radial-at-center [&>canvas]:mask-radial-to-90% [&>canvas]:mask-x-from-90% [&>canvas]:mask-b-from-90%"
+          class="w-full h-150 max-md:h-90 max-md:left-1/2 max-md:-translate-x-1/4 z-0 absolute flex left-full -translate-x-2/3 top-0 [&>canvas]:mask-radial-at-center [&>canvas]:mask-radial-to-90% [&>canvas]:mask-x-from-90% [&>canvas]:mask-b-from-90%"
         />
         {/* Header */}
-        <div class="flex gap-8">
-          <div class="relative w-40 h-40">
+        <div class="flex gap-8 max-md:flex-col max-md:gap-3">
+          <div class="relative w-40 h-40 max-md:w-24 max-md:h-24">
             <Show when={user()?.id}>
               <LazyImage
                 src={user()?.image}
@@ -274,8 +274,8 @@ export default function Profile() {
             </Show>
           </div>
           <div class="flex flex-col w-fit z-10">
-            <p class="text-4xl font-bold text-pretty">{user()?.displayName || "Loading..."}</p>
-            <p class="text-xl">
+            <p class="text-4xl font-bold text-pretty max-md:text-2xl">{user()?.displayName || "Loading..."}</p>
+            <p class="text-xl max-md:text-base max-md:flex max-md:flex-wrap max-md:gap-y-1">
               <span class="opacity-50">@{user()?.name || "..."}</span>
               <Show when={user()?.presence?.type === "in_game" && user()?.presence?.place}>
                 <span class="text-sm text-white/80 drop-shadow drop-shadow-black/20 inline-flex items-center ml-2 bg-blue-500/40 px-2 py-0.5 rounded-full border border-blue-500/50">
@@ -296,10 +296,10 @@ export default function Profile() {
                 </span>
               </Show>
             </p>
-            <div class="flex gap-2 mt-auto">
+            <div class="flex gap-2 mt-auto max-md:mt-3">
               <Show when={user()?.presence?.type === "in_game" && user()?.presence?.place}>
                 <Button
-                  class="w-fit bg-blue-500/80 text-xl py-4 px-10 h-15 hover:bg-blue-500"
+                  class="w-fit bg-blue-500/80 text-xl py-4 px-10 h-15 max-md:text-base max-md:px-6 max-md:h-12 hover:bg-blue-500"
                   onClick={handleJoin}>
                   Join Game
                 </Button>
@@ -312,7 +312,7 @@ export default function Profile() {
                   user()?.id !== currentUser()?.id
                 }>
                 <Button
-                  class="w-fit bg-white/10 text-xl py-4 px-10 h-15 hover:bg-white/20"
+                  class="w-fit bg-white/10 text-xl py-4 px-10 h-15 max-md:text-base max-md:px-6 max-md:h-12 hover:bg-white/20"
                   onClick={handleAddFriend}>
                   {user()?.friendStatus === "NotFriends"
                     ? "Add Friend"
@@ -372,32 +372,32 @@ export default function Profile() {
         </div>
 
         {/* Stats / Counts */}
-        <div class="flex gap-2 flex-wrap w-1/2 mt-4">
-          {/* <div class="p-4 px-6 bg-white/10 rounded-3xl flex-1 text-center min-w-[120px]">
+        <div class="flex gap-2 flex-wrap w-1/2 mt-4 max-md:w-full">
+          {/* <div class="p-4 px-6 bg-white/10 rounded-3xl flex-1 text-center min-w-[120px] max-md:min-w-[80px] max-md:px-3">
             <p class="text-xs opacity-50">Creations</p>
             <p class="text-lg font-semibold">{creations().length}</p>
           </div> */}
-          <div class="p-4 px-6 bg-white/10 rounded-3xl flex-1 text-center min-w-[120px]">
+          <div class="p-4 px-6 bg-white/10 rounded-3xl flex-1 text-center min-w-[120px] max-md:min-w-[80px] max-md:px-3">
             <p class="text-xs opacity-50">Friends</p>
             <p class="text-lg font-semibold">{NumberFmt.FormatNumber(counts().friendCount)}</p>
           </div>
-          <div class="p-4 px-6 bg-white/10 rounded-3xl flex-1 text-center min-w-[120px]">
+          <div class="p-4 px-6 bg-white/10 rounded-3xl flex-1 text-center min-w-[120px] max-md:min-w-[80px] max-md:px-3">
             <p class="text-xs opacity-50">Followers</p>
             <p class="text-lg font-semibold">{NumberFmt.FormatNumber(counts().followersCount)}</p>
           </div>
-          <div class="p-4 px-6 bg-white/10 rounded-3xl flex-1 text-center min-w-[120px]">
+          <div class="p-4 px-6 bg-white/10 rounded-3xl flex-1 text-center min-w-[120px] max-md:min-w-[80px] max-md:px-3">
             <p class="text-xs opacity-50">Following</p>
             <p class="text-lg font-semibold">{NumberFmt.FormatNumber(counts().followingCount)}</p>
           </div>
-          {/* <div class="p-4 px-6 bg-white/10 rounded-3xl flex-1 text-center min-w-[120px]">
+          {/* <div class="p-4 px-6 bg-white/10 rounded-3xl flex-1 text-center min-w-[120px] max-md:min-w-[80px] max-md:px-3">
             <p class="text-xs opacity-50">Favorites</p>
             <p class="text-lg font-semibold">{favorites().length}</p>
           </div>
-          <div class="p-4 px-6 bg-white/10 rounded-3xl flex-1 text-center min-w-[120px]">
+          <div class="p-4 px-6 bg-white/10 rounded-3xl flex-1 text-center min-w-[120px] max-md:min-w-[80px] max-md:px-3">
             <p class="text-xs opacity-50">Groups</p>
             <p class="text-lg font-semibold">{groups().length}</p>
           </div>
-          <div class="p-4 px-6 bg-white/10 rounded-3xl flex-1 text-center min-w-[120px]">
+          <div class="p-4 px-6 bg-white/10 rounded-3xl flex-1 text-center min-w-[120px] max-md:min-w-[80px] max-md:px-3">
             <p class="text-xs opacity-50">Badges</p>
             <p class="text-lg font-semibold">{badges().length}</p>
           </div> */}

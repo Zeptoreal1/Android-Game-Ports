@@ -141,6 +141,8 @@ function LoginOrHome() {
   );
 }
 
+(window as any).rolauncherBack = () => NavStore.back();
+
 function App() {
   return (
     <main class="w-screen h-screen overflow-hidden">

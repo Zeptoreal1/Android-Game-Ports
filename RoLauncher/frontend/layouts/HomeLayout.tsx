@@ -15,24 +15,24 @@ export default function HomeLayout({ children }: { children: JSX.Element }) {
   return (
     <div class="h-screen bg-cover bg-center bg-no-repeat relative flex flex-col">
       <Show when={isDataAvailable()}>
-        <div class="fixed h-30 w-full py-10 px-15 z-50 flex justify-between items-center -left-3">
-          <div class="flex gap-4">
+        <div class="fixed h-30 w-full py-10 px-15 z-50 flex justify-between items-center -left-3 max-md:left-0 max-md:h-16 max-md:py-2 max-md:px-3 max-md:bg-gradient-to-b max-md:from-neutral-900/90 max-md:to-transparent">
+          <div class="flex gap-4 max-md:gap-1">
             <Button
-              class={getTab() === "Home" ? "bg-white/10" : ""}
+              class={`max-md:px-4 ${getTab() === "Home" ? "bg-white/10" : ""}`}
               onClick={() => {
                 goTo("Home");
               }}>
               Home
             </Button>
             <Button
-              class={getTab() === "Friends" ? "bg-white/10" : ""}
+              class={`max-md:px-4 ${getTab() === "Friends" ? "bg-white/10" : ""}`}
               onClick={() => {
                 goTo("Friends");
               }}>
               Friends
             </Button>
           </div>
-          <div class="flex gap-4">
+          <div class="flex gap-4 max-md:gap-1">
             <SearchModal class="outline-0">
               <Button class="px-2">
                 <SearchIcon />
@@ -45,8 +45,8 @@ export default function HomeLayout({ children }: { children: JSX.Element }) {
               <SettingsIcon />
             </Button> */}
             <AccountsModal class="outline-0">
-              <Button class="flex gap-2 items-center pr-3 py-1">
-                <p>{getUser().displayName}</p>
+              <Button class="flex gap-2 items-center pr-3 py-1 max-md:px-1.5">
+                <p class="max-md:hidden">{getUser().displayName}</p>
                 <img
                   src={getUser().imageUrl !== "" ? getUser().imageUrl : "error.svg"}
                   alt="Profile"

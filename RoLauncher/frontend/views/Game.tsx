@@ -292,32 +292,32 @@ export default function Game() {
       {/* game content */}
       <LazyImage
         src={ChangeResolution(gameData?.thumbnailUrl[0]!, 768, 432) || ""}
-        class="h-120 absolute mask-b-to-90%"
+        class="h-120 absolute mask-b-to-90% max-md:h-64"
       />
-      <div class="pt-60 pb-10 px-8 flex flex-col gap-6 relative z-10 max-w-6xl mx-auto w-full">
-        <div class="flex gap-8">
+      <div class="pt-60 pb-10 px-8 flex flex-col gap-6 relative z-10 max-w-6xl mx-auto w-full max-md:pt-36 max-md:px-4 max-md:gap-4">
+        <div class="flex gap-8 max-md:flex-col max-md:gap-4">
           <LazyImage
             src={gameData?.iconUrl || ""}
-            class="w-50 aspect-square object-contain bg-white/10 rounded-2xl outline-2 outline-white/30"
+            class="w-50 max-md:w-28 aspect-square object-contain bg-white/10 rounded-2xl outline-2 outline-white/30"
           />
           <div class="flex flex-col">
-            <p class="text-4xl font-bold text-pretty">{gameData?.name || "Unknown"}</p>
+            <p class="text-4xl font-bold text-pretty max-md:text-2xl">{gameData?.name || "Unknown"}</p>
             <p class="text-lg opacity-50">By {gameData?.creator.name || "Unknown"}</p>
-            <div class="flex-1 flex gap-2 min-w-lg place-items-end">
+            <div class="flex-1 flex gap-2 min-w-lg place-items-end max-md:min-w-0 max-md:mt-3">
               <Button
                 onClick={() => handleJoin({})}
                 disabled={
                   !gameData?.playability.isPlayable &&
                   gameData?.playability.playabilityStatus !== "PurchaseRequired"
                 }
-                class="bg-blue-500/80 text-xl py-4 px-30 h-15 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed">
+                class="bg-blue-500/80 text-xl py-4 px-30 h-15 max-md:px-0 max-md:flex-1 max-md:h-13 hover:bg-blue-500 disabled:opacity-50 disabled:cursor-not-allowed">
                 {gameData?.playability.playabilityStatus === "PurchaseRequired"
                   ? gameData?.price
                   : "Play"}
               </Button>
               <Button
                 onClick={handleFavorite}
-                class="bg-white/10 w-15 h-15 flex items-center justify-center">
+                class="bg-white/10 w-15 h-15 max-md:w-13 max-md:h-13 max-md:px-0 flex items-center justify-center">
                 <FavoriteIcon
                   class={`${
                     isFavorited() ? "" : "*:fill-none"
@@ -327,7 +327,7 @@ export default function Game() {
               <Button
                 onClick={handleVote}
                 disabled={!canVote()}
-                class="bg-white/10 w-15 h-15 flex items-center justify-center  disabled:opacity-50 disabled:cursor-not-allowed">
+                class="bg-white/10 w-15 h-15 max-md:w-13 max-md:h-13 max-md:px-0 flex items-center justify-center  disabled:opacity-50 disabled:cursor-not-allowed">
                 <LikeIcon
                   class={`${
                     isVoted() ? "" : "*:fill-none"
@@ -335,7 +335,7 @@ export default function Game() {
                 />
               </Button>
               <ShortcutModal data={gameData}>
-                <Button class="bg-white/10 w-15 h-15 flex items-center justify-center">
+                <Button class="bg-white/10 w-15 h-15 max-md:w-13 max-md:h-13 max-md:px-0 flex items-center justify-center">
                   <ShortcutIcon />
                 </Button>
               </ShortcutModal>
@@ -343,7 +343,7 @@ export default function Game() {
           </div>
         </div>
 
-        <div class="flex gap-2">
+        <div class="flex gap-2 max-md:grid max-md:grid-cols-2">
           <div class="p-4 px-6 bg-white/10 rounded-2xl flex-1">
             <p class="text-xs opacity-50">Visits</p>
             <p class="text-lg font-semibold">{NumberFmt.FormatNumber(gameData?.visits || 0)}</p>
@@ -387,9 +387,9 @@ export default function Game() {
           {gameData?.description || "No description available."}
         </p>
 
-        <div class="flex justify-between items-center">
+        <div class="flex justify-between items-center max-md:flex-col max-md:items-start max-md:gap-2">
           <p class="text-2xl opacity-50">Servers</p>
-          <div class="flex gap-1 justify-center">
+          <div class="flex gap-1 justify-center max-md:flex-wrap max-md:justify-start">
             <button
               onClick={handlePreviousPage}
               disabled={currentPage() === 1}
@@ -461,7 +461,7 @@ export default function Game() {
               </p>
             </div>
           </Show>
-          <div class={`grid grid-cols-4 gap-2 h-fit ${isLoading() ? "opacity-30" : ""}`}>
+          <div class={`grid grid-cols-4 max-md:grid-cols-2 gap-2 h-fit ${isLoading() ? "opacity-30" : ""}`}>
             <Show when={serverTab() === "Public"}>
               <For each={paginatedPublicServers()}>
                 {(server: Server, index) => (

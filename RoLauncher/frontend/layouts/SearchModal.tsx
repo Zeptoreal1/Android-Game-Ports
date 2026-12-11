@@ -75,9 +75,9 @@ export default function SearchModal(props: any) {
       <Dialog.Trigger {...props} />
       <Dialog.Portal>
         <Dialog.Overlay class="fixed inset-0 z-50  bg-black/50 data-expanded:animate-[overlay-in_0.4s_forwards] animate-[overlay-out_0.4s]" />
-        <div class="fixed inset-0 z-50 flex flex-col items-center pt-30">
+        <div class="fixed inset-0 z-50 flex flex-col items-center pt-30 max-md:pt-16">
           <Dialog.Content class="z-50 flex flex-col items-center data-expanded:animate-[modal-in_0.2s_ease-out] animate-[modal-out_0.2s_ease-out]">
-            <div class="flex items-center w-md p-4 bg-neutral-900/80 rounded-full shadow-[0_0_50px] shadow-black/50 outline-2 outline-white/5 relative animate-border-search overflow-hidden">
+            <div class="flex items-center w-md max-md:w-[92vw] p-4 bg-neutral-900/80 rounded-full shadow-[0_0_50px] shadow-black/50 outline-2 outline-white/5 relative animate-border-search overflow-hidden">
               <SearchIcon class="opacity-30 -mt-0.5" />
               <input
                 ref={inputRef}
@@ -89,7 +89,7 @@ export default function SearchModal(props: any) {
               />
             </div>
             <Show when={searchResults().length > 0}>
-              <div class="flex flex-col w-lg items-center bg-neutral-900/80 rounded-3xl shadow-[0_0_50px] shadow-black/50 outline-2 outline-white/5 overflow-hidden p-2 mt-4">
+              <div class="flex flex-col w-lg max-md:w-[92vw] items-center bg-neutral-900/80 rounded-3xl shadow-[0_0_50px] shadow-black/50 outline-2 outline-white/5 overflow-hidden p-2 mt-4">
                 <For each={searchResults().slice(0, 5)}>
                   {(result, i) => (
                     <button

@@ -1,18 +1,44 @@
 from io import BytesIO
 import time
-from PIL import Image
 import urllib.parse
 import uuid
 import os
-import psutil
+import sys
 from typing import Literal
 
 import trio
 import api
 import mapping.auth
-import webview
-import winshell
 from pathlib import Path
+
+IS_ANDROID = hasattr(sys, "getandroidapilevel")
+
+if IS_ANDROID:
+    from java import jclass
+    RoBridge = jclass("io.rolauncher.android.RoBridge")
+else:
+    import psutil
+    import webview
+    import winshell
+    from PIL import Image
+
+
+def android_deep_link(place_id=None, follow_user_id=None, job_id=None, private_id=None):
+    """Roblox mobile app deep link for the same join requests the desktop
+    PlaceLauncher URL makes. The Android Roblox app joins with whatever
+    account is signed in to it; it cannot take a launcher auth ticket."""
+    params = []
+    if follow_user_id:
+        params.append(f"userId={follow_user_id}")
+    else:
+        if not place_id:
+            return None
+        params.append(f"placeId={place_id}")
+        if job_id:
+            params.append(f"gameInstanceId={urllib.parse.quote(str(job_id))}")
+        elif private_id:
+            params.append(f"accessCode={urllib.parse.quote(str(private_id))}")
+    return "roblox://experiences/start?" + "&".join(params)
 
 
 class Utility:
@@ -24,6 +50,16 @@ class Utility:
         """
         Generates a Roblox URI for launching the Roblox Player or Studio.
         """
+        if IS_ANDROID:
+            if launch_mode != "Play":
+                raise ValueError("Only Play is supported on Android")
+            uri = android_deep_link(place_id, follow_user_id, job_id, private_id)
+            if uri is None:
+                print("Insufficient parameters for 'Play' mode")
+                return False
+            print("Roblox deep link:", uri, flush=True)
+            return bool(RoBridge.launchRoblox(uri))
+
         timestamp = str(int(time.time() * 1000))  # time in milliseconds
         base_uri = "roblox-player:1"
         attempt_id = str(uuid.uuid4())
@@ -115,6 +151,11 @@ class Utility:
         raise ValueError("Invalid parameters for CreateRobloxURI")
 
     def launch_roblox_with_id(self, launch_mode: Literal["Play", "Edit"], account_id: int, place_id: int = None, follow_user_id: int = None, job_id: str = None, private_id: str = None) -> str:
+        if IS_ANDROID:
+            # No ticket on Android: the Roblox app uses its own sign-in.
+            return self.launch_roblox(launch_mode=launch_mode, place_id=place_id,
+                                      follow_user_id=follow_user_id, job_id=job_id,
+                                      private_id=private_id)
         account = self.auth_client.get_account(account_id)
         ticket = self.auth_client.get_authentication_ticket_from_token(
             account['cookie'])
@@ -130,6 +171,19 @@ class Utility:
     def create_shortcut(self, game_name: str, place_id: int, account_name: str, account_id: int, image_url: str):
         print(
             f"Creating shortcut for account ID {account_id} with place ID {place_id}...,{image_url}")
+
+        if IS_ANDROID:
+            async def pin():
+                icon = None
+                try:
+                    response = await self.client.requests.get(url=image_url)
+                    response.raise_for_status()
+                    icon = response.content
+                except Exception as e:
+                    print(f"Shortcut icon download failed: {e}", flush=True)
+                return bool(RoBridge.pinShortcut(
+                    f"{game_name} - {account_name}", int(place_id), int(account_id), icon))
+            return trio.run(pin)
 
         async def create():
             icon_sizes = [(16, 16), (32, 32), (48, 48), (64, 64), (128, 128)]
