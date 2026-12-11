@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="history" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/games_shortcut_short">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="dev.androidgameports.stud"
+            android:targetClass="dev.androidgameports.stud.HistoryActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="settings" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/settings_shortcut_short">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="dev.androidgameports.stud"
+            android:targetClass="dev.androidgameports.stud.SettingsActivity" />
+    </shortcut>
+</shortcuts>

@@ -4,7 +4,7 @@
 
 Unofficial Android ports, signed test APKs, and honest notes on what actually runs. This repository is private. Sign into the GitHub account with access before opening downloads.
 
-[**Current Impostor V4 test**](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47707020668) · [**GitHub Releases**](https://github.com/Zeptoreal1/Android-Game-Ports/releases) · [**Phone install help**](docs/install.md) · [**Build and test guide**](docs/build-and-test.md) · [**Project handoff**](project-memory/HANDOFF.md) · [**RoLauncher for Android**](RoLauncher/README.md)
+[**Current Impostor V4 test**](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47707020668) · [**GitHub Releases**](https://github.com/Zeptoreal1/Android-Game-Ports/releases) · [**Phone install help**](docs/install.md) · [**Build and test guide**](docs/build-and-test.md) · [**Project handoff**](project-memory/HANDOFF.md) · [**Stud for Android**](Stud/android/README.md)
 
 ## Current project: VS Impostor V4
 
@@ -37,26 +37,27 @@ This port is based on the original 2023 **VS Impostor V4**, not Impostor Legacy 
 - Improve navigation without redesigning menus: reuse the game’s X, support Android Back, and make Credits swipe without opening links accidentally.
 - Once the full port is ready, add the buildable Android source under **`Impostor V4 Source/`** along with setup, build, and asset instructions. For now, the repository has build scripts and patch files, not a complete source checkout.
 
-## RoLauncher for Android (mobile fork)
+## Stud for Android (Roblox launcher)
 
-[RoLauncher](RoLauncher/README.md) is a fork of [miukyo/rolauncher](https://github.com/miukyo/rolauncher), a custom Roblox launcher with account switching. The Android port keeps the original Solid UI and Python backend: the UI runs in a WebView and the backend under Chaquopy. On phones the layout reflows to one column, and you get pinned home-screen shortcuts and Android Back. Games open in the official Roblox app.
+[Stud for Android](Stud/android/README.md) is an unofficial port of [Stud](https://github.com/CatPieLeaf/Stud) by CatPieLeaf, an actively updated open-source Roblox launcher for Linux. It replaces the earlier RoLauncher port, which upstream hasn't updated in a long time. You can still find RoLauncher in this repo's git history up to commit `498e860`.
 
-![RoLauncher desktop vs Android phone](RoLauncher/docs/mobile/comparison.png)
+| Welcome | History | Settings |
+| :---: | :---: | :---: |
+| ![Stud welcome page on Android](Stud/android/docs/screenshots/welcome.png) | ![History](Stud/android/docs/screenshots/history.png) | ![Settings](Stud/android/docs/screenshots/settings.png) |
+
+On Android, Stud keeps its own look, welcome page, history with server rejoin, `roblox:` link handling, home-screen game shortcuts, themes and translations. **Roblox Player** opens the official Roblox app, which handles sign-in, the game itself and updates, so Stud has no separate login. Desktop features that need Roblox's private files or a desktop OS aren't available, and the [port README](Stud/android/README.md#what-came-over-from-desktop-stud) lists each one with the reason.
 
 | Check | Result |
 | :--- | :--- |
-| Debug and release APKs (`io.rolauncher.android`, 0.0.3-android) | Build locally with Gradle and Chaquopy |
-| Android Python path (imports, Keystore-style Fernet, DB, deep links, cookie parsing) | Passes on Linux with a stubbed Java bridge |
-| Desktop layout unchanged | Element geometry matches the upstream build at 1919×1003 |
-| Phone layout | Rendered at Pixel 7 size with placeholder data (comparison above) |
-| Emulator run, real login, joining a game | **Not verified yet.** See [RoLauncher limitations](RoLauncher/README.md#%EF%B8%8F-android-limitations-read-these) |
-
-The game always runs with the account signed in to the Roblox app. RoLauncher's account switcher changes what you browse, not who joins.
+| Debug and release APKs (`dev.androidgameports.stud`, 2.1.0-android.1, about 0.6 MB) | Build locally with Gradle |
+| Link parsing and Stud's history format | 16 unit tests pass, including live Roblox API lookups |
+| App on an Android 14 emulator | Screenshots above, from the debug APK |
+| Joining a game on a real phone through the Roblox app | **Not verified yet.** No phone with the Roblox app was available |
 
 ## Credits
 
 - [VS Impostor V4](https://github.com/Clowfoe/IMPOSTOR-UPDATE) by the original Impostor team, artists, musicians, and contributors.
 - [Friday Night Funkin’ and V-Slice](https://github.com/FunkinCrew/Funkin) by The Funkin’ Crew and contributors.
-- [RoLauncher](https://github.com/miukyo/rolauncher) by miukyo (MIT); its `backend/api` is adapted from [ro.py](https://github.com/ro-py/ro.py). RoLauncher is not affiliated with Roblox Corporation.
+- [Stud](https://github.com/CatPieLeaf/Stud) by CatPieLeaf (AGPL-3.0-or-later, with one additional permission). The Android port is unofficial. Stud is not affiliated with Roblox Corporation, and Roblox is a trademark of Roblox Corporation.
 
 These are unofficial private builds. Keep the APKs within their intended audience and follow each upstream project’s code and asset terms.

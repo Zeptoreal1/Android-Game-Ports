@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Stud" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/stud_window</item>
+        <item name="android:colorBackground">@color/stud_window</item>
+        <item name="android:colorAccent">@color/stud_accent</item>
+        <item name="android:colorPrimary">@color/stud_bar</item>
+        <item name="android:statusBarColor">@color/stud_bar</item>
+        <item name="android:navigationBarColor">@color/stud_window</item>
+        <item name="android:textColorPrimary">@color/stud_text</item>
+        <item name="android:alertDialogTheme">@style/Stud.Dialog</item>
+    </style>
+    <style name="Stud.Dialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">@color/stud_accent</item>
+        <item name="android:colorBackground">@color/stud_card</item>
+    </style>
+    <style name="Stud.Link" parent="Stud" />
+</resources>

@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Strings marked stud="…" are Stud's own (ui/src); tools/import-translations.py takes
+     their translations from ui/i18n. The rest are the Android port's. -->
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="app_name" translatable="false">Stud</string>
+    <string name="by">By %1$s</string>
+    <string name="version">Version %1$s</string>
+    <string name="release_notes">Release notes</string>
+    <string name="roblox_player">Roblox Player</string>
+    <string name="roblox_studio">Roblox Studio</string>
+    <string name="settings">Settings</string>
+    <string name="history">History</string>
+    <string name="general">General</string>
+    <string name="themes">Themes</string>
+    <string name="roblox">Roblox</string>
+    <string name="about">About</string>
+    <string name="language">Language</string>
+    <string name="system_language">System language</string>
+    <string name="player_directly">Open Roblox Player directly, without the welcome page</string>
+    <string name="track_games">Track games</string>
+    <string name="track_servers">Track servers</string>
+    <string name="join">Join</string>
+    <string name="rejoin_server">Rejoin server</string>
+    <string name="server_n">Server %1$s</string>
+    <string name="clear_history">Clear history</string>
+    <string name="accent">Accent</string>
+    <string name="grid">Grid</string>
+    <string name="corner_radius">Corner radius</string>
+    <string name="studs_data">Stud\'s data</string>
+    <string name="clear">Clear</string>
+    <string name="studs_data_cleared">Stud\'s data is cleared.</string>
+    <string name="credits">Credits</string>
+    <string name="licence">Licence</string>
+    <string name="disclaimers">Disclaimers</string>
+    <string name="changelog">Changelog</string>
+    <string name="licence_text">Stud is free software under the GNU Affero General Public License, version 3 or later, with one additional permission for the Roblox client it runs. It comes with no warranty.</string>
+    <string name="credit_theme">Inspiration for Stud\'s theme.</string>
+    <string name="credit_archivo">Stud\'s typeface. OFL-1.1</string>
+    <string name="credit_mono">The title bars\' typeface. OFL-1.1</string>
+    <string name="credit_logo_font">The typeface in Stud\'s logo, by ripoof.</string>
+    <string name="credit_icons">The GitHub and Discord logos. CC0-1.0</string>
+
+    <!-- The Android port's own -->
+    <string name="back">Back</string>
+    <string name="android_port">Android port</string>
+    <string name="unofficial_port">Unofficial Android port of Stud %1$s. Not made or supported by CatPieLeaf.</string>
+    <string name="studio_not_on_android">Roblox Studio has no Android version, so it opens only on a computer.</string>
+    <string name="roblox_missing">The Roblox app isn\'t installed. Opening Google Play so you can install it.</string>
+    <string name="roblox_off">The Roblox app is turned off. Turn it on in Android\'s app settings.</string>
+    <string name="join_box_hint">Place ID, universe ID or Roblox link</string>
+    <string name="join_box_title">Join a game</string>
+    <string name="join_box_help">Paste a game page, a private server invite, a share link or a roblox:// link. Share a link from any app to Stud to do the same.</string>
+    <string name="looking_up">Looking up %1$s…</string>
+    <string name="opening_roblox">Opening Roblox…</string>
+    <string name="not_a_game">Roblox has no place or universe %1$s.</string>
+    <string name="not_a_link">That isn\'t a Roblox link or ID.</string>
+    <string name="offline_lookup">Couldn\'t reach Roblox to look up %1$s: %2$s</string>
+    <string name="no_history">Nothing here yet. Games you open through Stud appear here, with the servers you joined from a link.</string>
+    <string name="history_off">Game history is off. Turn on Track games in Settings → History.</string>
+    <string name="place_n">Place %1$s</string>
+    <string name="last_played">Last played %1$s</string>
+    <string name="playing_now">%1$s playing now</string>
+    <string name="add_shortcut">Add to home screen</string>
+    <string name="remove">Remove</string>
+    <string name="shortcut_unsupported">Your home screen doesn\'t take pinned shortcuts.</string>
+    <string name="clear_history_question">Forget every game and server here?</string>
+    <string name="cancel">Cancel</string>
+    <string name="track_games_android">Keeps each game you open through Stud.</string>
+    <string name="track_servers_android">Keeps each server you join from a link, so you can rejoin it.</string>
+    <string name="studs_data_android">History, settings and cached icons.</string>
+    <string name="roblox_installed">Installed, version %1$s</string>
+    <string name="roblox_not_installed">Not installed</string>
+    <string name="roblox_app">Roblox app</string>
+    <string name="roblox_app_about">Stud opens games in the official Roblox app, which signs you in, downloads updates, and plays the game.</string>
+    <string name="open_roblox">Open Roblox</string>
+    <string name="google_play">Google Play</string>
+    <string name="app_info">App info</string>
+    <string name="roblox_account">Which account plays</string>
+    <string name="roblox_account_about">The one signed in to the Roblox app. Stud has no sign-in of its own on Android, so there\'s nothing to log in to here.</string>
+    <string name="accent_default">Stud</string>
+    <string name="not_on_android">Not on Android</string>
+    <string name="not_on_android_intro">Desktop Stud runs Roblox\'s macOS client itself and works with its files. On Android the official Roblox app runs the game and keeps its files private, so these parts of Stud can\'t work here:</string>
+    <string name="not_on_android_list">• Graphics, upscaling and frame generation: the Roblox app draws its own frames.\n• FastFlags, Customize and Roblox\'s settings: the Roblox app\'s files can\'t be reached without root.\n• Time played and server regions in History: they come from the client\'s logs, which the Roblox app keeps private.\n• Roblox Studio, Discord Rich Presence, GameMode, MangoHud and the system tray: none exist on Android.</string>
+    <string name="port_credit">Android port: Stud\'s look, history format and translations, with games handed to the official Roblox app.</string>
+    <string name="source_code">Source code</string>
+    <string name="upstream">Stud on GitHub</string>
+    <string name="seconds_ago">just now</string>
+    <string name="games_shortcut_short">History</string>
+    <string name="settings_shortcut_short">Settings</string>
+
+    <!-- Shown in rotation on the welcome page (ui/src/chooser.cpp kQuotes) -->
+    <string-array name="quotes">
+        <item>Also known as \"Roblox opener\"!</item>
+        <item>Not a virus, I swear!</item>
+        <item>Oof!</item>
+        <item>Powered by Studs. Obviously ;)</item>
+        <item>It works on my machine!</item>
+        <item>## ##### ## ## #######!</item>
+        <item>This message has been rephrased.</item>
+        <item>Hello World!</item>
+        <item>Built stud by stud!</item>
+        <item>Now with 50% more studs!</item>
+        <item>Error 404: Roblox not found.</item>
+        <item>Did you know Xenia?</item>
+        <item>No telemetry included!</item>
+        <item>Tux approved!</item>
+        <item>No Penguins were Harmed!</item>
+        <item>IT\'S FREE!</item>
+        <item>Mmm, cheeseburger!</item>
+        <item>Do not step on the red bricks!</item>
+        <item>Yum!</item>
+        <item>/e dance2</item>
+        <item>You have been kicked from this experience!</item>
+        <item>Click here for free Tix!</item>
+        <item>Pizza!</item>
+        <item>Can I have free Robux?</item>
+        <item>1x1x1x1 is watching!</item>
+        <item>Nom nom nom!</item>
+        <item>It\'s raining tacos!</item>
+        <item>Do not play at 3 AM!</item>
+        <item>:btools me</item>
+    </string-array>
+</resources>

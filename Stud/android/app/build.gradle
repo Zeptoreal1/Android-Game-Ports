@@ -1,0 +1,81 @@
+plugins {
+    id "com.android.application"
+}
+
+// The port tracks Stud's own version: "2.1.0-android.1" is the first Android
+// build of Stud 2.1.0.
+def studRoot = file("../..")
+def studVersion = (file("$studRoot/CMakeLists.txt").text =~ /project\(Stud VERSION ([0-9.]+)/)[0][1]
+def androidRevision = 1
+
+android {
+    namespace "dev.androidgameports.stud"
+    compileSdk 35
+
+    defaultConfig {
+        // Not upstream's io.github.catpieleaf.Stud: this is an unofficial port.
+        applicationId "dev.androidgameports.stud"
+        minSdk 26
+        targetSdk 35
+        def parts = studVersion.tokenize(".").collect { it as int }
+        versionCode parts[0] * 1000000 + parts[1] * 10000 + parts[2] * 100 + androidRevision
+        versionName "${studVersion}-android.${androidRevision}"
+        buildConfigField "String", "STUD_VERSION", "\"${studVersion}\""
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    signingConfigs {
+        release {
+            // CI or a local release sets these; otherwise the debug key signs a test build.
+            def ks = System.getenv("STUD_KEYSTORE")
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv("STUD_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("STUD_KEY_ALIAS")
+                keyPassword System.getenv("STUD_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+            signingConfig System.getenv("STUD_KEYSTORE") ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    sourceSets {
+        main {
+            // Stud's own typefaces and pictures, straight from upstream's resources.
+            assets.srcDirs += ["build/generated/studAssets"]
+        }
+    }
+
+    testOptions {
+        unitTests.returnDefaultValues = true
+    }
+}
+
+dependencies {
+    testImplementation "junit:junit:4.13.2"
+    testImplementation "org.json:json:20240303"
+}
+
+// Copies upstream's fonts and licences, so the APK uses the same files as Stud.
+tasks.register("copyStudAssets", Copy) {
+    from("$studRoot/ui/resources/fonts") { into "fonts" }
+    from("$studRoot/LICENSE") { into "licenses" }
+    from("$studRoot/NOTICE.md") { into "licenses" }
+    into "build/generated/studAssets"
+}
+preBuild.dependsOn "copyStudAssets"

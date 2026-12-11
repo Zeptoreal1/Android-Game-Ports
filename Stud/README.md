@@ -1,3 +1,6 @@
+> [!NOTE]
+> **This folder is a fork of [CatPieLeaf/Stud](https://github.com/CatPieLeaf/Stud) 2.1.0 with an unofficial Android port in [`android/`](android/README.md).** The rest of this README is upstream's, about desktop Stud on Linux. Report problems with the Android port in this repository, not upstream.
+
 <div align="center">
   <img src=".github/logo.webp" width="420"></img>
   <br/>
