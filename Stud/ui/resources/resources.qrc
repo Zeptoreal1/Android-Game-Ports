@@ -1,0 +1,13 @@
+<RCC>
+    <qresource prefix="/">
+        <file>stud-logo-color.png</file>
+        <file>fonts/Archivo.ttf</file>
+        <file>fonts/JetBrainsMono.ttf</file>
+        <file>stud-title.svg</file>
+        <file>stud-logo-update.png</file>
+        <file>studred.png</file>
+        <file>studblu.png</file>
+        <file>github.png</file>
+        <file>discord.png</file>
+    </qresource>
+</RCC>

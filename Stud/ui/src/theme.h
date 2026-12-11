@@ -1,0 +1,94 @@
+#pragma once
+
+#include <QColor>
+#include <QFont>
+#include <QString>
+
+class QPainter;
+class QRect;
+class QWidget;
+
+// Stud's own look, in place of Qt's or the desktop's: the Grid theme
+// aubree.wtf made for the older Quadra (github.com/QuadraHQ/Quadra-Legacy, launcher/quadra/theme.py),
+// as today's has it (github.com/QuadraHQ/Quadra, src/styles/grid.css and grid_backdrop.rs), as a style sheet plus
+// the few pieces a style sheet cannot draw. Its pages are built from grid_rows.h's rows and cards,
+// which carry Komi Store's Manga hard square shadow. Fixed colours: Grid has one palette.
+namespace stud::config {
+struct StudSettings;
+}
+
+namespace stud::ui::theme {
+
+inline QColor kWindow{0x10, 0x14, 0x1b};     // the page, under the grid
+inline QColor kView{0x12, 0x18, 0x20};       // lists and panels
+inline QColor kCard{0x18, 0x21, 0x2c};       // group boxes and dialogs
+inline QColor kRaised{0x20, 0x2b, 0x38};     // buttons, and anything hovered
+inline QColor kBar{0x0c, 0x0e, 0x12};        // title bars, menus, tooltips
+inline QColor kLine{0x26, 0x33, 0x43};       // separators
+inline QColor kOutline{0x34, 0x44, 0x58};    // borders
+inline QColor kText{0xed, 0xf2, 0xf8};
+inline QColor kSecondary{0xac, 0xb9, 0xca};
+inline QColor kMuted{0x84, 0x93, 0xa7};
+inline QColor kAccent{0xa6, 0xc8, 0xff};
+inline QColor kOnAccent{0x0c, 0x18, 0x29};
+inline QColor kShadow{0x00, 0x00, 0x00};
+inline QColor kPanel{0x15, 0x1c, 0x25};
+
+// How long the rainbow, and the stud's gradient wave, take to go round once.
+inline constexpr int kRainbowSeconds = 12;
+
+// Where the background tone or the accent comes from: the chosen colour (invalid keeps the grid's
+// own), the desktop's accent, or a hue that goes round the colour wheel.
+enum class Source { Chosen, System, Rainbow };
+
+// Stud's own look. A background is a picture shown in place of the grid.
+struct Look {
+    bool light = false;
+    QColor tone;
+    Source tone_source = Source::Chosen;
+    QColor accent;
+    Source accent_source = Source::Chosen;
+    QString background;
+    bool stretch = false;  // the background picture is squashed to the window instead of cropped to it
+    bool grid = true;      // the grid, or the plain page, without a picture
+    int radius = 0;        // corner radius of every surface, in logical pixels
+    int transparency = 0;       // percent of the desktop seen through a window's background
+    bool blur = false;          // whether that is blurred, where the compositor can
+    int element_opacity = 100;  // percent, of the surfaces: cards, buttons, fields, menus
+};
+
+// Applies the look to the whole application. Call once QApplication exists.
+// Sets the colours above, the style and the style sheet for `look`. Safe to call again.
+void apply(const Look& look = {});
+
+Look look_of(const stud::config::StudSettings& settings);
+
+// A rectangle filled with its edges on whole device pixels, so a fractional display scale
+// cannot widen one side by a pixel.
+// `round`: with the chosen corner radius. Surfaces that are whole windows (menus, tooltips,
+// a dropdown's list) stay square, since a window itself has square corners.
+void fill(QPainter* p, const QRect& r, const QColor& colour, bool round = true);
+
+// The hard shadow of `face`, `drop` pixels down and to the right. Only what sticks out of the
+// face is drawn, so none of it shows through a see-through one.
+void shadow(QPainter* p, const QRect& face, int drop);
+
+// Gives `window` an alpha channel. Call before it is first on screen.
+void make_see_through(QWidget* window);
+
+// Whether the windows ask the compositor to blur what is behind them.
+bool blur_behind();
+
+// A border inside `r`, one device-pixel thickness on every side at any display scale.
+void outline(QPainter* p, const QRect& r, const QColor& colour, bool round = true);
+
+// A window's background over its whole `r`: the chosen picture or the grid, as see-through as set.
+void paint_background(QPainter* p, const QRect& r);
+
+// A horizontal rule one device pixel thick, starting at logical (x, y), `width` long.
+void line(QPainter* p, int x, int y, int width, const QColor& colour);
+
+// JetBrains Mono (bundled), Grid's face for title bars and headings, at `pixel_size`.
+QFont mono_font(double pixel_size);
+
+}

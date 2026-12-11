@@ -1,0 +1,80 @@
+{
+  "$schema": "https://raw.githubusercontent.com/Containerpak/cpak/v2/schema/manifest-v3.json",
+  "manifest_version": "3.0",
+  "name": "Stud",
+  "description": "Play and create games on Roblox",
+  "version": "2.1.0",
+  "image": "ghcr.io/catpieleaf/stud@sha256:81217a3ab18665ddb312c7e01eddf8efc5c14cc50fc9e55b557aed4f921d2726",
+  "binaries": [
+    "/usr/bin/stud"
+  ],
+  "desktop_entries": [
+    "/usr/share/applications/io.github.catpieleaf.Stud.desktop"
+  ],
+  "form_factors": [
+    "desktop"
+  ],
+  "services": {},
+  "dependencies": [],
+  "addons": [],
+  "idle_time": 0,
+  "override": {
+    "socketWayland": true,
+    "socketPulseAudio": true,
+    "deviceDri": true,
+    "deviceShm": true,
+    "notification": true,
+    "openURI": true,
+    "network": true,
+    "filePicker": {
+      "openFile": true,
+      "openFolder": true,
+      "saveFile": true,
+      "persistent": true
+    },
+    "filesystem": [
+      {
+        "path": "xdg-download",
+        "access": "read-only"
+      },
+      {
+        "path": "home/.config/kdeglobals",
+        "access": "read-only"
+      }
+    ],
+    "sessionBus": {
+      "talk": [
+        {
+          "name": "org.kde.StatusNotifierWatcher",
+          "path": "/StatusNotifierWatcher",
+          "interface": "org.kde.StatusNotifierWatcher",
+          "members": [
+            "RegisterStatusNotifierItem",
+            "RegisterStatusNotifierHost"
+          ]
+        },
+        {
+          "name": "org.kde.StatusNotifierWatcher",
+          "path": "/StatusNotifierWatcher",
+          "interface": "org.freedesktop.DBus.Properties",
+          "members": [
+            "Get",
+            "GetAll",
+            "PropertiesChanged"
+          ]
+        },
+        {
+          "name": "org.freedesktop.Notifications",
+          "path": "/org/freedesktop/Notifications",
+          "interface": "org.freedesktop.Notifications",
+          "members": [
+            "Notify"
+          ]
+        }
+      ],
+      "own": [
+        "org.kde.StatusNotifierItem-"
+      ]
+    }
+  }
+}

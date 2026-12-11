@@ -1,0 +1,115 @@
+{
+  "lock_version": "1.0",
+  "root": {
+    "origin": "local.cpak/package/c4c48253d0696d4e",
+    "manifest_sha256": "c4c48253d0696d4ee60040bf1479d678d9d8a9715771abcc83bf1383511ee94c",
+    "image": "ghcr.io/catpieleaf/stud@sha256:81217a3ab18665ddb312c7e01eddf8efc5c14cc50fc9e55b557aed4f921d2726",
+    "resolved_image": "ghcr.io/catpieleaf/stud@sha256:81217a3ab18665ddb312c7e01eddf8efc5c14cc50fc9e55b557aed4f921d2726",
+    "manifest": {
+      "$schema": "https://raw.githubusercontent.com/Containerpak/cpak/v2/schema/manifest-v3.json",
+      "manifest_version": "3.0",
+      "name": "Stud",
+      "description": "Play and create games on Roblox",
+      "version": "2.1.0",
+      "image": "ghcr.io/catpieleaf/stud@sha256:81217a3ab18665ddb312c7e01eddf8efc5c14cc50fc9e55b557aed4f921d2726",
+      "binaries": [
+        "/usr/bin/stud"
+      ],
+      "desktop_entries": [
+        "/usr/share/applications/io.github.catpieleaf.Stud.desktop"
+      ],
+      "form_factors": [
+        "desktop"
+      ],
+      "idle_time": 0,
+      "override": {
+        "socketX11": false,
+        "displayX11": false,
+        "socketWayland": true,
+        "socketPulseAudio": true,
+        "socketSessionBus": false,
+        "socketSystemBus": false,
+        "socketSshAgent": false,
+        "socketCups": false,
+        "socketGpgAgent": false,
+        "socketAtSpiBus": false,
+        "socketBluetooth": false,
+        "bluetooth": false,
+        "deviceDri": true,
+        "deviceKvm": false,
+        "deviceShm": true,
+        "deviceAlsa": false,
+        "deviceVideo": false,
+        "deviceFuse": false,
+        "deviceTun": false,
+        "deviceUsb": false,
+        "deviceSerial": false,
+        "deviceInput": false,
+        "deviceTTY": false,
+        "deviceAll": false,
+        "notification": true,
+        "openURI": true,
+        "hostApplications": false,
+        "filePicker": {
+          "openFile": true,
+          "openFolder": true,
+          "saveFile": true,
+          "persistent": true
+        },
+        "clipboard": {},
+        "sessionBus": {
+          "talk": [
+            {
+              "name": "org.kde.StatusNotifierWatcher",
+              "path": "/StatusNotifierWatcher",
+              "interface": "org.kde.StatusNotifierWatcher",
+              "members": [
+                "RegisterStatusNotifierItem",
+                "RegisterStatusNotifierHost"
+              ]
+            },
+            {
+              "name": "org.kde.StatusNotifierWatcher",
+              "path": "/StatusNotifierWatcher",
+              "interface": "org.freedesktop.DBus.Properties",
+              "members": [
+                "Get",
+                "GetAll",
+                "PropertiesChanged"
+              ]
+            },
+            {
+              "name": "org.freedesktop.Notifications",
+              "path": "/org/freedesktop/Notifications",
+              "interface": "org.freedesktop.Notifications",
+              "members": [
+                "Notify"
+              ]
+            }
+          ],
+          "own": [
+            "org.kde.StatusNotifierItem-"
+          ]
+        },
+        "filesystem": [
+          {
+            "path": "xdg-download",
+            "access": "read-only"
+          },
+          {
+            "path": "home/.config/kdeglobals",
+            "access": "read-only"
+          }
+        ],
+        "network": true,
+        "process": false,
+        "userNamespaces": false,
+        "memoryMaxMB": 0,
+        "cpuQuota": 0,
+        "pidsMax": 0,
+        "asRoot": false
+      }
+    }
+  },
+  "dependencies": []
+}

@@ -1,0 +1,187 @@
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+// Stud's settings in ~/.config/stud/config.json. Roblox's own settings stay in
+// Roblox's menu.
+
+namespace stud::config {
+
+// Slider values above this mean unlimited.
+inline constexpr int kBackgroundFpsUnlimited = 240;
+
+// How unlimited is stored.
+inline constexpr int kBackgroundFpsNoLimit = 0;
+
+struct GpuSelection {
+    // vkEnumeratePhysicalDevices order when chosen; name and UUID find it again if that changes.
+    uint32_t device_index = 0;
+    std::string device_name;
+    std::string device_uuid;
+};
+
+struct StudSettings;
+bool waits_for_refresh(const StudSettings& settings);
+
+inline bool in_flatpak() {
+    std::error_code error;
+    return std::filesystem::exists("/.flatpak-info", error);
+}
+
+struct StudSettings {
+    GpuSelection gpu;
+
+    // "vulkan" (the Metal renderer, on Vulkan through Rosemary) or "opengl"
+    // (via FFlagDebugGraphicsPreferOpenGL).
+    std::string renderer = "vulkan";
+
+    //   "vsync"     wait for each refresh (FIFO, interval 1)
+    //   "adaptive"  wait unless late, then tear (FIFO relaxed, interval -1)
+    //   "mailbox"   no wait, no tearing (on OpenGL, same as immediate)
+    //   "immediate" no wait, may tear (IMMEDIATE, interval 0)
+    std::string presentation = "vsync";
+
+    // Percent of the window size the game renders at; 100 is full size.
+    int render_scale = 100;
+    // "ravu-ar" (RAVU-Zoom r2 with anti-ringing, then RCAS) or "sgsr-ed"
+    // (Snapdragon GSR 1, edge-direction variant).
+    // Rosemary's inexact but cheaper Metal mix() (ROSEMARY_METAL_MAP_MIX_TO_FMIX).
+    bool fast_mix = false;
+    std::string upscaler = "ravu-ar";
+
+    // "off", "mako" or "openfg": the Vulkan layer that generates frames for Roblox (frame_generation.h).
+    std::string frame_generation = "off";
+    // The tool frame generation uses when on, kept while it is off.
+    std::string frame_generation_tool = "mako";
+    // MAKO's own overlay: real and generated frames, and what it is doing.
+    bool frame_generation_stats = false;
+
+    // The spinning stud (ui/src/cube.h). Texture: "default" (Roblox's stud), "theme" (the theme's
+    // own stud; no theme has one yet, so it is the default), "custom" (stud_texture_file from the
+    // textures folder) or "random" (a PNG from that folder, changed with each loading quote).
+    std::string stud_texture = "default";
+    std::string stud_texture_file;
+    // The eight corner colours the faces blend between, "#rrggbb"; empty for the stud's own.
+    std::vector<std::string> stud_gradient;
+
+    // The title's colours, #rrggbb; empty is the title's own.
+    std::string logo_text;
+    std::vector<std::string> logo_gradient;
+    // The outline's colours travel along it.
+    bool logo_gradient_wave = false;
+    // "spin", "side-spin", "inverted-spin", "up-spin", "down-spin", "diagonal-spin" or "rubiks-cube".
+    std::string stud_animation = "spin";
+    // Times the default speed; no upper limit.
+    double stud_speed = 1.0;
+    // Whether the stud is drawn with the close camera's perspective; off, it is nearly flat.
+    bool stud_depth = true;
+    // How round the stud is, in percent: 0 is the cube, 100 a ball.
+    int stud_radius = 0;
+
+    // How a custom or random picture meets the gradient on the stud.
+    std::string stud_blend = "overlay";
+
+    // Stud's own look: dark or light; the grid's background tone and the accent, each a
+    // #rrggbb or empty for the grid's own, and where each comes from ("chosen", "system" for the
+    // desktop's accent, or "rainbow"); and a picture behind the windows in place of the grid.
+    std::string theme_mode = "dark";
+    std::string theme_tone;
+    std::string theme_tone_source = "chosen";
+    std::string theme_accent;
+    std::string theme_accent_source = "chosen";
+    std::string theme_background;
+    // How the background picture meets the window: "fit" fills it keeping its shape (cropped), "stretch" fills it squashed.
+    std::string theme_background_fit = "fit";
+    // Corner radius of every surface in Stud's windows, in logical pixels; 0 is square.
+    int theme_radius = 0;
+    // Percent of the desktop seen through the background of Stud's windows, and whether what is
+    // seen is blurred (where the compositor can).
+    int theme_transparency = 0;
+    bool theme_blur = false;
+    // Percent opacity of the surfaces on that background: cards, buttons, fields, menus.
+    int theme_element_opacity = 100;
+    // Without a background picture: the grid, or the plain colour.
+    bool theme_grid = true;
+    // Percent strength of the glow behind Stud's logo and stud; 0 is none.
+    int glow = 100;
+    // "square" (the stud over its text) or "wide" (a horizontal window).
+    std::string loading_layout = "square";
+
+    // "macos" (with menu bar), "macos-no-menu", or "native" (the desktop's).
+    std::string title_bar = "native";
+
+    // Where a notification shows while the client runs: "system" (the
+    // desktop's), "fullscreen" (a Mac-style banner in the client while it is
+    // fullscreen, where the desktop hides its own) or "always" (that banner).
+    std::string notifications = "fullscreen";
+
+    // "wayland" or "x11" (XWayland). Only read where both are available.
+    std::string display_backend = "wayland";
+
+    // "system" (the desktop's language) or a catalogue's locale, e.g. "pt".
+    std::string language = "system";
+
+    // FPS while no Roblox window has focus; kBackgroundFpsNoLimit for none.
+    int background_fps = 30;
+
+    bool mangohud = false;
+    bool gamemode = true;
+
+    // e.g. gamescope -f --, prime-run; split as a shell would. Empty for none.
+    std::string launch_wrapper;
+    // One NAME=value per line, set last so they win.
+    std::string environment;
+
+    // Off in the Flatpak, which needs an override for Discord's socket.
+    bool discord_rich_presence = !in_flatpak();
+    bool discord_join_button = false;
+
+    // Flatpak only: shows the override controllers need.
+    bool game_controllers = false;
+
+    bool server_region_notification = false;
+
+    // End the session when the player leaves a game, instead of returning home.
+    bool close_on_leave = false;
+
+    // History tab records. Servers are only kept with their games.
+    bool record_game_history = true;
+    bool record_server_history = true;
+
+    // Roblox logs and caches and Stud's logs older than this are deleted at launch; 0 keeps them.
+    int cleaner_days = 0;
+
+
+    // Skip the welcome page and start Roblox Player.
+    bool open_player_directly = false;
+
+    bool system_tray = true;
+
+    // Fetch what Stud gets from GitHub through jsDelivr's mirror first; GitHub stays
+    // the fallback. Off, jsDelivr is GitHub's fallback.
+    bool use_jsdelivr = false;
+};
+
+class SettingsError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+// Defaults for anything missing, including the whole file. Throws SettingsError on
+// invalid JSON or a wrongly typed value instead of silently using defaults.
+StudSettings load_settings(const std::string& path);
+
+// Keeps keys in the file that StudSettings doesn't know.
+void save_settings(const std::string& path, const StudSettings& settings);
+
+std::string default_config_path();
+
+std::string default_flag_overrides_path();
+
+std::string default_studio_flags_path();
+
+}  // namespace stud::config
