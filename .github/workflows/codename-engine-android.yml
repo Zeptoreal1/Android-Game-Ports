@@ -1,0 +1,147 @@
+name: Codename Engine Android
+on:
+  push:
+    paths:
+      - 'codename-engine/**'
+      - '.github/workflows/codename-engine-android.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: codename-engine-android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.repository == 'Zeptoreal1/Android-Game-Ports'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Free disk space for the NDK and C++ objects
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift /usr/local/share/boost
+          df -h / | tail -1
+      - name: Restore cached cne-lime Android libraries
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/lime-android-cache
+          key: cne-lime-android-${{ hashFiles('codename-engine/pins.env', 'codename-engine/patch-libs.py') }}
+      - name: Restore cached C++ objects
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/hxcpp-cache
+          key: cne-hxcpp-${{ hashFiles('codename-engine/pins.env', 'codename-engine/patch-libs.py') }}-${{ github.run_id }}
+          restore-keys: cne-hxcpp-${{ hashFiles('codename-engine/pins.env', 'codename-engine/patch-libs.py') }}-
+      - name: Build signed arm64 APK
+        env:
+          CNE_KEYSTORE_B64: ${{ secrets.CNE_ANDROID_KEYSTORE_B64 }}
+          CNE_KEYSTORE_PASSWORD: ${{ secrets.CNE_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          source codename-engine/pins.env
+          export CNE_TOOLS="$RUNNER_TEMP/cne-tools" CNE_WORK="$RUNNER_TEMP/cne-work" CNE_OUTPUT="$GITHUB_WORKSPACE/output"
+          export CNE_LIME_ANDROID_CACHE="$RUNNER_TEMP/lime-android-cache" HXCPP_COMPILE_CACHE="$RUNNER_TEMP/hxcpp-cache"
+          export CNE_BUILD_ID="${CNE_REF:0:10}-${GITHUB_SHA:0:10}-r${GITHUB_RUN_NUMBER}"
+          mkdir -p "$HXCPP_COMPILE_CACHE"
+          bash codename-engine/build-android.sh
+      - name: Save cne-lime Android libraries
+        if: always()
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/lime-android-cache
+          key: cne-lime-android-${{ hashFiles('codename-engine/pins.env', 'codename-engine/patch-libs.py') }}
+        continue-on-error: true
+      - name: Save C++ objects (even after a failed build)
+        if: always()
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684
+        with:
+          path: ${{ runner.temp }}/hxcpp-cache
+          key: cne-hxcpp-${{ hashFiles('codename-engine/pins.env', 'codename-engine/patch-libs.py') }}-${{ github.run_id }}
+        continue-on-error: true
+      - name: Upload APK (private test build)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: codename-engine-android-arm64
+          path: |
+            output/Codename-Engine-Android-arm64.apk
+            output/SHA256.txt
+            output/BUILD-INFO.txt
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+      - name: Upload build evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: codename-engine-build-evidence
+          path: output/evidence/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  emulator:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Get the exact APK from the build job
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: codename-engine-android-arm64
+          path: apk
+      - name: Check the APK checksum
+        run: cd apk && sha256sum -c SHA256.txt && cat BUILD-INFO.txt
+      - name: Boot an Android 11 emulator (x86_64 with arm64 translation)
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          sdkmanager 'emulator' 'platform-tools' 'system-images;android-30;google_apis;x86_64' >/dev/null
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avds"
+          mkdir -p "$ANDROID_AVD_HOME/cne.avd"
+          printf 'path=%s\ntarget=android-30\n' "$ANDROID_AVD_HOME/cne.avd" > "$ANDROID_AVD_HOME/cne.ini"
+          cat > "$ANDROID_AVD_HOME/cne.avd/config.ini" <<AVD
+          AvdId=cne
+          target=android-30
+          abi.type=x86_64
+          hw.cpu.arch=x86_64
+          image.sysdir.1=$ANDROID_HOME/system-images/android-30/google_apis/x86_64/
+          tag.id=google_apis
+          hw.ramSize=3072
+          hw.cpu.ncore=2
+          hw.lcd.width=960
+          hw.lcd.height=540
+          hw.lcd.density=160
+          hw.initialOrientation=landscape
+          hw.keyboard=no
+          hw.gpu.enabled=yes
+          disk.dataPartition.size=8G
+          AVD
+          nohup emulator -avd cne -accel on -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -no-boot-anim >"$RUNNER_TEMP/emulator.txt" 2>&1 &
+          timeout 180 adb wait-for-device
+          for _ in $(seq 1 60); do
+            [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break
+            sleep 5
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell input keyevent 82
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: Play through menus into a song with touch only
+        run: |
+          source codename-engine/pins.env
+          bash codename-engine/ci/emulator-test.sh apk/Codename-Engine-Android-arm64.apk "$CNE_ANDROID_PACKAGE" qa
+      - name: Upload screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: codename-engine-emulator-evidence
+          path: qa/
+          retention-days: 14
+          if-no-files-found: ignore
