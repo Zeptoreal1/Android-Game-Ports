@@ -8,7 +8,7 @@ Unofficial Android ports, signed test APKs, and honest notes on what actually ru
 
 ## New: Codename Engine (Friday Night Funkin')
 
-An arm64 Android build of [Codename Engine](https://github.com/CodenameCrew/CodenameEngine) with touch controls: invisible lanes in songs, plus a D-pad and confirm/back buttons in menus. The first signed test APK builds, but **it hasn't been run on a phone or emulator yet**. See [codename-engine/README.md](codename-engine/README.md) for the changes, how to build it and what's verified.
+An arm64 Android build of [Codename Engine](https://github.com/CodenameCrew/CodenameEngine), built from the engine developers' own mobile branch: visible touch hitboxes in songs, touch gestures in menus, and V-Slice arrows. The first test APK crashed on open; the rebuilt APK **hasn't been run on a phone or emulator yet**. See [codename-engine/README.md](codename-engine/README.md) for the changes, how to build it and what's verified.
 
 ## Current project: VS Impostor V4
 

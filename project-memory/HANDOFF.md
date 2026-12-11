@@ -51,10 +51,11 @@
 
 ## Codename Engine Android (separate project)
 
-- **Source:** [CodenameCrew/CodenameEngine](https://github.com/CodenameCrew/CodenameEngine) pinned at `cb28cbd68105b6ab47752fe3addf5e1fc53a118b`. All fork pins are in [codename-engine/pins.env](../codename-engine/pins.env). Work branch: `claude/exciting-cori-p785ti`.
-- **Verified:** the full build to a signed arm64 APK (package `io.androidgameports.codename`, 334 MB, all 906 upstream assets) succeeded in a cloud container on 2026-12-11. Required fixes are scripted in `apply-android.py` (engine) and `patch-libs.py` (cne-openfl BGRA typo, cne-lime `glClearDepth` on GLES, ImGui needing `libGLESv3`).
-- **Not verified:** launch, first-launch asset extraction, touch lanes, menu pad and Back-to-pause on any emulator or phone. The workflow's first run (48865597743) never started because GitHub cited failed payments/spending limit.
-- **Decisions:** Lime tools run with `-nocffi` (no host native library); Android launcher icons are generated from upstream `icon.png`; base assets are copied to app storage on first launch, because engine folder listing and video playback need real files.
+- **Source:** CodenameCrew/CodenameEngine branch `al-mobile` (the engine developers' own Android port), pinned at `6e42d7deba9f4ed4bda7739673c69d469e552b5f`. Fork pins are in [codename-engine/pins.env](../codename-engine/pins.env). Work branch: `claude/exciting-cori-p785ti`.
+- **Unresolved bug:** the first test APK (a port of `main` at `cb28cbd`, own touch code, first-launch asset extraction) crashed on open on a tester's phone. No logcat was captured, so the cause is unknown. That approach was replaced with `al-mobile`.
+- **Verified:** `al-mobile` plus `apply-android.py` (4 compatibility edits for the published forks) type-checks for Android. Whether the full APK build succeeded is recorded in `codename-engine/README.md` and in the commit.
+- **Not verified:** launch, hitboxes and gameplay on any emulator or phone. This container has no KVM, and the emulator refuses arm64 images on x86. The workflow's first run (48865597743) never started because GitHub cited failed payments/spending limit.
+- **Decisions:** Lime tools run with `-nocffi` (no host native library). Android launcher icons are generated from upstream `icon.png`. The default note skin is replaced with V-Slice art by `make-vslice-notes.py` (pinned, hash-checked). The `format` haxelib is dropped because it breaks the pinned Lime's Image.hx.
 
 ## Keeping this accurate
 

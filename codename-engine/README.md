@@ -1,46 +1,48 @@
 # Codename Engine for Android
 
-An unofficial Android (arm64) build of [Codename Engine](https://github.com/CodenameCrew/CodenameEngine), the Friday Night Funkin' engine by CodenameCrew, with touch controls so it plays on a phone. It's built from the pinned upstream source plus a small, scripted set of Android changes. Nothing is pre-built or copied from other ports.
+An unofficial Android (arm64) build of [Codename Engine](https://github.com/CodenameCrew/CodenameEngine), the Friday Night Funkin' engine by CodenameCrew, with touch controls so it plays on a phone. It is built from the engine developers' own mobile branch, `al-mobile`, at a pinned commit, plus a small scripted set of compatibility fixes and the V-Slice note skin. Nothing is pre-built or copied from other ports.
 
 ## Status (2026-12-11)
 
 | Check | Result |
 | :--- | :--- |
-| Engine and port code type-check for Android | Passed (the whole engine with `-D android -D mobile`) |
-| Full native build → signed arm64 APK | Passed in a Linux cloud container: 334 MB, package `io.androidgameports.codename`, all 906 upstream asset files packaged, 16 KB-aligned native libraries |
-| GitHub Actions build and emulator test | **Not run.** GitHub refused to start the job because of the account's billing/spending limit. The workflow is ready; it starts on the next push once billing is fixed. |
-| Runs on a phone or emulator | **Not verified yet.** No emulator was available, so launch, touch controls and gameplay are still untested. Treat the APK as a test candidate. |
+| First test build (port of `main`, own touch code) | **Crashed on open** on a tester's phone. No log was available, so the cause is unknown. That approach was replaced by the one below. |
+| `al-mobile` + fixes type-check for Android | Passed |
+| Full native build → signed arm64 APK | See `BUILD-INFO.txt` next to the APK |
+| GitHub Actions build and emulator test | **Not run.** GitHub refused to start the job because of the account's billing/spending limit. The workflow is ready. |
+| Runs on a phone or emulator | **Not verified.** No arm64 emulator could run here, so the second build is also untested at runtime. Treat it as a test candidate. |
 
 ## What you get
 
 - The upstream engine and its bundled base game: title, menus, Story Mode, Freeplay, options, credits, songs, charts, scripts and videos.
-- **Touch controls** (`mobile/TouchControls.hx`):
-  - **In a song:** the screen is split into invisible full-height lanes, one per strum. Four lanes for normal charts, or as many as the strumline has for extra-key mods. A held lane glows faintly. Touches feed the strumline directly, so they work regardless of keybinds and also reach mod scripts' `onInputUpdate`. The pause button is in the top-right corner.
-  - **Everywhere else:** a D-pad plus ✓ (confirm) and ✕ (back) buttons in the bottom corners. They press the player's own bound keys, so upstream menus, softcoded states and mod states respond as they would to a keyboard. Menus that accept clicks (main menu, Freeplay) can also be tapped directly.
-  - **Android Back:** acts as back in menus and pauses a song. It no longer sends the app to the background.
-  - The overlay hides in the editors, which are mouse-driven, and after a hardware keyboard is used.
-- **Mods:** the app's folder is `Android/data/io.androidgameports.codename/files/`. Put mods in `mods/` and addons in `addons/` there, as on desktop.
+- **Touch controls**, from the engine developers' `al-mobile` branch (`source/funkin/mobile/`):
+  - **In a song:** visible full-height **hitboxes**, one lane per strum (default opacity 30%). Options → Mobile can switch to buttons, arrows or a D-pad, and can change hitbox opacity, scale, position, haptics and scroll.
+  - **Menus:** tap and swipe gestures, plus an optional on-screen pad.
+  - **Android Back** is trapped by the game rather than closing it.
+- **V-Slice arrows:** notes, strums (static, press and confirm) and hold trails come from FNF V-Slice's own art (`FunkinCrew/Funkin.assets`, pinned commit, SHA-256 checked). `make-vslice-notes.py` repacks them into Codename's default note atlas. Note splashes stay Codename's own.
+- **Mods:** with "All files access" granted (the game asks once), the folder is `/storage/emulated/0/CodenameEngine/` with `mods/` and `addons/`. Without it, the game uses its app media folder under `Android/media/`.
 
 ## How it works
 
 | File | Purpose |
 | :--- | :--- |
-| `pins.env` | Exact commits of the engine and of every fork its `building/libs.xml` installs (hxcpp, lime, openfl, flixel, …) |
+| `pins.env` | Exact commits of the engine (`al-mobile`) and of every fork its `building/libs.xml` installs (hxcpp, lime, openfl, flixel, funkin-modchart, …) |
 | `setup-toolchain.sh` | Installs Haxe 4.3.7, Neko and those pinned libraries |
-| `patch-libs.py` | Fixes Android-only compile and link errors in the forks (their CI builds desktop only) |
-| `apply-android.py` | Applies the port to a clean engine checkout. Every edit must match exactly once, so a moved upstream line fails the build. |
-| `mobile/*.hx` | Port code: touch controls, first-launch asset setup, logcat logging |
+| `patch-libs.py` | Fixes Android-only compile and link errors in the forks |
+| `apply-android.py` | Makes `al-mobile` compile with the published forks and sets package, icons and signing. Every edit must match exactly once, so a moved upstream line fails the build. |
+| `make-vslice-notes.py` | Builds the V-Slice note atlas |
 | `build-android.sh` | Runs the full build and produces a signed APK |
-| `ci/emulator-test.sh` | Uses touch only to go from launch into a song, with screenshots |
+| `ci/emulator-test.sh` | Boot smoke test: launch, title, touches and Back, with screenshots |
 
 ### Engine changes (`apply-android.py`)
 
-1. **Storage.** Upstream's Android branch imports `extension-androidtools`, which isn't in `libs.xml`, and uses an undefined `VERSION`, so it doesn't compile. The port sets the working folder to the app's external files directory through Lime's JNI instead.
-2. **Assets.** The engine reads `./assets/` from disk (folder listing for song and character lists, and video playback both need real files), but on Android those files sit inside the APK. On the first launch of each build, they are copied to app storage behind a progress bar (`AndroidAssets.hx`). After that the engine runs exactly as it does on desktop. User mods are never overwritten.
-3. **Touch.** The overlay is added above the game. One line in `StrumLine.updateInput` merges touch lanes into the player's input.
-4. **Logs.** Engine logs go to logcat (tag `CodenameEngine`). Upstream printed them to stdout, which Android discards.
-5. **Console.** Two ImGui-typed static blocks in `ConsoleUI.hx` are guarded with `#if IMGUI_ENABLED`, since ImGui exists only on desktop.
-6. **Project.** Package `io.androidgameports.codename` (so it can't collide with an official build), arm64 only.
+`al-mobile` was built against library changes that were never published. To compile with the public forks:
+
+1. `hscript.Config.isBlocked` is added; the current hscript-improved calls it.
+2. `HScript.importFailedCallback` takes hscript-improved's new third argument.
+3. `BootStatus` no longer reads `Shader.__lastProgramError`, an unpublished OpenFL field.
+4. The unused `format` haxelib is dropped. With it defined, the pinned Lime compiles a broken PNG path.
+5. Project: package `io.androidgameports.codename` (so it can't collide with an official build), arm64 only, launcher icons made with Pillow.
 
 ### Fork fixes (`patch-libs.py`)
 
@@ -51,7 +53,7 @@ An unofficial Android (arm64) build of [Codename Engine](https://github.com/Code
 
 ## Building
 
-GitHub Actions does this on every push that touches `codename-engine/` (see `.github/workflows/codename-engine-android.yml`). The **build** job produces the `codename-engine-android-arm64` artifact, a ZIP with the APK, `SHA256.txt` and `BUILD-INFO.txt`. The **emulator** job then plays that exact APK with touch input and uploads screenshots and logs.
+GitHub Actions does this on every push that touches `codename-engine/` (see `.github/workflows/codename-engine-android.yml`). The **build** job produces the `codename-engine-android-arm64` artifact, a ZIP with the APK, `SHA256.txt` and `BUILD-INFO.txt`. The **emulator** job then boots that exact APK, touches it and uploads screenshots and logs.
 
 To build locally on Linux with an Android SDK (cmdline-tools) and JDK 17+:
 

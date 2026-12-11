@@ -6,7 +6,7 @@
 #   CNE_TOOLS     toolchain folder (default: ./.cne-tools)
 #   CNE_WORK      engine checkout folder (default: ./.cne-work)
 #   CNE_OUTPUT    where the APK goes (default: ./output)
-#   CNE_BUILD_ID  build stamp; a new value re-extracts assets on the phone
+#   CNE_BUILD_ID  build stamp recorded in the APK and BUILD-INFO.txt
 #   CNE_KEYSTORE_B64 + CNE_KEYSTORE_PASSWORD
 #                 a persistent PKCS12 signing key (alias "cne"), so new builds
 #                 install over old ones and keep saves. Without it a one-off
@@ -61,7 +61,7 @@ engine="$work/engine"
 rm -rf "$engine"
 git init -q "$engine"
 git -C "$engine" remote add origin "$CNE_REPO"
-git -C "$engine" sparse-checkout set --cone source assets mods
+git -C "$engine" sparse-checkout set --cone source assets mods android
 git -C "$engine" fetch -q --depth 1 --filter=blob:none origin "$CNE_REF"
 git -C "$engine" checkout -q --detach FETCH_HEAD
 test "$(git -C "$engine" rev-parse HEAD)" = "$CNE_REF"
@@ -84,7 +84,7 @@ fi
 printf 'path=%s\npassword=%s\nalias=cne\n' "$work/signing.p12" "$CNE_KEYSTORE_PASSWORD" > "$key_props"
 umask 022
 
-step "Apply the Android port"
+step "Prepare the engine's mobile branch"
 # Pillow makes the Android launcher icon sizes from upstream's icon.png.
 py="$CNE_TOOLS/py/bin/python"
 if [[ ! -x "$py" ]] || ! "$py" -c 'import PIL' 2>/dev/null; then
@@ -92,6 +92,8 @@ if [[ ! -x "$py" ]] || ! "$py" -c 'import PIL' 2>/dev/null; then
   "$py" -m pip install --quiet --disable-pip-version-check 'Pillow==11.3.0'
 fi
 "$py" "$here/apply-android.py" "$engine" "$CNE_ANDROID_PACKAGE" "$build_id" "$key_props"
+# V-Slice note skin: arrows, receptors and holds from FNF's own assets (pinned, hash-checked).
+"$py" "$here/make-vslice-notes.py" "$engine" "$CNE_TOOLS/vslice"
 rm -rf "$engine/.git"
 
 step "Build APK (Haxe -> C++ -> arm64, then Gradle)"
@@ -129,7 +131,8 @@ with zipfile.ZipFile(apk) as z:
     libs = sorted(n for n in names if n.startswith("lib/"))
     assets = [n for n in names if n.startswith("assets/assets/")]
     required = ["lib/arm64-v8a/libApplicationMain.so", "lib/arm64-v8a/liblime.so",
-                "assets/assets/data/config/freeplaySonglist.txt"]
+                "assets/assets/data/config/freeplaySonglist.txt",
+                "assets/assets/images/game/notes/default.xml"]
     missing = [r for r in required if r not in names]
     by_dir = collections.Counter(n.split("/")[2] for n in assets if n.count("/") > 2)
     lines = [f"native: {l} ({z.getinfo(l).file_size} bytes)" for l in libs]
