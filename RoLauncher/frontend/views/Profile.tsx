@@ -247,12 +247,9 @@ export default function Profile() {
   const handleJoin = () => {
     const u = user();
     if (!u || !u.presence) return;
-    NavStore.isLaunchingRoblox[1](true);
-    pywebview.api.utility
-      .launch_roblox("Play", undefined, undefined, u.id, undefined, undefined)
-      .then(() => {
-        NavStore.isLaunchingRoblox[1](false);
-      });
+    NavStore.runLaunch(
+      pywebview.api.utility.launch_roblox("Play", undefined, undefined, u.id, undefined, undefined)
+    );
   };
   return (
     <div class="flex flex-col gap-6 relative z-10 flex-1">

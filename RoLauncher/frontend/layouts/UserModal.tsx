@@ -65,12 +65,9 @@ export default function UserModal(props: { data?: any; [key: string]: any }) {
 
   const handleJoin = () => {
     if (!props.data) return;
-    NavStore.isLaunchingRoblox[1](true);
-    pywebview.api.utility
-      .launch_roblox("Play", undefined, undefined, props.data?.id, undefined, undefined)
-      .then(() => {
-        NavStore.isLaunchingRoblox[1](false);
-      });
+    NavStore.runLaunch(
+      pywebview.api.utility.launch_roblox("Play", undefined, undefined, props.data?.id, undefined, undefined)
+    );
   };
 
   return (

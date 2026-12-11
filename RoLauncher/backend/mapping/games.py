@@ -85,11 +85,17 @@ class Games:
 
         async def fetch_votes():
             nonlocal votes
-            votes = await self.client.universes.get_votes(current_page_ids)
+            try:
+                votes = await self.client.universes.get_votes(current_page_ids)
+            except Exception as e:
+                print(f"Votes lookup failed: {e}", flush=True)
 
         async def fetch_playability():
             nonlocal playability
-            playability = await self.client.universes.get_playability(current_page_ids)
+            try:
+                playability = await self.client.universes.get_playability(current_page_ids)
+            except Exception as e:
+                print(f"Playability lookup failed: {e}", flush=True)
 
         async with trio.open_nursery() as nursery:
             nursery.start_soon(fetch_thumbnails)
@@ -98,6 +104,7 @@ class Games:
             nursery.start_soon(fetch_playability)
 
         playability_map = {item["universe_id"]: item for item in playability}
+        vote_map = {v.id: v for v in votes}
         # Use cached thumbnail_map
         thumbnail_map = self.thumbnail_cache
 
@@ -133,11 +140,11 @@ class Games:
                 "isAllGenre": item.is_all_genre,
                 "isFavoritedByUser": item.is_favorited_by_user,
                 "favoritedCount": item.favorited_count,
-                "upvotes": votes[current_page_ids.index(item.id)].upVotes,
-                "downvotes": votes[current_page_ids.index(item.id)].downVotes,
+                "upvotes": vote_map[item.id].upVotes if item.id in vote_map else 0,
+                "downvotes": vote_map[item.id].downVotes if item.id in vote_map else 0,
                 "playability": {
-                    "isPlayable": playability_map[item.id]["is_playable"],
-                    "playabilityStatus": playability_map[item.id]["playability_status"],
+                    "isPlayable": playability_map[item.id]["is_playable"] if item.id in playability_map else True,
+                    "playabilityStatus": playability_map[item.id]["playability_status"] if item.id in playability_map else "Unknown",
                 },
             }
             for item in collection
@@ -609,6 +616,115 @@ class Games:
                 return universes_data
 
             return [next_cursor, await self._get_page_items(await get_universes())]
+
+        return trio.run(fetch)
+
+    async def _universe_for_place(self, place_id: int):
+        response = await self.client.requests.get(
+            url=self.client.url_generator.get_url(
+                "apis", f"universes/v1/places/{int(place_id)}/universe"))
+        if response.status_code != 200:
+            return None
+        return response.json().get("universeId")
+
+    async def _game_for_universe(self, universe_id: int):
+        universes = await self.client.universes.get_universes(universe_ids=[int(universe_id)])
+        if not universes:
+            return None
+        return (await self._get_page_items(universes))[0]
+
+    def resolve_link(self, text: str):
+        """Turns what was typed or shared into something to open.
+
+        Accepts a place ID, a universe ID, roblox.com game URLs (including
+        privateServerLinkCode), roblox:// and games/start deep links, and
+        roblox.com/share links. Returns {"kind", "game", "launch", "shareUrl"};
+        game is the same shape as the home/search cards, launch holds
+        placeId/jobId/linkCode when the link points at a specific server.
+        """
+        import re
+        from urllib.parse import urlparse, parse_qs
+
+        text = (text or "").strip()
+
+        async def fetch():
+            result = {"kind": None, "game": None, "launch": None, "shareUrl": None}
+            place_id = universe_id = None
+            launch = {}
+
+            if re.fullmatch(r"\d{1,20}", text):
+                universe_id = await self._universe_for_place(int(text))
+                if universe_id:
+                    result["kind"], place_id = "place", int(text)
+                else:
+                    result["kind"], universe_id = "universe", int(text)
+            else:
+                url = text if "://" in text else "https://" + text
+                parsed = urlparse(url)
+                query = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+                if parsed.scheme == "roblox":
+                    # roblox://placeId=1&gameInstanceId=...  (documented direct-to-app form)
+                    raw = url.split("://", 1)[1].lstrip("/")
+                    raw = raw.split("?", 1)[-1] if "?" in raw else raw
+                    query = {k: v[0] for k, v in parse_qs(raw).items()}
+                host = (parsed.hostname or "").lower()
+                if parsed.scheme != "roblox" and not (host == "roblox.com" or host.endswith(".roblox.com")):
+                    return result
+                if parsed.path.rstrip("/").endswith("/share") and "code" in query:
+                    result["kind"] = "share"
+                    result["shareUrl"] = (f"https://www.roblox.com/share?code={query['code']}"
+                                          f"&type={query.get('type', 'ExperienceDetails')}")
+                    data = {}
+                    try:
+                        response = await self.client.requests.post(
+                            url=self.client.url_generator.get_url("apis", "sharelinks/v1/resolve-link"),
+                            json={"linkId": query["code"], "linkType": query.get("type", "ExperienceDetails")})
+                        if response.status_code == 200:
+                            data = response.json()
+                    except Exception as e:
+                        print(f"Share link resolve failed: {e}", flush=True)
+
+                    def find(obj, key):
+                        if isinstance(obj, dict):
+                            for k, v in obj.items():
+                                if k.lower() == key.lower() and v not in (None, "", 0):
+                                    return v
+                                found = find(v, key)
+                                if found is not None:
+                                    return found
+                        return None
+                    universe_id = find(data, "universeId")
+                    place_id = find(data, "placeId")
+                    if find(data, "linkCode"):
+                        launch["linkCode"] = find(data, "linkCode")
+                    if find(data, "instanceId"):
+                        launch["jobId"] = find(data, "instanceId")
+                else:
+                    m = re.search(r"/games/(\d+)", parsed.path)
+                    if m:
+                        place_id = int(m.group(1))
+                    elif query.get("placeId", "").isdigit():
+                        place_id = int(query["placeId"])
+                    if query.get("privateServerLinkCode"):
+                        launch["linkCode"] = query["privateServerLinkCode"]
+                    elif query.get("linkCode"):
+                        launch["linkCode"] = query["linkCode"]
+                    if query.get("gameInstanceId"):
+                        launch["jobId"] = query["gameInstanceId"]
+                    if query.get("accessCode"):
+                        launch["accessCode"] = query["accessCode"]
+                    result["kind"] = "url"
+                    if place_id:
+                        universe_id = await self._universe_for_place(place_id)
+
+            if universe_id:
+                result["game"] = await self._game_for_universe(universe_id)
+                if result["game"] and not place_id:
+                    place_id = result["game"]["placeId"]
+            if place_id and launch:
+                launch["placeId"] = int(place_id)
+                result["launch"] = launch
+            return result
 
         return trio.run(fetch)
 

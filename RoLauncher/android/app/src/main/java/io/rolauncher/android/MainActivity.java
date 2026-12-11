@@ -139,7 +139,7 @@ public class MainActivity extends Activity {
             });
         }
         web.loadUrl(APP_URL);
-        handleShortcut(getIntent());
+        handleIntent(getIntent());
     }
 
     private synchronized PyObject backend() {
@@ -162,7 +162,23 @@ public class MainActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        handleIntent(intent);
+    }
+
+    private void handleIntent(Intent intent) {
         handleShortcut(intent);
+        if (intent != null && Intent.ACTION_SEND.equals(intent.getAction())) {
+            String text = intent.getStringExtra(Intent.EXTRA_TEXT);
+            intent.setAction(Intent.ACTION_MAIN);
+            if (text == null) return;
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("(https?://(www\\.)?roblox\\.com/\\S+|roblox://\\S+)").matcher(text);
+            String link = m.find() ? m.group(1) : text.trim();
+            // The UI picks this up when it is ready (frontend/utils/RobloxLink.ts).
+            String js = "window.__rlPendingLink=" + JSONObject.quote(link)
+                    + ";window.rolauncherOpenLink&&window.rolauncherOpenLink(window.__rlPendingLink);";
+            evaluateJs(js);
+        }
     }
 
     private void handleShortcut(Intent intent) {

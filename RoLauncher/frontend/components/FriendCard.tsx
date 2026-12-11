@@ -67,12 +67,9 @@ const FriendCard = ({
 
   const handleJoin = () => {
     if (!friend.id) return;
-    NavStore.isLaunchingRoblox[1](true);
-    pywebview.api.utility
-      .launch_roblox("Play", undefined, undefined, friend.id, undefined, undefined)
-      .then(() => {
-        NavStore.isLaunchingRoblox[1](false);
-      });
+    NavStore.runLaunch(
+      pywebview.api.utility.launch_roblox("Play", undefined, undefined, friend.id, undefined, undefined)
+    );
   };
   return (
     <div

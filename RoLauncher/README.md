@@ -17,20 +17,35 @@
 | :--- | :--- | :--- |
 | UI | Solid + Tailwind in a pywebview window, min 1000×600 | **Same UI** in an Android WebView. `max-md:` rules only apply below 768 px wide, so the desktop layout is unchanged (element geometry checked against the upstream build). |
 | Backend | Python (`backend/`) in pywebview | **The same Python backend** under [Chaquopy](https://chaquo.com/chaquopy/) (Python 3.13, same `uv.lock` pins where Android builds exist). A JS shim provides the same `window.pywebview.api.*` promises. |
-| Login | pywebview window on roblox.com, reads `.ROBLOSECURITY` | `LoginActivity` WebView on roblox.com, read through `CookieManager`, then wiped from WebView storage. |
+| Login | pywebview window on roblox.com, reads `.ROBLOSECURITY` | The real roblox.com **Log in / Sign up** page in `LoginActivity` (Cancel, Sign up switch, loading bar, Retry on network errors). **Quick Sign-in** reuses the session already in the Roblox app. The cookie is read through `CookieManager`, then wiped from WebView storage. |
 | Account storage | SQLite + Fernet, key from a machine fingerprint | SQLite + Fernet, **key wrapped by Android Keystore**, excluded from backup and device transfer. |
-| Play / Join server / Join friend | `roblox-player:` URI with an auth ticket, opens RobloxPlayerBeta.exe | `roblox://experiences/start?placeId=…` (+ `gameInstanceId` / `accessCode` / `userId`). Opens the Roblox app, or its Play Store page if it isn't installed. |
+| Play / Join server / Join friend | `roblox-player:` URI with an auth ticket, opens RobloxPlayerBeta.exe | Roblox's documented `roblox://placeId=…&gameInstanceId=…&accessCode=…&linkCode=…` / `roblox://userId=…`, sent only to the official Roblox app (version detected; opens Google Play if it's missing). Failures show on the launch overlay. |
+| Place ID / Universe ID / links | n/a | Type or paste a Place ID, Universe ID, roblox.com game link (also `privateServerLinkCode`), `roblox://` link or `roblox.com/share` link into search, or **Share** it to RoLauncher from another app (also on desktop for search). |
 | Game shortcuts per account | `.lnk` on the desktop with a `.ico` | **Pinned home-screen shortcut** with the game icon |
 | Live friend presence | SignalR websocket | Same (signalrcore, with the pure-Python msgpack 1.0.2 vendored) |
 | Navigation | Home / Friends buttons | Same, plus **Android Back** (closes a dialog, then returns to the previous tab) |
 | Auto-updater, single-instance check, CLI | Windows `.exe` swap / psutil / MessageBox | Not used. Updates come with a new APK. |
 
+### Signing in
+
+Tap **Login**, or **Create account** for a new one. Roblox's own page opens inside RoLauncher, and you type your password there, not into RoLauncher.
+**Already signed in to the Roblox app?** On that page tap **Quick Sign-in**. Then in the Roblox app go to **Settings → Quick Log In** and enter the code shown.
+
+### Real data (live Roblox API, phone size)
+
+| Login | Search | Open by Place ID | Live servers |
+| :---: | :---: | :---: | :---: |
+| ![](docs/mobile/live/01-login.jpg) | ![](docs/mobile/live/04-search-games.jpg) | ![](docs/mobile/live/05-place-id-game.jpg) | ![](docs/mobile/live/06-live-servers.jpg) |
+
+*This is the real UI and the real Android Python backend, running in Chromium against live roblox.com APIs (`android/tools/live-shots.cjs`). There's no account, so the empty account picture is a labelled guest stand-in. Home rows (friends, continue, favorites, recommendations) need a signed-in account and are not shown.*
+How the launcher hands gameplay to the official client, what was verified, and what wasn't: **[docs/android-integration.md](docs/android-integration.md)**.
+
 ### ⚠️ Android limitations (read these)
 
 - **The game runs with the account signed in to the Roblox app.** The mobile Roblox app has no `roblox-player:` ticket hand-off, so switching accounts in RoLauncher changes what you *browse* (friends, favorites, servers, votes). It doesn't change who joins the game. Sign in to the matching account in the Roblox app too.
-- Joining a specific server, a friend, or a private server uses deep-link parameters that haven't yet been tested on a real phone.
+- Joining a server, a friend or a private server uses Roblox's documented deep-link parameters. The links are built from live server data, but the hand-off into the Roblox app **hasn't been tested on a real phone with a real account yet**. No gameplay screenshots exist.
 - **Security change vs upstream:** upstream sends most API calls to the third-party mirror `roproxy.com`, and its cookie jar isn't domain-scoped, so the `.ROBLOSECURITY` cookie goes there too. The Android build sends everything to `roblox.com` instead (`android/app/src/main/python/android_main.py`).
-- Roblox may show a captcha or block login inside an embedded WebView; that path has not been tested with a real account yet.
+- Roblox may show a captcha during login, which you complete on the page. A real sign-in on a phone **hasn't been tested yet**.
 - The APK is ~42 MB because it bundles a Python runtime (arm64-v8a + x86_64).
 
 ### 🛠️ Building the Android app

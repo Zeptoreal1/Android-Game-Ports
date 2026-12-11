@@ -8,9 +8,14 @@ class Auth:
     def __init__(self, client: api.Client):
         self.client = client
 
-    def _login_prompt(self):
+    START_PAGES = {
+        'login': 'https://www.roblox.com/login',
+        'signup': 'https://www.roblox.com/CreateAccount',
+    }
+
+    def _login_prompt(self, url: str = START_PAGES['login']):
         loginwindow: webview.Window = webview.create_window(
-            'Login', 'https://www.roblox.com/login', min_size=(400, 600), frameless=False)
+            'Login', url, min_size=(400, 600), frameless=False)
 
         async def check_cookie():
             while True:
@@ -34,8 +39,11 @@ class Auth:
 
         return trio.run(check_cookie)
 
-    def login(self):
-        account = self._login_prompt()
+    def login(self, start_page: str = 'login'):
+        """Opens the official roblox.com login (or sign-up) page and stores the
+        session once the user has signed in there."""
+        account = self._login_prompt(
+            self.START_PAGES.get(start_page, self.START_PAGES['login']))
         database.save_user_info({
             'id': account['id'],
             'name': account['name'],

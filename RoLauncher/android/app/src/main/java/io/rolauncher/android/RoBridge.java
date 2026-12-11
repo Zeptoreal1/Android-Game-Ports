@@ -151,27 +151,95 @@ public final class RoBridge {
 
     // ---- Launching Roblox --------------------------------------------------------------
 
-    /** Opens a roblox:// deep link in the Roblox app; opens its store page if it is missing. */
-    public static boolean launchRoblox(String uri) {
+    /** Installed Roblox client, as JSON: {"installed", "versionName", "versionCode", "enabled"}. */
+    public static String robloxClientInfo() {
+        org.json.JSONObject o = new org.json.JSONObject();
+        try {
+            o.put("package", ROBLOX_PACKAGE);
+            try {
+                android.content.pm.PackageInfo pi = appContext.getPackageManager().getPackageInfo(ROBLOX_PACKAGE, 0);
+                o.put("installed", true);
+                o.put("versionName", pi.versionName);
+                o.put("versionCode", android.os.Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode);
+                o.put("enabled", pi.applicationInfo != null && pi.applicationInfo.enabled);
+                o.put("lastUpdateTime", pi.lastUpdateTime);
+            } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+                o.put("installed", false);
+            }
+        } catch (org.json.JSONException ignored) {}
+        return o.toString();
+    }
+
+    private static String robloxVersion() {
+        try {
+            return appContext.getPackageManager().getPackageInfo(ROBLOX_PACKAGE, 0).versionName;
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            return null;
+        }
+    }
+
+    static void toast(String message) {
+        ui.post(() -> android.widget.Toast.makeText(appContext, message, android.widget.Toast.LENGTH_LONG).show());
+    }
+
+    /**
+     * Opens a roblox:// deep link in the official Roblox app (documented "direct to app"
+     * format). Returns "ok:<roblox version>", "not_installed" (and opens its store page) or
+     * "error:<reason>".
+     */
+    public static String launchRoblox(String uri) {
+        String version = robloxVersion();
+        if (version == null) {
+            Log.w(TAG, "Roblox app not installed");
+            toast("Roblox isn't installed. Opening Google Play.");
+            openStorePage();
+            return "not_installed";
+        }
         Context ctx = mainActivity.get() != null ? mainActivity.get() : appContext;
         Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(uri));
         i.setPackage(ROBLOX_PACKAGE);
         if (!(ctx instanceof MainActivity)) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
             ctx.startActivity(i);
-            return true;
+            Log.i(TAG, "Handed off to Roblox " + version + ": " + uri.replaceAll("(accessCode|linkCode)=[^&]+", "$1=***"));
+            toast("Opening Roblox " + version + "…");
+            return "ok:" + version;
         } catch (ActivityNotFoundException e) {
-            Log.w(TAG, "Roblox app not installed", e);
-            Intent store = new Intent(Intent.ACTION_VIEW,
-                    Uri.parse("market://details?id=" + ROBLOX_PACKAGE)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            Log.w(TAG, "Roblox " + version + " did not accept the deep link", e);
+            return "error:Roblox " + version + " did not accept the join link. Update Roblox and try again.";
+        } catch (RuntimeException e) {
+            Log.e(TAG, "Deep link failed", e);
+            return "error:" + e.getMessage();
+        }
+    }
+
+    /** roblox.com/share links: Roblox's app verifies these links itself, so give it the https URL. */
+    public static String openShareLink(String url) {
+        Context ctx = mainActivity.get() != null ? mainActivity.get() : appContext;
+        Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (robloxVersion() != null) i.setPackage(ROBLOX_PACKAGE);
+        try {
+            ctx.startActivity(i);
+            return "ok";
+        } catch (ActivityNotFoundException e) {
             try {
-                ctx.startActivity(store);
+                ctx.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                return "ok:browser";
             } catch (ActivityNotFoundException e2) {
-                ctx.startActivity(new Intent(Intent.ACTION_VIEW,
-                        Uri.parse("https://play.google.com/store/apps/details?id=" + ROBLOX_PACKAGE))
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                return "error:No app can open " + url;
             }
-            return false;
+        }
+    }
+
+    private static void openStorePage() {
+        Context ctx = appContext;
+        try {
+            ctx.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + ROBLOX_PACKAGE))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (ActivityNotFoundException e) {
+            ctx.startActivity(new Intent(Intent.ACTION_VIEW,
+                    Uri.parse("https://play.google.com/store/apps/details?id=" + ROBLOX_PACKAGE))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         }
     }
 

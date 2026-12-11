@@ -122,7 +122,7 @@ declare const pywebview: {
   api: {
     open_uri(uri: string): Promise<void>;
     auth: {
-      login(): Promise<{
+      login(start_page?: "login" | "signup"): Promise<{
         id: number;
         name: string;
         displayName: string;
@@ -230,6 +230,12 @@ declare const pywebview: {
       search_universes(query: string): Promise<[string, Array<Game>]>;
       search_universes_next_page(): Promise<[string, Array<Game>]>;
       search_suggestions(query: string): Promise<Array<string>>;
+      resolve_link(text: string): Promise<{
+        kind: "place" | "universe" | "url" | "share" | null;
+        game: Game | null;
+        launch: { placeId: number; jobId?: string; linkCode?: string; accessCode?: string } | null;
+        shareUrl: string | null;
+      }>;
     };
     utility: {
       launch_roblox(
@@ -238,8 +244,17 @@ declare const pywebview: {
         place_id?: number,
         follow_user_id?: number,
         job_id?: string,
-        private_id?: string
+        private_id?: string,
+        link_code?: string
       ): Promise<boolean>;
+      open_share_link(url: string): Promise<boolean>;
+      get_client_info(): Promise<{
+        platform?: string;
+        installed?: boolean;
+        versionName?: string;
+        versionCode?: number;
+        enabled?: boolean;
+      }>;
       launch_roblox_with_id(
         launch_mode: "Play" | "Edit",
         account_id: number,

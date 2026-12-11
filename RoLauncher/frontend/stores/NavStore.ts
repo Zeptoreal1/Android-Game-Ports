@@ -58,6 +58,35 @@ const userTabData = createSignal<{
 }>(); // undefined = authed user
 const isSwitchingAccount = createSignal(false);
 const isLaunchingRoblox = createSignal(false);
+const launchStatus = createSignal("");
+
+const errorText = (error: unknown) =>
+  String((error as Error)?.message ?? error)
+    .replace(/^[A-Za-z]+Error: /, "")
+    .replace(/^LoginCancelled: .*/, "Login was cancelled.");
+
+// Shows the "Launching Roblox..." overlay for a launch call, keeps it up long
+// enough to read a failure, and always clears it (a rejected call used to leave
+// the overlay up forever).
+const runLaunch = (launch: Promise<boolean | unknown>) => {
+  isLaunchingRoblox[1](true);
+  launchStatus[1]("");
+  const hold = (message: string, ms: number) =>
+    new Promise((resolve) => {
+      launchStatus[1](message);
+      setTimeout(resolve, ms);
+    });
+  return launch
+    .then((ok) => (ok === false ? hold("Roblox didn't start.", 2500) : undefined))
+    .catch((error) => {
+      console.error("Launch failed", error);
+      return hold(errorText(error), 4000);
+    })
+    .finally(() => {
+      isLaunchingRoblox[1](false);
+      launchStatus[1]("");
+    });
+};
 
 export default {
   getTab,
@@ -68,4 +97,7 @@ export default {
   userTabData,
   isSwitchingAccount,
   isLaunchingRoblox,
+  launchStatus,
+  runLaunch,
+  errorText,
 };

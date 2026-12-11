@@ -4,7 +4,7 @@ mapping/auth.py opens a login window and polls its cookies; mapping/realtime.py
 calls evaluate_js on every open window. On Android the "window" is the app's
 WebView (MainActivity) and the login window is LoginActivity.
 """
-from http.cookies import SimpleCookie
+from http.cookies import CookieError, SimpleCookie
 
 from java import jclass
 
@@ -33,12 +33,20 @@ class Window:
             if not _RoBridge.isLoginOpen():
                 raise LoginCancelled("Login window was closed")
             return []
-        jar = SimpleCookie()
+        # One SimpleCookie per cookie, like pywebview. Roblox sets many cookies;
+        # a name SimpleCookie refuses must not hide .ROBLOSECURITY.
+        jars = []
         for part in str(raw).split(";"):
             name, sep, value = part.strip().partition("=")
-            if sep:
+            if not sep:
+                continue
+            jar = SimpleCookie()
+            try:
                 jar[name] = value
-        return [jar]
+            except CookieError:
+                continue
+            jars.append(jar)
+        return jars
 
     def destroy(self):
         _RoBridge.closeLogin()

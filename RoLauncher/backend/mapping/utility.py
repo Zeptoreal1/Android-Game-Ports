@@ -23,22 +23,36 @@ else:
     from PIL import Image
 
 
-def android_deep_link(place_id=None, follow_user_id=None, job_id=None, private_id=None):
-    """Roblox mobile app deep link for the same join requests the desktop
-    PlaceLauncher URL makes. The Android Roblox app joins with whatever
-    account is signed in to it; it cannot take a launcher auth ticket."""
-    params = []
+def android_deep_link(place_id=None, follow_user_id=None, job_id=None, private_id=None, link_code=None):
+    """Roblox app deep link for the same join requests the desktop
+    PlaceLauncher URL makes, in the documented "direct to app" format
+    (create.roblox.com/docs/production/promotion/deeplinking):
+    roblox://placeId=..&gameInstanceId=..&accessCode=..&linkCode=..&userId=..
+    The Android Roblox app joins with whatever account is signed in to it;
+    it cannot take a launcher auth ticket."""
+    q = lambda v: urllib.parse.quote(str(v), safe="")
     if follow_user_id:
-        params.append(f"userId={follow_user_id}")
-    else:
-        if not place_id:
-            return None
-        params.append(f"placeId={place_id}")
-        if job_id:
-            params.append(f"gameInstanceId={urllib.parse.quote(str(job_id))}")
-        elif private_id:
-            params.append(f"accessCode={urllib.parse.quote(str(private_id))}")
-    return "roblox://experiences/start?" + "&".join(params)
+        return f"roblox://userId={q(follow_user_id)}"
+    if not place_id:
+        return None
+    params = [f"placeId={q(place_id)}"]
+    if job_id:
+        params.append(f"gameInstanceId={q(job_id)}")
+    elif private_id:
+        params.append(f"accessCode={q(private_id)}")
+    elif link_code:
+        params.append(f"linkCode={q(link_code)}")
+    return "roblox://" + "&".join(params)
+
+
+def _android_launch(uri: str) -> bool:
+    status = str(RoBridge.launchRoblox(uri))
+    if status.startswith("ok"):
+        return True
+    if status == "not_installed":
+        raise RuntimeError(
+            "The Roblox app isn't installed. Opening Google Play so you can install it.")
+    raise RuntimeError(f"Couldn't open the Roblox app: {status.removeprefix('error:')}")
 
 
 class Utility:
@@ -46,19 +60,18 @@ class Utility:
         self.client = client
         self.auth_client: mapping.auth.Auth = auth_client()
 
-    def launch_roblox(self, launch_mode: Literal["Play", "Edit"], ticket: str = None, place_id: int = None, follow_user_id: int = None, job_id: str = None, private_id: str = None) -> str:
+    def launch_roblox(self, launch_mode: Literal["Play", "Edit"], ticket: str = None, place_id: int = None, follow_user_id: int = None, job_id: str = None, private_id: str = None, link_code: str = None) -> str:
         """
         Generates a Roblox URI for launching the Roblox Player or Studio.
         """
         if IS_ANDROID:
             if launch_mode != "Play":
                 raise ValueError("Only Play is supported on Android")
-            uri = android_deep_link(place_id, follow_user_id, job_id, private_id)
+            uri = android_deep_link(place_id, follow_user_id, job_id, private_id, link_code)
             if uri is None:
-                print("Insufficient parameters for 'Play' mode")
-                return False
+                raise ValueError("Nothing to join: no place, server or user was given")
             print("Roblox deep link:", uri, flush=True)
-            return bool(RoBridge.launchRoblox(uri))
+            return _android_launch(uri)
 
         timestamp = str(int(time.time() * 1000))  # time in milliseconds
         base_uri = "roblox-player:1"
@@ -94,6 +107,12 @@ class Utility:
                     f"?request=RequestPrivateGame&placeId={place_id}"
                     f"&accessCode={private_id}"
                     f"&joinAttemptOrigin=privateServerListJoin+joinAttemptId:{attempt_id}"
+                )
+            elif link_code and place_id:
+                place_launcher_url += (
+                    f"?request=RequestPrivateGame&placeId={place_id}"
+                    f"&linkCode={link_code}"
+                    f"&joinAttemptOrigin=privateServerLinkJoin+joinAttemptId:{attempt_id}"
                 )
             elif place_id:
                 place_launcher_url += (
@@ -149,6 +168,26 @@ class Utility:
         #         )
 
         raise ValueError("Invalid parameters for CreateRobloxURI")
+
+    def open_share_link(self, url: str) -> bool:
+        """Hands a roblox.com/share link to the Roblox app, which checks the
+        invite and the signed-in account's access itself."""
+        if not str(url).startswith("https://www.roblox.com/share"):
+            raise ValueError("Not a Roblox share link")
+        if IS_ANDROID:
+            status = str(RoBridge.openShareLink(url))
+            if status.startswith("ok"):
+                return True
+            raise RuntimeError(f"Couldn't open the share link: {status.removeprefix('error:')}")
+        import webbrowser
+        return webbrowser.open(url)
+
+    def get_client_info(self) -> dict:
+        """Installed Roblox client (Android: com.roblox.client package)."""
+        if IS_ANDROID:
+            import json
+            return json.loads(str(RoBridge.robloxClientInfo()))
+        return {"platform": "windows"}
 
     def launch_roblox_with_id(self, launch_mode: Literal["Play", "Edit"], account_id: int, place_id: int = None, follow_user_id: int = None, job_id: str = None, private_id: str = None) -> str:
         if IS_ANDROID:

@@ -10,6 +10,7 @@ import HomeLayout from "./layouts/HomeLayout";
 import Game from "./views/Game";
 import Search from "./views/Search";
 import Profile from "./views/Profile";
+import { openRobloxLink } from "./utils/RobloxLink";
 
 function LoginOrHome() {
   const [isLoginLoading] = UserStore.isLoginLoading;
@@ -55,6 +56,9 @@ function LoginOrHome() {
             const data = await pywebview.api.games.get_authed_favorites(50);
             setGameFav(data);
           }
+
+          const pending = (window as any).__rlPendingLink;
+          if (pending) (window as any).rolauncherOpenLink(pending);
 
           if (gameRecs().length === 0) {
             const data = await pywebview.api.games.get_authed_recommendations(50);
@@ -142,6 +146,12 @@ function LoginOrHome() {
 }
 
 (window as any).rolauncherBack = () => NavStore.back();
+// Links shared to the Android app ("Share" -> RoLauncher) arrive here.
+(window as any).rolauncherOpenLink = (link: string) => {
+  if (!UserStore.isDataAvailable[0]()) return; // picked up after login (see below)
+  (window as any).__rlPendingLink = undefined;
+  openRobloxLink(link);
+};
 
 function App() {
   return (

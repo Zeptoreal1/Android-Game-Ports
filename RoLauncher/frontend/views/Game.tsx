@@ -272,19 +272,16 @@ export default function Game() {
 
   const handleJoin = ({ jobId, privateId }: { jobId?: string; privateId?: string }) => {
     if (!gameData) return;
-    NavStore.isLaunchingRoblox[1](true);
-    pywebview.api.utility
-      .launch_roblox(
+    NavStore.runLaunch(
+      pywebview.api.utility.launch_roblox(
         "Play",
         undefined,
         gameData.placeId,
         undefined,
         jobId ?? undefined,
-        privateId ?? undefined,
+        privateId ?? undefined
       )
-      .then(() => {
-        NavStore.isLaunchingRoblox[1](false);
-      });
+    );
   };
 
   return (
@@ -461,7 +458,7 @@ export default function Game() {
               </p>
             </div>
           </Show>
-          <div class={`grid grid-cols-4 max-md:grid-cols-2 gap-2 h-fit ${isLoading() ? "opacity-30" : ""}`}>
+          <div class={`grid grid-cols-4 max-md:grid-cols-2 max-sm:grid-cols-1 gap-2 h-fit ${isLoading() ? "opacity-30" : ""}`}>
             <Show when={serverTab() === "Public"}>
               <For each={paginatedPublicServers()}>
                 {(server: Server, index) => (

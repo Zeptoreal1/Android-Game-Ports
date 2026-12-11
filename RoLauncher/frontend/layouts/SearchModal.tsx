@@ -3,6 +3,7 @@ import { SearchIcon } from "@/components/icons/SearchIcon";
 import NavStore from "@/stores/NavStore";
 import searchQuery from "@/stores/SearchStore";
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
+import { looksLikeRobloxLink, openRobloxLink } from "@/utils/RobloxLink";
 
 export default function SearchModal(props: any) {
   const [open, setOpen] = createSignal(false);
@@ -15,7 +16,7 @@ export default function SearchModal(props: any) {
 
   const handleSearch = (query: string) => {
     queryString = query;
-    if (query.trim() === "") {
+    if (query.trim() === "" || looksLikeRobloxLink(query)) {
       setSearchResults([]);
       setSelectedIndex(-1);
       return;
@@ -36,6 +37,16 @@ export default function SearchModal(props: any) {
   });
 
   const handleEnter = (query: string) => {
+    if (looksLikeRobloxLink(query)) {
+      setOpen(false);
+      openRobloxLink(query).then((handled) => {
+        if (!handled) {
+          setSearchQuery(query);
+          NavStore.goTo("Search");
+        }
+      });
+      return;
+    }
     setSearchQuery(query);
     NavStore.goTo("Search");
     setOpen(false);
@@ -83,7 +94,7 @@ export default function SearchModal(props: any) {
                 ref={inputRef}
                 type="text"
                 spellcheck="false"
-                placeholder="Search games or players..."
+                placeholder="Search games, players, place IDs or links..."
                 onInput={(e) => handleSearch(e.currentTarget.value)}
                 class="bg-transparent outline-none ml-2 flex-1 text-white placeholder-white/50 selection:bg-white/30"
               />

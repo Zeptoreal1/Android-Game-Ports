@@ -13,6 +13,25 @@ _api = None
 _lock = threading.Lock()
 
 
+def _use_roblox_hosts_only():
+    """Upstream defaults to the third-party roproxy.com mirror (Client's default
+    base_url, its _url_generator_roproxy, and the temporary Client that checks a
+    new login), and its cookie jar is not domain-scoped, so .ROBLOSECURITY would
+    be sent there. On Android every URL generator is pointed at roblox.com."""
+    from api.utilities import url as url_module
+    if getattr(url_module.URLGenerator, "_rolauncher_android", False):
+        return
+    original_init = url_module.URLGenerator.__init__
+
+    def init(self, base_url, *args, **kwargs):
+        if str(base_url).endswith("roproxy.com"):
+            base_url = "roblox.com"
+        original_init(self, base_url, *args, **kwargs)
+
+    url_module.URLGenerator.__init__ = init
+    url_module.URLGenerator._rolauncher_android = True
+
+
 class Api:
     def __init__(self):
         from mapping.database import initialize_database, get_last_account
@@ -24,15 +43,10 @@ class Api:
         from mapping.realtime import Realtime
         import api
 
+        _use_roblox_hosts_only()
         initialize_database()
         last = get_last_account()
         client = api.Client(last.get("cookie") if last else None)
-        # Upstream defaults to the third-party roproxy.com mirror for most
-        # endpoints, and its cookie jar is not domain-scoped, so the
-        # .ROBLOSECURITY cookie would be sent there. The Android build talks
-        # to roblox.com directly (same paths).
-        client._url_generator.base_url = "roblox.com"
-        client._url_generator_roproxy.base_url = "roblox.com"
         self.client = client
         self.auth = Auth(client)
         self.user = User(client)
@@ -102,4 +116,7 @@ def self_test():
     results["deep_link_job"] = android_deep_link(place_id=1818, job_id="abc-123")
     results["deep_link_follow"] = android_deep_link(follow_user_id=1)
     results["base_url"] = a.client._url_generator.base_url
+    results["roproxy_generator"] = a.client._url_generator_roproxy.base_url
+    import api as api_module
+    results["temp_client_base_url"] = api_module.Client(enable_websocket=False)._url_generator.base_url
     return json.dumps(results)
