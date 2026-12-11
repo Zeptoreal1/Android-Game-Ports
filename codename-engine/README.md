@@ -42,7 +42,8 @@ An unofficial Android (arm64) build of [Codename Engine](https://github.com/Code
 2. `HScript.importFailedCallback` takes hscript-improved's new third argument.
 3. `BootStatus` no longer reads `Shader.__lastProgramError`, an unpublished OpenFL field.
 4. The unused `format` haxelib is dropped. With it defined, the pinned Lime compiles a broken PNG path.
-5. Project: package `io.androidgameports.codename` (so it can't collide with an official build), arm64 only, launcher icons made with Pillow.
+5. Target SDK 35 → 36, because SDL3's Java code in the pinned Lime calls an API 36 method.
+6. Project: package `io.androidgameports.codename` (so it can't collide with an official build), arm64 only, launcher icons made with Pillow.
 
 ### Fork fixes (`patch-libs.py`)
 

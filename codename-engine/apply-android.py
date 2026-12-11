@@ -55,7 +55,13 @@ edit("source/funkin/mobile/BootStatus.hx",
 #    pinned Lime's Image.hx compiles a code path that lacks its imports.
 edit("project.xml", '\t<haxelib name="format" unless="STRIPPED_COMPILE"/>\n', "")
 
-# 5. Project: this build's package id, arm64 only, build stamp, icons, signing.
+# 5. SDL3's Java code (in the pinned Lime) calls Display.getHighestHdrSdrRatio,
+#    an API 36 method, and Lime compiles against the target SDK.
+edit("project.xml",
+     '<android minimum-sdk-version="24" target-sdk-version="35" />',
+     '<android minimum-sdk-version="24" target-sdk-version="36" />')
+
+# 6. Project: this build's package id, arm64 only, build stamp, icons, signing.
 android_xml = [
     "\t<!-- Android build (android-game-ports/codename-engine) -->",
     f"\t<app package={quoteattr(package)} packageName={quoteattr(package)} if=\"android\"/>",
