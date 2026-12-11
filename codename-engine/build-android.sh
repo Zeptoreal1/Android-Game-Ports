@@ -97,8 +97,18 @@ rm -rf "$engine/.git"
 step "Build APK (Haxe -> C++ -> arm64, then Gradle)"
 cd "$engine"
 haxelib run lime build android -release -arm64 -nocffi -nocolor 2>&1 | tee "$evidence/lime-build.txt" | grep -vE '^\s*$|Compiling |^ - ' || true
+find_apk() { find export/release/android/bin/app/build/outputs/apk/release -name '*.apk' -print -quit 2>/dev/null || true; }
+# Gradle downloads its plugins from Maven, which sometimes answers 429 (rate
+# limited). The native libraries are already built, so retry only Gradle.
+for wait_s in 60 120 240; do
+  [[ -n "$(find_apk)" ]] && break
+  [[ -f export/release/android/bin/app/src/main/jniLibs/arm64-v8a/libApplicationMain.so ]] || break
+  echo "Gradle did not produce an APK; retrying in ${wait_s}s."
+  sleep "$wait_s"
+  (cd export/release/android/bin && ./gradlew assembleRelease --no-daemon) >>"$evidence/lime-build.txt" 2>&1 || true
+done
 rm -f "$key_props" "$work/signing.p12"
-apk="$(find export/release/android/bin/app/build/outputs/apk/release -name '*.apk' -print -quit 2>/dev/null || true)"
+apk="$(find_apk)"
 if [[ -z "$apk" ]]; then
   echo "No APK was produced. Last build lines:" >&2
   tail -60 "$evidence/lime-build.txt" >&2

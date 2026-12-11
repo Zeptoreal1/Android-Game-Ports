@@ -2,6 +2,15 @@
 
 An unofficial Android (arm64) build of [Codename Engine](https://github.com/CodenameCrew/CodenameEngine), the Friday Night Funkin' engine by CodenameCrew, with touch controls so it plays on a phone. It's built from the pinned upstream source plus a small, scripted set of Android changes. Nothing is pre-built or copied from other ports.
 
+## Status (2026-12-11)
+
+| Check | Result |
+| :--- | :--- |
+| Engine and port code type-check for Android | Passed (the whole engine with `-D android -D mobile`) |
+| Full native build → signed arm64 APK | Passed in a Linux cloud container: 334 MB, package `io.androidgameports.codename`, all 906 upstream asset files packaged, 16 KB-aligned native libraries |
+| GitHub Actions build and emulator test | **Not run.** GitHub refused to start the job because of the account's billing/spending limit. The workflow is ready; it starts on the next push once billing is fixed. |
+| Runs on a phone or emulator | **Not verified yet.** No emulator was available, so launch, touch controls and gameplay are still untested. Treat the APK as a test candidate. |
+
 ## What you get
 
 - The upstream engine and its bundled base game: title, menus, Story Mode, Freeplay, options, credits, songs, charts, scripts and videos.

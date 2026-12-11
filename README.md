@@ -6,6 +6,10 @@ Unofficial Android ports, signed test APKs, and honest notes on what actually ru
 
 [**Current Impostor V4 test**](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47707020668) · [**GitHub Releases**](https://github.com/Zeptoreal1/Android-Game-Ports/releases) · [**Phone install help**](docs/install.md) · [**Build and test guide**](docs/build-and-test.md) · [**Project handoff**](project-memory/HANDOFF.md)
 
+## New: Codename Engine (Friday Night Funkin')
+
+An arm64 Android build of [Codename Engine](https://github.com/CodenameCrew/CodenameEngine) with touch controls: invisible lanes in songs, plus a D-pad and confirm/back buttons in menus. The first signed test APK builds, but **it hasn't been run on a phone or emulator yet**. See [codename-engine/README.md](codename-engine/README.md) for the changes, how to build it and what's verified.
+
 ## Current project: VS Impostor V4
 
 This port is based on the original 2023 **VS Impostor V4**, not Impostor Legacy or a different mod. It uses the original game’s screens, fonts, animations, music, charts, and cutscenes. Android-specific work focuses on touch input, audio and video playback, and making the original assets load reliably.

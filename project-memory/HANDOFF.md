@@ -49,6 +49,13 @@
 2. Verify the new original-X controls in Credits and Settings, Android Back in gameplay, and Story ship swipes away from the ship. Latest request: skip the blocking flashing warning and leave flashing off for a fresh install; cap gameplay at 90 FPS with VSync.
 3. Add verified buildable source under `Impostor V4 Source/` only after the full port is ready. Keep original credits and upstream asset terms.
 
+## Codename Engine Android (separate project)
+
+- **Source:** [CodenameCrew/CodenameEngine](https://github.com/CodenameCrew/CodenameEngine) pinned at `cb28cbd68105b6ab47752fe3addf5e1fc53a118b`. All fork pins are in [codename-engine/pins.env](../codename-engine/pins.env). Work branch: `claude/exciting-cori-p785ti`.
+- **Verified:** the full build to a signed arm64 APK (package `io.androidgameports.codename`, 334 MB, all 906 upstream assets) succeeded in a cloud container on 2026-12-11. Required fixes are scripted in `apply-android.py` (engine) and `patch-libs.py` (cne-openfl BGRA typo, cne-lime `glClearDepth` on GLES, ImGui needing `libGLESv3`).
+- **Not verified:** launch, first-launch asset extraction, touch lanes, menu pad and Back-to-pause on any emulator or phone. The workflow's first run (48865597743) never started because GitHub cited failed payments/spending limit.
+- **Decisions:** Lime tools run with `-nocffi` (no host native library); Android launcher icons are generated from upstream `icon.png`; base assets are copied to app storage on first launch, because engine folder listing and video playback need real files.
+
 ## Keeping this accurate
 
 Codex reads this file and CI.json at the start of repository work. The scheduled Codex refresh updates [CI.json](CI.json) when job status changes. The GitHub workflow keeps [RECENT-CI.json](RECENT-CI.json), a bounded timeline of the last eight runs. Neither copies raw logs or chat history. This handoff gets edited only for a meaningful verified project decision, with a run or commit link where possible. No personal information, secrets, raw logs, or chat history belong here.
