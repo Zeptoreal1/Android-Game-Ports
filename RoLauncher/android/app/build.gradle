@@ -84,6 +84,7 @@ chaquopy {
             // Chaquopy's Android build of cryptography (Fernet API unchanged).
             install "cryptography==42.0.8"
             install "cffi==1.17.1"
+            install "chaquopy-libffi==3.3"
             install "pycparser==2.23"
         }
     }

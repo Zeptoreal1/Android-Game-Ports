@@ -40,6 +40,14 @@ Tap **Login**, or **Create account** for a new one. Roblox's own page opens insi
 *This is the real UI and the real Android Python backend, running in Chromium against live roblox.com APIs (`android/tools/live-shots.cjs`). There's no account, so the empty account picture is a labelled guest stand-in. Home rows (friends, continue, favorites, recommendations) need a signed-in account and are not shown.*
 How the launcher hands gameplay to the official client, what was verified, and what wasn't: **[docs/android-integration.md](docs/android-integration.md)**.
 
+### Private servers
+
+| Phone | No servers / signed out | Desktop |
+| :---: | :---: | :---: |
+| ![](docs/mobile/private-servers-phone.jpg) | ![](docs/mobile/private-servers-phone-empty.jpg) | ![](docs/mobile/private-servers-desktop.jpg) |
+
+*Each private server card shows its name, owner, a Live, Empty or Full badge, who's in it, how full it is, and a Join button. The bar on top joins a pasted private-server invite or share link. Roblox lists only private servers your account owns or was invited to, so these servers are **sample data** for layout. The empty state shows what a guest sees.*
+
 ### ⚠️ Android limitations (read these)
 
 - **The game runs with the account signed in to the Roblox app.** The mobile Roblox app has no `roblox-player:` ticket hand-off, so switching accounts in RoLauncher changes what you *browse* (friends, favorites, servers, votes). It doesn't change who joins the game. Sign in to the matching account in the Roblox app too.

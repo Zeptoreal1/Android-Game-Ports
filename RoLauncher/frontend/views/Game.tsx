@@ -9,6 +9,9 @@ import { SortAsc } from "@/components/icons/SortAsc";
 import { SortDesce } from "@/components/icons/SortDesce";
 import LazyImage from "@/components/LazyImage";
 import Pagination from "@/components/Pagination";
+import PrivateServerCard from "@/components/PrivateServerCard";
+import { LockIcon } from "@/components/icons/LockIcon";
+import { openRobloxLink } from "@/utils/RobloxLink";
 import ShortcutModal from "@/layouts/ShortcutModal";
 import NavStore from "@/stores/NavStore";
 import UserStore from "@/stores/UserStore";
@@ -270,6 +273,14 @@ export default function Game() {
     setIsFavorited(!isFavorited());
   };
 
+  const [inviteLink, setInviteLink] = createSignal("");
+  const joinInvite = async (e?: Event) => {
+    e?.preventDefault();
+    const link = inviteLink().trim();
+    if (!link) return;
+    await openRobloxLink(link);
+  };
+
   const handleJoin = ({ jobId, privateId }: { jobId?: string; privateId?: string }) => {
     if (!gameData) return;
     NavStore.runLaunch(
@@ -429,6 +440,27 @@ export default function Game() {
             </div>
           </div>
         </div>
+        <Show when={serverTab() === "Private"}>
+          <form
+            onSubmit={joinInvite}
+            class="flex items-center gap-2 -mb-2 p-1.5 pl-4 rounded-full bg-white/10 ring-1 ring-white/10 focus-within:ring-white/30 transition-shadow">
+            <LockIcon class="size-4 opacity-50 shrink-0" />
+            <input
+              type="text"
+              inputmode="url"
+              value={inviteLink()}
+              onInput={(e) => setInviteLink(e.currentTarget.value)}
+              placeholder="Paste a private server invite or share link"
+              class="flex-1 min-w-0 bg-transparent outline-none text-xs placeholder:opacity-50 py-2"
+            />
+            <button
+              type="submit"
+              disabled={!inviteLink().trim()}
+              class="shrink-0 px-4 py-2 rounded-full bg-white text-black text-xs font-semibold cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed active:scale-95 transition-[scale,opacity]">
+              Join
+            </button>
+          </form>
+        </Show>
         <div class="min-h-80 flex flex-col justify-between relative">
           <Show when={isLoading()}>
             <div class="size-full flex flex-col justify-center items-center absolute">
@@ -452,13 +484,19 @@ export default function Game() {
             when={
               !isLoading() && paginatedPrivateServers().length === 0 && serverTab() === "Private"
             }>
-            <div class="size-full flex flex-col justify-center items-center absolute">
-              <p class="text-[10px] opacity-50 mt-4 h-5">
-                No private servers found / Private server is disabled
+            <div class="size-full flex flex-col justify-center items-center absolute text-center px-6 gap-2 pt-16">
+              <div class="size-14 rounded-2xl bg-white/10 flex items-center justify-center">
+                <LockIcon class="size-7 opacity-60" />
+              </div>
+              <p class="text-sm font-semibold">No private servers to show</p>
+              <p class="text-xs opacity-50 max-w-sm">
+                Roblox only lists private servers you own or were invited to, and only when you're
+                signed in. Some experiences turn private servers off. Got an invite link? Paste it
+                above.
               </p>
             </div>
           </Show>
-          <div class={`grid grid-cols-4 max-md:grid-cols-2 max-sm:grid-cols-1 gap-2 h-fit ${isLoading() ? "opacity-30" : ""}`}>
+          <div class={`grid ${serverTab() === "Private" ? "grid-cols-3 max-lg:grid-cols-2 max-sm:grid-cols-1 gap-3" : "grid-cols-4 max-md:grid-cols-2 max-sm:grid-cols-1 gap-2"} h-fit ${isLoading() ? "opacity-30" : ""}`}>
             <Show when={serverTab() === "Public"}>
               <For each={paginatedPublicServers()}>
                 {(server: Server, index) => (
@@ -499,36 +537,11 @@ export default function Game() {
             <Show when={serverTab() === "Private"}>
               <For each={paginatedPrivateServers()}>
                 {(server: PrivateServer, index) => (
-                  <button
-                    onClick={() => handleJoin({ privateId: server.accessCode })}
-                    class="p-4 px-6 bg-white/10 hover:bg-white/15 transition-[scale,background-color] duration-300 ease-out rounded-2xl flex-1 group cursor-pointer active:scale-90 relative overflow-hidden h-fit flex flex-col  items-start animate-[fadeIn_0.3s_ease-out_forwards] opacity-0 invisible"
-                    style={{ "animation-delay": `${index() * 100}ms` }}>
-                    <p class="text-left text-xs opacity-50">
-                      {server.name} ({server.playing}/{server.maxPlayers})
-                    </p>
-                    <div class="flex min-w-10 -space-x-4 mt-2">
-                      <For each={server.playerAvatars}>
-                        {(avatar, i) => (
-                          <LazyImage
-                            src={avatar}
-                            style={{ "z-index": i() }}
-                            class="size-10 border-2 border-white/10 rounded-full  bg-neutral-400"
-                          />
-                        )}
-                      </For>
-                      <Show when={server.playing > 5}>
-                        <p class="bg-neutral-500 p-0.5 px-1.5 h-fit rounded-full text-xs text-center z-10">
-                          {server.playing - 5}+
-                        </p>
-                      </Show>
-
-                      <ServerIcon class="opacity-5 size-30 absolute pointer-events-none -bottom-10 -right-10" />
-                    </div>
-
-                    <p class="text-left text-[10px] mt-2 opacity-50 truncate">
-                      Owned by {server.owner.displayName}
-                    </p>
-                  </button>
+                  <PrivateServerCard
+                    server={server}
+                    index={index()}
+                    onJoin={() => handleJoin({ privateId: server.accessCode })}
+                  />
                 )}
               </For>
             </Show>

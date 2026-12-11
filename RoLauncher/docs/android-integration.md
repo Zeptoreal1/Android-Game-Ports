@@ -38,6 +38,23 @@ RoLauncher is a **launcher**: it signs in to Roblox's web services, lets you bro
 | Updates | Google Play updates the Roblox app. If it's too old to join, the Roblox app itself asks to update | n/a |
 | Errors | Login cancel and network errors appear on the login screen. Launch failures show on the "Launching Roblox…" overlay, which now always clears. Connection errors on the login page show a Retry screen | Chromium + code path |
 
+### On an Android emulator (API 34, x86_64, no hardware acceleration)
+
+The APK's self-test (`am start -n io.rolauncher.android/.MainActivity --ez selftest true`) passes inside the real app:
+
+```
+I python.stdout: RoLauncher: added Android stand-in for socket.if_indextoname
+I python.stdout: RoLauncher: added Android stand-in for socket.if_nametoindex
+I RoLauncher: RL-SELFTEST {"api": "Api", "fernet_keystore_roundtrip": true, "fernet_key_valid": true, "last_account": null, "db_path": "/data/user/0/io.rolauncher.android/files/RoLauncher/user_data.db", "msgpack": true, "deep_link_job": "roblox://placeId=1818&gameInstanceId=abc-123", "deep_link_follow": "roblox://userId=1", "base_url": "roblox.com", "roproxy_generator": "roblox.com", "temp_client_base_url": "roblox.com"}
+```
+
+The first emulator runs found two bugs that stopped the backend from starting on any phone. The Linux tests couldn't catch either one:
+
+1. Python 3.13 on Android reports `sys.platform == "android"`, so trio 0.32 picked the wrong I/O backend, and Android's `socket` module lacks `if_indextoname` / `if_nametoindex`. `android_main._import_trio` imports trio with epoll and adds stand-ins that raise `OSError`, used only for IPv6 interface names.
+2. `cffi` needs `libffi.so` from the separate `chaquopy-libffi` package, which `--no-deps` had skipped. It is now pinned.
+
+Screen captures from that emulator image came back black, and its Google Play services crashed repeatedly, which took the app down with it until Play services was disabled. So there are no on-device screenshots.
+
 ## Not verified, and why
 
 - **Real login on a phone, and joining a real multiplayer server.** I don't have an authorised Roblox account to test with, and I shouldn't ask anyone to send me credentials. The only emulator available ran without hardware acceleration, and its image has neither Google Play nor the Roblox app. GitHub Actions couldn't start this repo's emulator job because of a billing hold. There are **no gameplay screenshots**, and none will be made up.

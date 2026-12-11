@@ -6,8 +6,53 @@ supervisor, MessageBox, updater, CLI shortcut mode) are not used on Android.
 """
 import json
 import os
+import sys
 import threading
 import traceback
+
+
+def _import_trio():
+    """Python 3.13 on Android reports sys.platform == "android". trio 0.32
+    picks its I/O backend at import time from sys.platform == "linux" checks,
+    and with "android" it tries the kqueue names, so `import trio` fails (seen
+    on an API 34 emulator). Android runs the Linux kernel, so epoll is the
+    right backend: report "linux" only while trio is first imported.
+
+    trio.socket also imports socket.if_indextoname / if_nametoindex
+    unconditionally on CPython, and Android's Python 3.13 socket module lacks
+    them. They only map IPv6 interface scope names, so stand-ins that raise
+    OSError are added for any socket name trio asks for and Android lacks."""
+    if sys.platform != "android" or "trio" in sys.modules:
+        return
+    import re
+    import socket
+
+    def missing(name):
+        def unsupported(*_args):
+            raise OSError("socket.%s is not available on Android" % name)
+        unsupported.__name__ = name
+        return unsupported
+
+    sys.platform = "linux"
+    try:
+        for _ in range(8):
+            try:
+                import trio  # noqa: F401  (also imports trio.lowlevel, trio.socket)
+                return
+            except ImportError as e:
+                m = re.match(r"cannot import name '(\w+)' from 'socket'", str(e))
+                if not m or hasattr(socket, m.group(1)):
+                    raise
+                setattr(socket, m.group(1), missing(m.group(1)))
+                print("RoLauncher: added Android stand-in for socket.%s" % m.group(1))
+                for mod in [k for k in sys.modules if k == "trio" or k.startswith("trio.")]:
+                    del sys.modules[mod]
+        import trio  # noqa: F401
+    finally:
+        sys.platform = "android"
+
+
+_import_trio()
 
 _api = None
 _lock = threading.Lock()
