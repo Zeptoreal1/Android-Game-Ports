@@ -1,1 +1,0 @@
-Pure-Python files from msgpack 1.0.2 (sdist on PyPI), unmodified. Apache License 2.0, see COPYING.
