@@ -43,6 +43,15 @@
 
 [Freeplay QA 47785888370](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47785888370) and [retry 47791664888](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47791664888) captured actual gameplay on Clean19 for Who, Top 10, Voting Time, Torture and Sussus Moogus. Boiling Point exited during startup after a fragment-shader overload error on the Android emulator. [Special tracks QA 47794415726](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47794415726) captured Finale, Identity Crisis, Sauces Moogus, ROOMCODE and Tomongus Tuesday. [Requested tracks QA 47794842116](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47794842116) visually verified Danger and Double Kill; O2 did not reach gameplay: the Android chart loader looked up lowercase `assets/data/o2/o2-hard.json`, while the pinned source stores `assets/preload/data/O2/O2-hard.json`. The original O2 audio and events also use uppercase directory names; no candidate changes were made. These are emulator gameplay starts, not complete clears or physical phone tests. No changes to the signed APK were made for screenshots.
 
+## Separate project: RoLauncher Android
+
+- Fork of [miukyo/rolauncher](https://github.com/miukyo/rolauncher) (MIT) under `RoLauncher/`, on branch `claude/upbeat-meitner-dfb4xm`. Commit `bf94b30` imports upstream unmodified; later commits hold the port.
+- **Design:** The original Solid UI runs in a WebView. The original Python backend runs under Chaquopy 17 (Python 3.13), behind a `window.pywebview.api` shim. Games launch through `roblox://experiences/start` deep links in the official Roblox app. That app's own sign-in decides which account plays, so the launcher's account switch affects browsing only. Phone layout uses only `max-md:` rules; desktop element geometry matched the upstream build.
+- **Security decision:** Upstream sends `.ROBLOSECURITY` to `roproxy.com` (third-party mirror; the cookie jar isn't domain-scoped, confirmed with httpx 0.28.1). The Android build routes all hosts to `roblox.com`. The desktop code is unchanged.
+- **Verified:** Debug and release APKs build locally. The Android Python path passes on Linux with a stubbed Java bridge.
+- **Unverified:** Emulator run, a real login and joining a game.
+- **CI:** The first `RoLauncher Android` workflow run (48747131062) was not started by GitHub. The annotation says account payments failed or the spending limit must be raised. CI needs that billing fix.
+
 ## Next decisions
 
 1. Verify that Story Mode and Freeplay stay on screen and start a song. Capture real screenshots for both screens, the first level, Voting Time, and the invisible lanes annotated on a gameplay screenshot. Report unavailable screenshots honestly.
