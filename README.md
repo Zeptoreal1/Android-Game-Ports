@@ -4,7 +4,7 @@
 
 Unofficial Android ports, signed test APKs, and honest notes on what actually runs. This repository is private. Sign into the GitHub account with access before opening downloads.
 
-[**Current Impostor V4 test**](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47707020668) · [**GitHub Releases**](https://github.com/Zeptoreal1/Android-Game-Ports/releases) · [**Phone install help**](docs/install.md) · [**Build and test guide**](docs/build-and-test.md) · [**Project handoff**](project-memory/HANDOFF.md)
+[**Current Impostor V4 test**](https://github.com/Zeptoreal1/Android-Game-Ports/actions/runs/47707020668) · [**GitHub Releases**](https://github.com/Zeptoreal1/Android-Game-Ports/releases) · [**Phone install help**](docs/install.md) · [**Build and test guide**](docs/build-and-test.md) · [**Project handoff**](project-memory/HANDOFF.md) · [**RoLauncher for Android**](RoLauncher/README.md)
 
 ## Current project: VS Impostor V4
 
@@ -37,9 +37,26 @@ This port is based on the original 2023 **VS Impostor V4**, not Impostor Legacy 
 - Improve navigation without redesigning menus: reuse the game’s X, support Android Back, and make Credits swipe without opening links accidentally.
 - Once the full port is ready, add the buildable Android source under **`Impostor V4 Source/`** along with setup, build, and asset instructions. For now, the repository has build scripts and patch files, not a complete source checkout.
 
+## RoLauncher for Android (mobile fork)
+
+[RoLauncher](RoLauncher/README.md) is a fork of [miukyo/rolauncher](https://github.com/miukyo/rolauncher), a custom Roblox launcher with account switching. The Android port keeps the original Solid UI and Python backend: the UI runs in a WebView and the backend under Chaquopy. On phones the layout reflows to one column, and you get pinned home-screen shortcuts and Android Back. Games open in the official Roblox app.
+
+![RoLauncher desktop vs Android phone](RoLauncher/docs/mobile/comparison.png)
+
+| Check | Result |
+| :--- | :--- |
+| Debug and release APKs (`io.rolauncher.android`, 0.0.3-android) | Build locally with Gradle and Chaquopy |
+| Android Python path (imports, Keystore-style Fernet, DB, deep links, cookie parsing) | Passes on Linux with a stubbed Java bridge |
+| Desktop layout unchanged | Element geometry matches the upstream build at 1919×1003 |
+| Phone layout | Rendered at Pixel 7 size with placeholder data (comparison above) |
+| Emulator run, real login, joining a game | **Not verified yet.** See [RoLauncher limitations](RoLauncher/README.md#%EF%B8%8F-android-limitations-read-these) |
+
+The game always runs with the account signed in to the Roblox app. RoLauncher's account switcher changes what you browse, not who joins.
+
 ## Credits
 
 - [VS Impostor V4](https://github.com/Clowfoe/IMPOSTOR-UPDATE) by the original Impostor team, artists, musicians, and contributors.
 - [Friday Night Funkin’ and V-Slice](https://github.com/FunkinCrew/Funkin) by The Funkin’ Crew and contributors.
+- [RoLauncher](https://github.com/miukyo/rolauncher) by miukyo (MIT); its `backend/api` is adapted from [ro.py](https://github.com/ro-py/ro.py). RoLauncher is not affiliated with Roblox Corporation.
 
 These are unofficial private builds. Keep the APKs within their intended audience and follow each upstream project’s code and asset terms.
