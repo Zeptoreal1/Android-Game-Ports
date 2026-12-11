@@ -126,6 +126,18 @@ public final class Ui {
         return row;
     }
 
+    /** A row with its control under the heading, for wide controls (swatches, choices). */
+    public static LinearLayout stackedRow(Context c, CharSequence heading, View control) {
+        LinearLayout row = new LinearLayout(c);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(px(c, 16), px(c, 12), px(c, 14), px(c, 14));
+        row.addView(text(c, heading, 15, Theme.TEXT));
+        LinearLayout.LayoutParams lp = wide();
+        lp.topMargin = px(c, 10);
+        row.addView(control, lp);
+        return row;
+    }
+
     /** Stud's switch: a square track, the accent when on. */
     public static Switch toggle(Context c, boolean on, CompoundButton.OnCheckedChangeListener listener) {
         Switch s = new Switch(c);

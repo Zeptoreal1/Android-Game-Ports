@@ -62,8 +62,8 @@ public class SettingsActivity extends StudActivity {
 
     /** Stud's sidebar entry: kRaised, an accent bar on the left when selected. */
     private TextView tabButton(int i) {
-        TextView t = Ui.text(this, getString(TABS[i]), 15, i == tab ? Theme.TEXT : Theme.SECONDARY);
-        t.setPadding(Ui.px(this, 16), Ui.px(this, 9), Ui.px(this, 16), Ui.px(this, 9));
+        TextView t = Ui.text(this, getString(TABS[i]), 14, i == tab ? Theme.TEXT : Theme.SECONDARY);
+        t.setPadding(Ui.px(this, 11), Ui.px(this, 9), Ui.px(this, 11), Ui.px(this, 9));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(i == tab ? ((Theme.accent(this) & 0x00ffffff) | 0x1a000000) : Theme.RAISED);
         bg.setStroke(Ui.px(this, 1), i == tab ? Theme.accent(this) : Theme.LINE);
@@ -79,7 +79,7 @@ public class SettingsActivity extends StudActivity {
         for (int j = 0; j < TABS.length; j++) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.rightMargin = Ui.px(this, 8);
+            lp.rightMargin = Ui.px(this, 6);
             tabBar.addView(tabButton(j), lp);
         }
         content.removeAllViews();
@@ -169,12 +169,7 @@ public class SettingsActivity extends StudActivity {
             lp.leftMargin = Ui.px(this, 6);
             swatches.addView(sw, lp);
         }
-        LinearLayout accentRow = Ui.row(this, getString(R.string.accent), null, null);
-        accentRow.setOrientation(LinearLayout.VERTICAL);
-        accentRow.setGravity(Gravity.START);
-        LinearLayout.LayoutParams sl = Ui.wide(this, 10);
-        accentRow.addView(swatches, sl);
-        card.addView(accentRow);
+        card.addView(Ui.stackedRow(this, getString(R.string.accent), swatches));
         card.addView(Ui.row(this, getString(R.string.grid), null, Ui.toggle(this, s.grid(), (b, on) -> {
             s.setGrid(on);
             recreate();
@@ -197,11 +192,7 @@ public class SettingsActivity extends StudActivity {
             lp.leftMargin = Ui.px(this, 6);
             radii.addView(t, lp);
         }
-        LinearLayout radiusRow = Ui.row(this, getString(R.string.corner_radius), null, null);
-        radiusRow.setOrientation(LinearLayout.VERTICAL);
-        radiusRow.setGravity(Gravity.START);
-        radiusRow.addView(radii, Ui.wide(this, 10));
-        card.addView(radiusRow);
+        card.addView(Ui.stackedRow(this, getString(R.string.corner_radius), radii));
         addCard(card);
     }
 

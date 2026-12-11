@@ -26,7 +26,17 @@ public final class RobloxApi {
         public String icon = "";
     }
 
+    /** One retry: a phone's first request on a new connection is the one most likely to drop. */
     static String get(String url) throws IOException {
+        try {
+            return getOnce(url);
+        } catch (IOException first) {
+            if (first.getMessage() != null && first.getMessage().startsWith("HTTP ")) throw first;
+            return getOnce(url);
+        }
+    }
+
+    private static String getOnce(String url) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setConnectTimeout(8000);
         c.setReadTimeout(8000);

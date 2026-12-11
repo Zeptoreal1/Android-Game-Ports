@@ -42,13 +42,13 @@ def render_title(width):
     out = os.path.join(tempfile.mkdtemp(), "title.png")
     # viewBox -86.9772 -875.459 3186.62 1153.79
     height = round(width * 1153.79 / 3186.62)
+    # Opened directly: an SVG without width/height fills the viewport, which has its aspect.
     script = f"""
 const {{ chromium }} = require("playwright");
 (async () => {{
   const b = await chromium.launch();
   const p = await b.newPage({{ viewport: {{ width: {width}, height: {height} }} }});
-  await p.setContent('<html><body style="margin:0;background:transparent">' +
-    '<img src="file://{svg}" style="width:{width}px;height:{height}px;display:block"></body></html>');
+  await p.goto("file://{svg}");
   await p.waitForTimeout(300);
   await p.screenshot({{ path: "{out}", omitBackground: true }});
   await b.close();

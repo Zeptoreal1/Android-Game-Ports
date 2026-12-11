@@ -8,7 +8,11 @@ An Android port of [Stud](https://github.com/CatPieLeaf/Stud) by **CatPieLeaf**:
 | :---: | :---: | :---: | :---: |
 | ![Welcome](docs/screenshots/welcome.png) | ![History](docs/screenshots/history.png) | ![Settings](docs/screenshots/settings.png) | ![About](docs/screenshots/about.png) |
 
-*These screenshots come from the debug APK on an Android 14 emulator (API 34, x86_64). That emulator image has no Roblox app, so Stud shows "Not installed" there.*
+| Themes | Roblox | Opening a link without the Roblox app |
+| :---: | :---: | :---: |
+| ![Themes](docs/screenshots/themes.png) | ![Roblox](docs/screenshots/roblox.png) | ![Link](docs/screenshots/link.png) |
+
+*All seven come from the debug APK on an Android 14 emulator (API 34, x86_64). That emulator's screen can't be captured from outside: `screencap` returns black. So the debug build drew each page into a PNG itself (`--es capture NAME`). The History page holds real lookups that this APK made through its own link path on that emulator. Jailbreak came from its game page link, Blox Fruits from its game page link, and Adopt Me from universe ID `383310974` plus a live public server's job ID. The emulator has no Roblox app, so the hand-off ends at "isn't installed".*
 
 ## How it works
 
@@ -50,6 +54,7 @@ The Roblox app handles the game itself: sign-in, rendering, physics, sound, netw
 | Unit tests: link parsing, Stud's history format | 16 of 16 pass (`./gradlew testDebugUnitTest`) |
 | Live Roblox API: place ID `920587237` → Adopt Me with icon and player count; universe ID `383310974` → the same game; an unknown ID → "no such place" | Passes with `STUD_LIVE_TESTS=1` |
 | Debug and release APKs | Build locally: about 0.6 MB, no third-party libraries |
+| On an Android 14 emulator | Every page opens. Links resolve against the live Roblox API and land in History with real names and icons. Without the Roblox app, the hand-off sends you to Google Play |
 | On a real phone with the Roblox app: hand-off into a game | **Not verified.** No phone or Roblox account was available to the porter. The emulator has no Roblox app |
 
 ## Building

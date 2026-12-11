@@ -59,8 +59,9 @@ public class MainActivity extends StudActivity {
         title.setAdjustViewBounds(true);
         title.setContentDescription(getString(R.string.app_name));
         emblem.addView(cube, new LinearLayout.LayoutParams(Ui.px(this, 120), Ui.px(this, 120)));
-        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(Ui.px(this, 172), ViewGroup.LayoutParams.WRAP_CONTENT);
-        tl.leftMargin = -Ui.px(this, 22);
+        // Both pictures carry their glow as transparent margin, so they overlap by that much.
+        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(Ui.px(this, 214), ViewGroup.LayoutParams.WRAP_CONTENT);
+        tl.leftMargin = -Ui.px(this, 34);
         emblem.addView(title, tl);
 
         // By CatPieLeaf, the version, Discord and release notes.
@@ -70,9 +71,10 @@ public class MainActivity extends StudActivity {
         TextView by = Ui.text(this, getString(R.string.by, "CatPieLeaf"), 17, Theme.TEXT);
         TextView version = Ui.text(this, getString(R.string.version, BuildConfig.VERSION_NAME), 17, Theme.TEXT);
         TextView port = Ui.text(this, getString(R.string.android_port), 12.5f, Theme.MUTED);
-        about.addView(by);
-        about.addView(version);
-        about.addView(port);
+        for (TextView t : new TextView[] {by, version, port}) {
+            t.setGravity(wide ? Gravity.END : Gravity.CENTER_HORIZONTAL);
+            about.addView(t);
+        }
         LinearLayout links = new LinearLayout(this);
         links.setGravity(Gravity.CENTER);
         ImageView discord = Ui.iconButton(this, R.drawable.ic_discord, "Discord");
