@@ -12,6 +12,7 @@ fails loudly instead of silently producing a different build.
 
 Usage: apply-android.py <engine checkout> <package id> <build id> [keystore props]
 """
+import shutil
 import sys
 from pathlib import Path
 from xml.sax.saxutils import quoteattr
@@ -20,6 +21,7 @@ engine = Path(sys.argv[1])
 package = sys.argv[2]
 build_id = sys.argv[3]
 keystore = sys.argv[4] if len(sys.argv) > 4 else None
+here = Path(__file__).resolve().parent
 
 
 def edit(rel, old, new):
@@ -61,7 +63,11 @@ edit("project.xml",
      '<android minimum-sdk-version="24" target-sdk-version="35" />',
      '<android minimum-sdk-version="24" target-sdk-version="36" />')
 
-# 6. Project: this build's package id, arm64 only, build stamp, icons, signing.
+# 6. On-phone crash reporter (android-java/): after a crash, the next launch
+#    shows the log with Copy and Share buttons, for testers without a computer.
+shutil.copytree(here / "android-java", engine / "android/src", dirs_exist_ok=True)
+
+# 7. Project: this build's package id, arm64 only, build stamp, icons, signing.
 android_xml = [
     "\t<!-- Android build (android-game-ports/codename-engine) -->",
     f"\t<app package={quoteattr(package)} packageName={quoteattr(package)} if=\"android\"/>",
@@ -79,6 +85,17 @@ with Image.open(engine / "assets/images/icon.png") as icon:
     for size in (36, 48, 72, 96, 144, 192):
         icon.resize((size, size), Image.LANCZOS).save(icon_dir / f"icon-{size}.png")
         android_xml.append(f'\t<icon path="android-icons/icon-{size}.png" size="{size}" priority="1" if="android"/>')
+android_xml += [
+    '\t<section if="android">',
+    '\t\t<config:android>',
+    '\t\t\t<application android:name="io.androidgameports.crash.CrashGuardApp">',
+    '\t\t\t\t<activity android:name="io.androidgameports.crash.CrashReportActivity" android:process=":crashreport"'
+    ' android:exported="false" android:theme="@android:style/Theme.DeviceDefault"'
+    ' android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"/>',
+    '\t\t\t</application>',
+    '\t\t</config:android>',
+    '\t</section>',
+]
 if keystore:
     props = dict(line.split("=", 1) for line in Path(keystore).read_text().splitlines() if "=" in line)
     android_xml.append(

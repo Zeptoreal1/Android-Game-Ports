@@ -10,7 +10,7 @@ An unofficial Android (arm64) build of [Codename Engine](https://github.com/Code
 | `al-mobile` + fixes type-check for Android | Passed |
 | Full native build → signed arm64 APK | Passed in a Linux cloud container (2026-12-11): 205 MB, package `io.androidgameports.codename`, target SDK 36, 924 asset files including the V-Slice note atlas, SHA-256 `fa52122247fc7b80fa46404a1b78255a1747f0216b463776d8a92ad31b231e7a` |
 | GitHub Actions build and emulator test | **Not run.** GitHub refused to start the job because of the account's billing/spending limit. The workflow is ready. |
-| Runs on a phone or emulator | **Not verified.** No arm64 emulator could run here, so the second build is also untested at runtime. Treat it as a test candidate. |
+| Runs on a phone or emulator | **Crashes on open** (second build, tester's phone, 2026-12-12; cause unknown, no log). The third build adds an on-phone crash reporter to get that log. |
 
 ## What you get
 
@@ -20,6 +20,7 @@ An unofficial Android (arm64) build of [Codename Engine](https://github.com/Code
   - **Menus:** tap and swipe gestures, plus an optional on-screen pad.
   - **Android Back** is trapped by the game rather than closing it.
 - **V-Slice arrows:** notes, strums (static, press and confirm) and hold trails come from FNF V-Slice's own art (`FunkinCrew/Funkin.assets`, pinned commit, SHA-256 checked). `make-vslice-notes.py` repacks them into Codename's default note atlas. Note splashes stay Codename's own.
+- **Crash reporter** (`android-java/`): when the game crashed last time, the next launch opens a report screen instead of the game. It shows Android's exit reason, the decoded native backtrace (tombstone) and the game's recent logcat, with **Copy report**, **Share** and **Start game** buttons. The report is also saved to `Android/media/io.androidgameports.codename/crash-report.txt`. It runs in its own process and needs no PC or permissions.
 - **Mods:** with "All files access" granted (the game asks once), the folder is `/storage/emulated/0/CodenameEngine/` with `mods/` and `addons/`. Without it, the game uses its app media folder under `Android/media/`.
 
 ## How it works
@@ -31,6 +32,7 @@ An unofficial Android (arm64) build of [Codename Engine](https://github.com/Code
 | `patch-libs.py` | Fixes Android-only compile and link errors in the forks |
 | `apply-android.py` | Makes `al-mobile` compile with the published forks and sets package, icons and signing. Every edit must match exactly once, so a moved upstream line fails the build. |
 | `make-vslice-notes.py` | Builds the V-Slice note atlas |
+| `android-java/` | On-phone crash reporter (Application hook, report screen, tombstone decoder) |
 | `build-android.sh` | Runs the full build and produces a signed APK |
 | `ci/emulator-test.sh` | Boot smoke test: launch, title, touches and Back, with screenshots |
 
@@ -43,7 +45,8 @@ An unofficial Android (arm64) build of [Codename Engine](https://github.com/Code
 3. `BootStatus` no longer reads `Shader.__lastProgramError`, an unpublished OpenFL field.
 4. The unused `format` haxelib is dropped. With it defined, the pinned Lime compiles a broken PNG path.
 5. Target SDK 35 → 36, because SDL3's Java code in the pinned Lime calls an API 36 method.
-6. Project: package `io.androidgameports.codename` (so it can't collide with an official build), arm64 only, launcher icons made with Pillow.
+6. The crash reporter is copied into `android/src`, registered as the app's `Application` class, and its report screen is declared in its own process.
+7. Project: package `io.androidgameports.codename` (so it can't collide with an official build), arm64 only, launcher icons made with Pillow.
 
 ### Fork fixes (`patch-libs.py`)
 
