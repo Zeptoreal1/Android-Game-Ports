@@ -31,6 +31,13 @@ FIXES = [
     ("lime", "project/Build.xml",
      '\t\t\t\t<lib name="-lEGL" />\n\t\t\t\t<lib name="-lGLESv2" />\n\t\t\t\t<lib name="-lOpenSLES" />\n',
      '\t\t\t\t<lib name="-lEGL" />\n\t\t\t\t<lib name="-lGLESv3" />\n\t\t\t\t<lib name="-lOpenSLES" />\n'),
+    # lime: the native ImGui debug overlay starts with ImGui_ImplOpenGL3_Init("#version 150"),
+    # desktop GLSL that GLES drivers reject, so on Android its first frame aborts with
+    # "ImGui_ImplOpenGL3_CreateDeviceObjects() failed!" (seen on a Samsung SM-A075F).
+    # The engine uses ImGui on desktop only (lime-imgui is defined only there).
+    ("lime", "project/Build.xml",
+     '\t<set name="LIME_IMGUI" value="1" if="LIME_SDL" />\n',
+     '\t<set name="LIME_IMGUI" value="1" if="LIME_SDL" unless="android" />\n'),
 ]
 
 for lib, rel, old, new in FIXES:

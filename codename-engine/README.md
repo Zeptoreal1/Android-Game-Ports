@@ -53,6 +53,7 @@ An unofficial Android (arm64) build of [Codename Engine](https://github.com/Code
 - `cne-openfl`: a self-referencing variable in the mobile-only BGRA texture branch.
 - `cne-lime`: `glClearDepth` is desktop GL; GLES uses `glClearDepthf`.
 - `cne-lime`: the ImGui OpenGL3 backend calls GLES 3 functions, so Android links `libGLESv3` instead of `libGLESv2`.
+- `cne-lime`: the native ImGui debug overlay is left out of Android builds. It initialises with desktop GLSL (`#version 150`), which GLES rejects, so the first frame aborted with `ImGui_ImplOpenGL3_CreateDeviceObjects() failed!`. This was the crash on open, found with the on-phone crash reporter (Samsung SM-A075F, 2026-12-12).
 - `cne-lime`: the SDL_image `libwebp` nested submodule is fetched (in `setup-toolchain.sh`).
 
 ## Building
