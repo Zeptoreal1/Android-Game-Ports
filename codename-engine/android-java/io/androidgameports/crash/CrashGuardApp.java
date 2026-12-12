@@ -49,12 +49,13 @@ public class CrashGuardApp extends Application {
 			}
 		});
 
-		if (pendingRun == 0) return;
 		registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
 			private boolean checked = false;
 
 			private void check(Activity activity) {
-				if (checked || activity instanceof CrashReportActivity) return;
+				if (activity instanceof CrashReportActivity) return;
+				HighRefresh.apply(activity);
+				if (checked || pendingRun == 0) return;
 				checked = true;
 				try {
 					// This run only shows the report: don't count it as a crash next time.

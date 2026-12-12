@@ -67,7 +67,189 @@ edit("project.xml",
 #    shows the log with Copy and Share buttons, for testers without a computer.
 shutil.copytree(here / "android-java", engine / "android/src", dirs_exist_ok=True)
 
-# 7. Project: this build's package id, arm64 only, build stamp, icons, signing.
+# 7. Mobile play, from tester feedback on build r5.
+#    a) Wide screen: "Fill The Screen" widens the game to the phone's shape
+#       (e.g. 1600x720 on 20:9) instead of zooming in and cropping. On by default.
+edit("source/funkin/backend/system/FunkinRatioScaleMode.hx",
+     "\t\t#if android\n\t\tsuper.updateGameSize(Width, Height);\n\t\t#else",
+     "\t\t#if android\n"
+     "\t\tvar wide:Int = fillScreen ? Std.int(Math.max(width, Math.round(height * Width / Height))) : width;\n"
+     "\t\t@:privateAccess {\n"
+     "\t\t\tif (FlxG.width != wide || FlxG.height != height) {\n"
+     "\t\t\t\tfor (c in FlxG.cameras.list)\n"
+     "\t\t\t\t\tif (c.width == FlxG.width && c.height == FlxG.height) { c.width = wide; c.height = height; }\n"
+     "\t\t\t\tFlxG.width = wide;\n"
+     "\t\t\t\tFlxG.height = height;\n"
+     "\t\t\t}\n"
+     "\t\t}\n"
+     "\t\tvar zoom = fillScreen;\n"
+     "\t\tfillScreen = false; // letterbox maths on the widened size: no crop, no bars\n"
+     "\t\tsuper.updateGameSize(Width, Height);\n"
+     "\t\tfillScreen = zoom;\n"
+     "\t\t#else")
+edit("source/funkin/options/Options.hx",
+     "\tpublic static var touchFillScreen:Bool = false;\n",
+     "\tpublic static var touchFillScreen:Bool = #if mobile true #else false #end;\n"
+     "\tpublic static var touchAutoFramerate:Bool = #if mobile true #else false #end;\n"
+     "\tpublic static var touchDefaultsV2:Bool = false; // moves older saves to the new mobile defaults once\n")
+edit("source/funkin/options/Options.hx",
+     '\tpublic static var touchSongLayout:String = "hitbox";\n',
+     '\tpublic static var touchSongLayout:String = "buttons";\n')
+edit("source/funkin/options/Options.hx",
+     "\t\tif (touchSongLayout != \"hitbox\" && touchSongLayout != \"buttons\"",
+     "\t\t#if mobile\n\t\tif (!touchDefaultsV2) {\n\t\t\ttouchSongLayout = \"buttons\";\n\t\t\ttouchFillScreen = true;\n"
+     "\t\t\ttouchAutoFramerate = true;\n\t\t\ttouchDefaultsV2 = true;\n\t\t}\n\t\t#end\n"
+     "\t\tif (touchSongLayout != \"hitbox\" && touchSongLayout != \"buttons\"")
+
+#    b) Auto framerate: follow the screen's fastest refresh rate (the Java side
+#       asks Android for that display mode).
+edit("source/funkin/options/Options.hx",
+     "\t\tvar _framerate = framerate;\n",
+     "\t\tvar _framerate = framerate;\n"
+     "\t\t#if android\n"
+     "\t\tif (touchAutoFramerate) {\n"
+     "\t\t\ttry {\n"
+     "\t\t\t\tvar rate:Int = lime.system.JNI.createStaticMethod(\"io/androidgameports/crash/HighRefresh\", \"maxRefreshRate\", \"()I\")();\n"
+     "\t\t\t\tif (rate >= 30 && rate <= maxFrameRate) _framerate = rate;\n"
+     "\t\t\t} catch (e:Dynamic) {}\n"
+     "\t\t}\n"
+     "\t\t#end\n")
+edit("source/funkin/options/categories/MobileOptions.hx",
+     "\t\tadd(new Checkbox(getNameID('fillScreen'), getDescID('fillScreen'), 'touchFillScreen', () -> Options.applySettings()));\n",
+     "\t\tadd(new Checkbox(getNameID('fillScreen'), getDescID('fillScreen'), 'touchFillScreen', () -> Options.applySettings()));\n"
+     "\t\tadd(new Checkbox(getNameID('autoFramerate'), getDescID('autoFramerate'), 'touchAutoFramerate', () -> Options.applySettings()));\n")
+edit("assets/languages/en/Options.xml",
+     '\t\t<str id="fillScreen-name">Fill The Screen</str>\n'
+     '\t\t<str id="fillScreen-desc">If checked, the game fills the phone screen. Can crop the top and bottom.</str>\n',
+     '\t\t<str id="fillScreen-name">Fill The Screen</str>\n'
+     '\t\t<str id="fillScreen-desc">If checked, the game widens to fill the phone screen, with no black bars and nothing cropped.</str>\n\n'
+     '\t\t<str id="autoFramerate-name">Auto Framerate</str>\n'
+     '\t\t<str id="autoFramerate-desc">If checked, the framerate follows your screen\'s refresh rate (for example 90 or 120 Hz).</str>\n')
+
+#    c) V-Slice style "Buttons" layout: your arrows in two pairs at the bottom,
+#       the opponent's small in the top-left, health bar at the top.
+edit("source/funkin/game/PlayState.hx",
+     "\t\tif (buttons || middle) {\n"
+     "\t\t\tfor (line in strumLines) if (line != null && line != player) {\n"
+     "\t\t\t\tline.visible = false;\n"
+     "\t\t\t\tif (line.notes != null) line.notes.visible = false;\n"
+     "\t\t\t}\n"
+     "\t\t}\n",
+     "\t\tif (buttons || middle) {\n"
+     "\t\t\tfor (line in strumLines) if (line != null && line != player) {\n"
+     "\t\t\t\tline.visible = buttons && !middle; // V-Slice: small opponent arrows top-left\n"
+     "\t\t\t\tif (line.notes != null) line.notes.visible = false;\n"
+     "\t\t\t\tif (buttons && !middle) {\n"
+     "\t\t\t\t\tvar small = Flags.DEFAULT_NOTE_SCALE * (line.strumScale <= 0 ? 1 : line.strumScale) * 0.42;\n"
+     "\t\t\t\t\tfor (i => s in line.members) if (s != null) {\n"
+     "\t\t\t\t\t\tif (Math.abs(s.scale.x - small) > 0.001) { s.scale.set(small, small); s.updateHitbox(); }\n"
+     "\t\t\t\t\t\ts.x = 24 + i * Note.swagWidth * 0.45;\n"
+     "\t\t\t\t\t\ts.y = 24;\n"
+     "\t\t\t\t\t\tif (camHUD != null) s.cameras = [camHUD];\n"
+     "\t\t\t\t\t}\n"
+     "\t\t\t\t}\n"
+     "\t\t\t}\n"
+     "\t\t}\n"
+     "\t\tif (buttons && Options.touchButtonScroll != \"upscroll\" && !__touchHudMoved && healthBarBG != null) {\n"
+     "\t\t\t__touchHudMoved = true; // once, so scripts can still move the HUD afterwards\n"
+     "\t\t\tvar dy = FlxG.height * 0.06 - healthBarBG.y;\n"
+     "\t\t\tfor (e in [healthBarBG, healthBar, iconP1, iconP2, scoreTxt, missesTxt, accuracyTxt]) if (e != null) e.y += dy;\n"
+     "\t\t}\n")
+edit("source/funkin/game/PlayState.hx",
+     "\tfunction updateTouchStrums() {\n",
+     "\tvar __touchHudMoved:Bool = false;\n\tfunction updateTouchStrums() {\n")
+edit("source/funkin/game/PlayState.hx",
+     "\t\tif (buttons && !middle) {\n"
+     "\t\t\tvar margin = 18.0;\n"
+     "\t\t\tgap = count > 1 ? (FlxG.width - margin * 2 - w) / (count - 1) : 0.0;\n"
+     "\t\t\tx = margin;\n"
+     "\t\t} else {",
+     "\t\tvar spots:Array<Float> = buttons && !middle && count == 4 ? [0.2, 0.36, 0.64, 0.8] : null; // V-Slice pairs\n"
+     "\t\tif (buttons && !middle) {\n"
+     "\t\t\tvar margin = 18.0;\n"
+     "\t\t\tgap = count > 1 ? (FlxG.width - margin * 2 - w) / (count - 1) : 0.0;\n"
+     "\t\t\tx = margin;\n"
+     "\t\t} else {")
+edit("source/funkin/game/PlayState.hx",
+     "\t\t\tstrum.x = x + gap * i;\n",
+     "\t\t\tstrum.x = spots != null ? FlxG.width * spots[i] - w * 0.5 : x + gap * i;\n")
+
+#    d) Freeplay: on a phone the finger is also the mouse, so hovering selected
+#       whichever song was under a swipe. Use taps: tap a song to select it,
+#       tap the selected song to play it.
+edit("source/funkin/menus/FreeplayState.hx",
+     "\t\t\tif (grpSongs != null) {\n"
+     "\t\t\t\tfor (index => sprite in grpSongs.members) {\n"
+     "\t\t\t\t\tif (curSelected != index && FlxG.mouse.overlaps(sprite)) {\n",
+     "\t\t\t#if mobile\n"
+     "\t\t\tif (grpSongs != null && TouchNav.pointerJustPressed()) {\n"
+     "\t\t\t\tfor (index => sprite in grpSongs.members) {\n"
+     "\t\t\t\t\tif (curSelected != index && sprite != null && TouchNav.hits(sprite)) {\n"
+     "\t\t\t\t\t\tchangeSelection(index - curSelected);\n"
+     "\t\t\t\t\t\tselectedAnotherSong = true;\n"
+     "\t\t\t\t\t\tbreak;\n"
+     "\t\t\t\t\t}\n"
+     "\t\t\t\t}\n"
+     "\t\t\t}\n"
+     "\t\t\t#else\n"
+     "\t\t\tif (grpSongs != null) {\n"
+     "\t\t\t\tfor (index => sprite in grpSongs.members) {\n"
+     "\t\t\t\t\tif (curSelected != index && FlxG.mouse.overlaps(sprite)) {\n")
+edit("source/funkin/menus/FreeplayState.hx",
+     "\t\t\tif (TouchNav.justHit(diffText)) changeDiff(1);\n",
+     "\t\t\t#end\n\n\t\t\tif (TouchNav.justHit(diffText)) changeDiff(1);\n")
+edit("source/funkin/menus/FreeplayState.hx",
+     "\t\tif ((controls.ACCEPT || (!selectedAnotherSong && FlxG.mouse.justPressed && grpSongs?.members[curSelected] != null\n"
+     "\t\t\t&& FlxG.mouse.overlaps(grpSongs.members[curSelected]))))\n",
+     "\t\t#if mobile\n"
+     "\t\tif (canSelect && (controls.ACCEPT || (!selectedAnotherSong && grpSongs?.members[curSelected] != null\n"
+     "\t\t\t&& TouchNav.hits(grpSongs.members[curSelected]))))\n"
+     "\t\t#else\n"
+     "\t\tif ((controls.ACCEPT || (!selectedAnotherSong && FlxG.mouse.justPressed && grpSongs?.members[curSelected] != null\n"
+     "\t\t\t&& FlxG.mouse.overlaps(grpSongs.members[curSelected]))))\n"
+     "\t\t#end\n")
+
+#    e) Touch buttons: no confirm button at the top of menus (tap items instead),
+#       a Space button bottom-right in songs (mods use it for dodges), and an
+#       Editors button in the main menu (opens the editor list, like key 7).
+for case in ("HITBOX:\n\t\t\t\tfor (i in 0...4) addLane(i);\n",
+             "BUTTONS:\n\t\t\t\tfor (i in 0...songButtons()) addButton(i);\n",
+             "ARROWS | DPAD:\n\t\t\t\tfor (i in 0...4) addPad(i);\n"):
+    edit("source/funkin/mobile/TouchControls.hx",
+         "\t\t\tcase " + case + "\t\t\t\taddAction(\"pause\");\n",
+         "\t\t\tcase " + case + "\t\t\t\taddAction(\"pause\");\n\t\t\t\taddAction(\"space\");\n")
+edit("source/funkin/mobile/TouchControls.hx",
+     "\t\t\t\tif (!cutsceneUp() || dialogueUp()) addAction(\"ok\"); // confirm was covering pause\n",
+     "\t\t\t\tif (dialogueUp()) addAction(\"ok\"); // menus: tap the items instead\n"
+     "\t\t\t\tif (withTab) addAction(\"editors\");\n")
+edit("source/funkin/mobile/TouchControls.hx",
+     "\t\t\t\t\tif (widget.id == \"back\") widget.setPosition(screenLeft + inset, screenTop + inset);\n",
+     "\t\t\t\t\tif (widget.id == \"back\") widget.setPosition(screenLeft + inset, screenTop + inset);\n"
+     "\t\t\t\t\telse if (widget.id == \"space\") widget.setPosition(right - inset - widget.w, screenTop + screenHeight - inset - widget.h);\n")
+edit("source/funkin/mobile/TouchControls.hx",
+     "\t\t\tcase \"mods\": MobileGamepad.firstKey(Options.P1_SWITCHMOD, FlxKey.TAB);\n",
+     "\t\t\tcase \"mods\": MobileGamepad.firstKey(Options.P1_SWITCHMOD, FlxKey.TAB);\n"
+     "\t\t\tcase \"space\": FlxKey.SPACE;\n"
+     "\t\t\tcase \"editors\": MobileGamepad.firstKey(Options.P1_DEV_ACCESS, FlxKey.SEVEN);\n")
+edit("source/funkin/mobile/TouchControls.hx",
+     "\t\t\tcase \"ok\":\n\t\t\t\tvar s = size * 0.2;\n",
+     "\t\t\tcase \"space\": // a space bar\n"
+     "\t\t\t\tg.lineStyle(stroke, 0xFFFFFF, 1, false, LineScaleMode.NORMAL, CapsStyle.ROUND, JointStyle.ROUND);\n"
+     "\t\t\t\tg.moveTo(c - size * 0.22, c - size * 0.06);\n"
+     "\t\t\t\tg.lineTo(c - size * 0.22, c + size * 0.08);\n"
+     "\t\t\t\tg.lineTo(c + size * 0.22, c + size * 0.08);\n"
+     "\t\t\t\tg.lineTo(c + size * 0.22, c - size * 0.06);\n"
+     "\t\t\tcase \"editors\": // a pencil\n"
+     "\t\t\t\tg.lineStyle(stroke, 0xFFFFFF, 1, false, LineScaleMode.NORMAL, CapsStyle.ROUND, JointStyle.ROUND);\n"
+     "\t\t\t\tg.moveTo(c - size * 0.18, c + size * 0.18);\n"
+     "\t\t\t\tg.lineTo(c + size * 0.16, c - size * 0.16);\n"
+     "\t\t\t\tg.moveTo(c - size * 0.18, c + size * 0.18);\n"
+     "\t\t\t\tg.lineTo(c - size * 0.2, c + size * 0.06);\n"
+     "\t\t\t\tg.moveTo(c - size * 0.18, c + size * 0.18);\n"
+     "\t\t\t\tg.lineTo(c - size * 0.06, c + size * 0.2);\n"
+     "\t\t\tcase \"ok\":\n\t\t\t\tvar s = size * 0.2;\n")
+
+# 8. Project: this build's package id, arm64 only, build stamp, icons, signing.
 android_xml = [
     "\t<!-- Android build (android-game-ports/codename-engine) -->",
     f"\t<app package={quoteattr(package)} packageName={quoteattr(package)} if=\"android\"/>",

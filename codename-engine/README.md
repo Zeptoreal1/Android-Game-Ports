@@ -8,17 +8,19 @@ An unofficial Android (arm64) build of [Codename Engine](https://github.com/Code
 | :--- | :--- |
 | First test build (port of `main`, own touch code) | **Crashed on open** on a tester's phone. No log was available, so the cause is unknown. That approach was replaced by the one below. |
 | `al-mobile` + fixes type-check for Android | Passed |
-| Full native build → signed arm64 APK | Passed in a Linux cloud container (build r5, 2026-12-12): 204 MB, no ImGui in liblime, V-Slice note atlas and crash reporter included, SHA-256 `a7f1de3cb00fbcf7dd6d5003308ec6c0ae2d8ec4a74330a742eafd5ce2b07f77` |
+| Full native build → signed arm64 APK | Passed in a Linux cloud container (build r6, 2026-12-12), SHA-256 `1778a74809774eed5cd1a4e60230e9543041522d1fa43e8479516858a13c0c83` |
 | GitHub Actions build and emulator test | **Not run.** GitHub refused to start the job because of the account's billing/spending limit. The workflow is ready. |
-| Runs on a phone or emulator | Builds r2–r4 crashed on open on a tester's Samsung SM-A075F (Android 17). r4's crash report found the cause: lime's native ImGui overlay aborts on GLES. r5 removes it. **r5 is untested on a device.** |
+| Runs on a phone or emulator | r5 **boots and plays** on the tester's Samsung SM-A075F (Android 17). Builds r2–r4 crashed there: lime's native ImGui overlay aborted on GLES. r6's layout, screen and framerate changes are untested on a device. |
 
 ## What you get
 
 - The upstream engine and its bundled base game: title, menus, Story Mode, Freeplay, options, credits, songs, charts, scripts and videos.
-- **Touch controls**, from the engine developers' `al-mobile` branch (`source/funkin/mobile/`):
-  - **In a song:** visible full-height **hitboxes**, one lane per strum (default opacity 30%). Options → Mobile can switch to buttons, arrows or a D-pad, and can change hitbox opacity, scale, position, haptics and scroll.
-  - **Menus:** tap and swipe gestures, plus an optional on-screen pad.
+- **Touch controls**, from the engine developers' `al-mobile` branch (`source/funkin/mobile/`), with this build's defaults:
+  - **In a song (default "Buttons"):** V-Slice-style layout. Your arrows are the touch buttons along the bottom, in two pairs, and notes fall down to them. The opponent's arrows are small in the top-left, and the health bar is at the top. A **Space** button sits bottom-right for mods with dodge-style mechanics, and **pause** is top-right. Options → Mobile can switch to hitbox lanes, arrows or a D-pad.
+  - **Menus:** swipe to scroll, and tap an item to pick it. In Freeplay, tap a song to select it and tap it again to play. Back is top-left, and the main menu has an **Editors** button (the editor list, like key 7 on desktop).
   - **Android Back** is trapped by the game rather than closing it.
+- **Screen:** "Fill The Screen" (on by default) widens the game to the phone's shape, for example 1600×720 on a 20:9 phone. Nothing is cropped and there are no bars.
+- **Frame rate:** the app asks Android for the screen's fastest refresh rate. "Auto Framerate" (on by default) makes the game follow it, for example 90 FPS on a 90 Hz phone.
 - **V-Slice arrows:** notes, strums (static, press and confirm) and hold trails come from FNF V-Slice's own art (`FunkinCrew/Funkin.assets`, pinned commit, SHA-256 checked). `make-vslice-notes.py` repacks them into Codename's default note atlas. Note splashes stay Codename's own.
 - **Crash reporter** (`android-java/`): every run writes its live logcat to `Android/media/io.androidgameports.codename/game-log.txt`, and a heartbeat. If the previous run died within 30 seconds, or Android recorded a crash, the next launch opens a report screen instead of the game. It shows Android's exit reason, the decoded native backtrace (tombstone) and the game's recent logcat, with **Copy report**, **Share** and **Start game** buttons. The report is also saved as `crash-report.txt` in `Internal storage/CodenameEngine/logs/` (with "All files access") and in `Android/media/io.androidgameports.codename/`. It runs in its own process and needs no PC or permissions.
 - **Mods:** with "All files access" granted (the game asks once), the folder is `/storage/emulated/0/CodenameEngine/` with `mods/` and `addons/`. Without it, the game uses its app media folder under `Android/media/`.
@@ -45,8 +47,9 @@ An unofficial Android (arm64) build of [Codename Engine](https://github.com/Code
 3. `BootStatus` no longer reads `Shader.__lastProgramError`, an unpublished OpenFL field.
 4. The unused `format` haxelib is dropped. With it defined, the pinned Lime compiles a broken PNG path.
 5. Target SDK 35 → 36, because SDL3's Java code in the pinned Lime calls an API 36 method.
-6. The crash reporter is copied into `android/src`, registered as the app's `Application` class, and its report screen is declared in its own process.
-7. Project: package `io.androidgameports.codename` (so it can't collide with an official build), arm64 only, launcher icons made with Pillow.
+6. Mobile play, from tester feedback: wide screen instead of zoom, auto framerate, V-Slice-style Buttons layout as default, tap-to-select in Freeplay (hover selection fought with swipes), no confirm button at the top of menus, a Space button in songs, and an Editors button in the main menu.
+7. The crash reporter is copied into `android/src`, registered as the app's `Application` class, and its report screen is declared in its own process.
+8. Project: package `io.androidgameports.codename` (so it can't collide with an official build), arm64 only, launcher icons made with Pillow.
 
 ### Fork fixes (`patch-libs.py`)
 
