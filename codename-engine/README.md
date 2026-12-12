@@ -8,9 +8,9 @@ An unofficial Android (arm64) build of [Codename Engine](https://github.com/Code
 | :--- | :--- |
 | First test build (port of `main`, own touch code) | **Crashed on open** on a tester's phone. No log was available, so the cause is unknown. That approach was replaced by the one below. |
 | `al-mobile` + fixes type-check for Android | Passed |
-| Full native build → signed arm64 APK | Passed in a Linux cloud container (build r4, 2026-12-12): 205 MB, package `io.androidgameports.codename`, target SDK 36, V-Slice note atlas and crash reporter included, SHA-256 `f91e9316921c989340edbb12ae0ce5ac33893c796416efd6b04bbd04b49043b0` |
+| Full native build → signed arm64 APK | Passed in a Linux cloud container (build r5, 2026-12-12): 204 MB, no ImGui in liblime, V-Slice note atlas and crash reporter included, SHA-256 `a7f1de3cb00fbcf7dd6d5003308ec6c0ae2d8ec4a74330a742eafd5ce2b07f77` |
 | GitHub Actions build and emulator test | **Not run.** GitHub refused to start the job because of the account's billing/spending limit. The workflow is ready. |
-| Runs on a phone or emulator | **Crashes on open** on a tester's phone (builds r2 and r3, 2026-12-12), right after granting "All files access" and on every later launch. r3's reporter didn't trigger, so that exit isn't one Android labels a crash. r4 detects any run that dies within 30 s and records a live log. Software emulation here (x86_64 image, arm64 translation, no KVM) was tried: system_server died repeatedly while installing the APK. |
+| Runs on a phone or emulator | Builds r2–r4 crashed on open on a tester's Samsung SM-A075F (Android 17). r4's crash report found the cause: lime's native ImGui overlay aborts on GLES. r5 removes it. **r5 is untested on a device.** |
 
 ## What you get
 
