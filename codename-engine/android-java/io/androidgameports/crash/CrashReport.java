@@ -34,12 +34,86 @@ final class CrashReport {
 
 	// ---------------------------------------------------------------- state
 
-	static boolean hasUnseenCrash(Context context) {
+	private static final String RUN_START = "run-start.txt";      // when the last run of the game started
+	private static final String RUN_ALIVE = "run-alive.txt";      // its last heartbeat
+	private static final String RUN_GUARDED = "run-guarded.txt";  // a run that only opened the report
+	private static final String RUN_REPORTED = "run-reported.txt"; // the run whose crash was last reported
+	private static final String GAME_LOG = "game-log.txt";
+	private static final String PREVIOUS_LOG = "previous-game-log.txt";
+	/** A run that ends sooner than this after starting counts as a crash, whatever the exit reason. */
+	private static final long QUICK_DEATH_MS = 30000;
+
+	/** The start time of the previous run if it crashed and wasn't reported yet, else 0. */
+	static long pendingRun(Context context) {
+		File dir = context.getFilesDir();
+		long start = readLong(new File(dir, RUN_START));
+		long alive = readLong(new File(dir, RUN_ALIVE));
+		long guarded = readLong(new File(dir, RUN_GUARDED));
+		long reported = readLong(new File(dir, RUN_REPORTED));
+		if (start == 0 || start == guarded || start == reported) return 0;
+		if (alive - start < QUICK_DEATH_MS) return start;
 		long seen = readSeen(context);
 		ApplicationExitInfo exit = newestCrash(context);
-		if (exit != null && exit.getTimestamp() > seen) return true;
-		File java = new File(context.getFilesDir(), JAVA_CRASH_FILE);
-		return java.exists() && java.lastModified() > seen;
+		if (exit != null && exit.getTimestamp() > seen && exit.getTimestamp() > start) return start;
+		File java = new File(dir, JAVA_CRASH_FILE);
+		if (java.exists() && java.lastModified() > seen && java.lastModified() > start) return start;
+		return 0;
+	}
+
+	/** Records this run's start, keeps a heartbeat, and writes its live log to a file. */
+	static void startRun(final Context context, long start) {
+		final File dir = context.getFilesDir();
+		writeFile(new File(dir, RUN_START), Long.toString(start));
+		writeFile(new File(dir, RUN_ALIVE), Long.toString(start));
+		Thread heartbeat = new Thread(new Runnable() {
+			public void run() {
+				while (true) {
+					try { Thread.sleep(2000); } catch (InterruptedException e) { return; }
+					writeFile(new File(dir, RUN_ALIVE), Long.toString(System.currentTimeMillis()));
+				}
+			}
+		}, "crash-guard-heartbeat");
+		heartbeat.setDaemon(true);
+		heartbeat.start();
+
+		File logDir = logDir(context);
+		if (logDir == null) return;
+		File log = new File(logDir, GAME_LOG), previous = new File(logDir, PREVIOUS_LOG);
+		if (log.exists()) { previous.delete(); log.renameTo(previous); }
+		try {
+			// Only this app's own log lines are readable, which is all that's needed. logcat writes
+			// as lines arrive, so the file keeps the last lines before a crash.
+			new ProcessBuilder("logcat", "-v", "threadtime", "-T", "1", "-f", log.getAbsolutePath()).start();
+		} catch (Throwable ignored) {}
+	}
+
+	static void markGuarded(Context context, long start) {
+		writeFile(new File(context.getFilesDir(), RUN_GUARDED), Long.toString(start));
+	}
+
+	static void markReported(Context context, long run) {
+		writeFile(new File(context.getFilesDir(), RUN_REPORTED), Long.toString(run));
+		markSeen(context);
+	}
+
+	private static File logDir(Context context) {
+		try {
+			File[] dirs = context.getExternalMediaDirs();
+			File dir = dirs != null && dirs.length > 0 && dirs[0] != null ? dirs[0] : context.getExternalFilesDir(null);
+			if (dir == null) dir = context.getFilesDir();
+			dir.mkdirs();
+			return dir;
+		} catch (Throwable e) {
+			return context.getFilesDir();
+		}
+	}
+
+	private static long readLong(File file) {
+		try {
+			return Long.parseLong(readFile(file).trim());
+		} catch (Throwable e) {
+			return 0;
+		}
 	}
 
 	static void markSeen(Context context) {
@@ -166,25 +240,36 @@ final class CrashReport {
 		File java = new File(context.getFilesDir(), JAVA_CRASH_FILE);
 		if (java.exists()) r.append("--- last Java exception ---\n").append(tail(readFile(java), 120)).append("\n\n");
 
+		File liveLog = new File(logDir(context), PREVIOUS_LOG);
+		if (liveLog.exists())
+			r.append("--- live log of the run that crashed (last ").append(LOG_LINES).append(" lines) ---\n")
+				.append(tail(readFile(liveLog), LOG_LINES)).append("\n\n");
+		else
+			r.append("(no live log of the run that crashed was found)\n\n");
+
 		r.append("--- crash log ---\n").append(run("logcat", "-d", "-v", "threadtime", "-b", "crash")).append('\n');
-		r.append("--- log (last ").append(LOG_LINES).append(" lines) ---\n")
+		r.append("--- system log buffer (last ").append(LOG_LINES).append(" lines) ---\n")
 			.append(run("logcat", "-d", "-v", "threadtime", "-b", "main", "-b", "system", "-t", Integer.toString(LOG_LINES)));
 		return r.toString();
 	}
 
-	/** Saves the report where a file manager can see it: Android/media/<package>/crash-report.txt. */
+	/**
+	 * Saves the report where a file manager can see it: Internal storage/CodenameEngine/logs/
+	 * when the game has "All files access", and Android/media/<package>/ always.
+	 */
 	static File save(Context context, String report) {
+		File shown = null;
 		try {
-			File[] dirs = context.getExternalMediaDirs();
-			File dir = dirs != null && dirs.length > 0 && dirs[0] != null ? dirs[0] : context.getExternalFilesDir(null);
-			if (dir == null) return null;
-			dir.mkdirs();
-			File file = new File(dir, "crash-report.txt");
-			writeFile(file, report);
-			return file;
-		} catch (Throwable e) {
-			return null;
-		}
+			File pub = new File(android.os.Environment.getExternalStorageDirectory(), "CodenameEngine/logs");
+			pub.mkdirs();
+			File file = new File(pub, "crash-report.txt");
+			if (writeFile(file, report)) shown = file;
+		} catch (Throwable ignored) {}
+		try {
+			File file = new File(logDir(context), "crash-report.txt");
+			if (writeFile(file, report) && shown == null) shown = file;
+		} catch (Throwable ignored) {}
+		return shown;
 	}
 
 	// ---------------------------------------------------------------- helpers
@@ -232,9 +317,12 @@ final class CrashReport {
 		}
 	}
 
-	private static void writeFile(File file, String text) {
+	private static boolean writeFile(File file, String text) {
 		try (FileOutputStream out = new FileOutputStream(file)) {
 			out.write(text.getBytes(StandardCharsets.UTF_8));
-		} catch (Throwable ignored) {}
+			return true;
+		} catch (Throwable ignored) {
+			return false;
+		}
 	}
 }

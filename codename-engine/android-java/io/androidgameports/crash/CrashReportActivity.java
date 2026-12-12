@@ -25,6 +25,7 @@ import java.io.File;
  * process (":crashreport") so the game process can be stopped underneath it.
  */
 public class CrashReportActivity extends Activity {
+	static final String EXTRA_RUN = "io.androidgameports.crash.RUN";
 	// The clipboard and share sheet go through Android's binder, which limits size.
 	private static final int SHARE_LIMIT = 150000;
 
@@ -41,7 +42,7 @@ public class CrashReportActivity extends Activity {
 		root.setPadding(pad, pad, pad, pad);
 
 		TextView title = new TextView(this);
-		title.setText("The game crashed last time.\nTap \"Copy report\" and paste it to whoever is helping you fix it.");
+		title.setText("The game closed unexpectedly last time.\nTap \"Copy report\" and paste it to whoever is helping you fix it.");
 		title.setTextSize(16);
 		root.addView(title);
 
@@ -64,12 +65,26 @@ public class CrashReportActivity extends Activity {
 		root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 		setContentView(root);
 
-		CrashReport.markSeen(this);
+		try {
+			CrashReport.markReported(this, getIntent().getLongExtra(EXTRA_RUN, 0));
+		} catch (Throwable ignored) {}
 		final Handler main = new Handler(Looper.getMainLooper());
 		new Thread(new Runnable() {
 			public void run() {
-				final String text = CrashReport.build(CrashReportActivity.this);
-				final File saved = CrashReport.save(CrashReportActivity.this, text);
+				String built;
+				try {
+					built = CrashReport.build(CrashReportActivity.this);
+				} catch (Throwable e) {
+					built = "Could not collect the whole report: " + e;
+				}
+				final String text = built;
+				File where;
+				try {
+					where = CrashReport.save(CrashReportActivity.this, text);
+				} catch (Throwable e) {
+					where = null;
+				}
+				final File saved = where;
 				main.post(new Runnable() {
 					public void run() {
 						report = text;

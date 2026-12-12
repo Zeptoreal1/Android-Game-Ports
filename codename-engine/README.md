@@ -8,9 +8,9 @@ An unofficial Android (arm64) build of [Codename Engine](https://github.com/Code
 | :--- | :--- |
 | First test build (port of `main`, own touch code) | **Crashed on open** on a tester's phone. No log was available, so the cause is unknown. That approach was replaced by the one below. |
 | `al-mobile` + fixes type-check for Android | Passed |
-| Full native build → signed arm64 APK | Passed in a Linux cloud container (build r3, 2026-12-12): 205 MB, package `io.androidgameports.codename`, target SDK 36, V-Slice note atlas and crash reporter included, SHA-256 `aec35bf00efb0c15f29eedc123cca1d6d8c3d40150b2363df02d8c73a4da1c8a` |
+| Full native build → signed arm64 APK | Passed in a Linux cloud container (build r4, 2026-12-12): 205 MB, package `io.androidgameports.codename`, target SDK 36, V-Slice note atlas and crash reporter included, SHA-256 `f91e9316921c989340edbb12ae0ce5ac33893c796416efd6b04bbd04b49043b0` |
 | GitHub Actions build and emulator test | **Not run.** GitHub refused to start the job because of the account's billing/spending limit. The workflow is ready. |
-| Runs on a phone or emulator | **Crashes on open** (second build, tester's phone, 2026-12-12; cause unknown, no log). The third build adds an on-phone crash reporter to get that log. |
+| Runs on a phone or emulator | **Crashes on open** on a tester's phone (builds r2 and r3, 2026-12-12), right after granting "All files access" and on every later launch. r3's reporter didn't trigger, so that exit isn't one Android labels a crash. r4 detects any run that dies within 30 s and records a live log. Software emulation here (x86_64 image, arm64 translation, no KVM) was tried: system_server died repeatedly while installing the APK. |
 
 ## What you get
 
@@ -20,7 +20,7 @@ An unofficial Android (arm64) build of [Codename Engine](https://github.com/Code
   - **Menus:** tap and swipe gestures, plus an optional on-screen pad.
   - **Android Back** is trapped by the game rather than closing it.
 - **V-Slice arrows:** notes, strums (static, press and confirm) and hold trails come from FNF V-Slice's own art (`FunkinCrew/Funkin.assets`, pinned commit, SHA-256 checked). `make-vslice-notes.py` repacks them into Codename's default note atlas. Note splashes stay Codename's own.
-- **Crash reporter** (`android-java/`): when the game crashed last time, the next launch opens a report screen instead of the game. It shows Android's exit reason, the decoded native backtrace (tombstone) and the game's recent logcat, with **Copy report**, **Share** and **Start game** buttons. The report is also saved to `Android/media/io.androidgameports.codename/crash-report.txt`. It runs in its own process and needs no PC or permissions.
+- **Crash reporter** (`android-java/`): every run writes its live logcat to `Android/media/io.androidgameports.codename/game-log.txt`, and a heartbeat. If the previous run died within 30 seconds, or Android recorded a crash, the next launch opens a report screen instead of the game. It shows Android's exit reason, the decoded native backtrace (tombstone) and the game's recent logcat, with **Copy report**, **Share** and **Start game** buttons. The report is also saved as `crash-report.txt` in `Internal storage/CodenameEngine/logs/` (with "All files access") and in `Android/media/io.androidgameports.codename/`. It runs in its own process and needs no PC or permissions.
 - **Mods:** with "All files access" granted (the game asks once), the folder is `/storage/emulated/0/CodenameEngine/` with `mods/` and `addons/`. Without it, the game uses its app media folder under `Android/media/`.
 
 ## How it works

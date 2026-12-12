@@ -7,13 +7,20 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Process;
 
+import java.io.File;
+
 /**
- * Runs before the game's activity and native libraries load. If the game's
- * last run ended in a crash that has not been shown yet, it opens the crash
- * report screen (in its own process, so it survives the game) instead of the
- * game, so a tester without a computer can copy the log from the phone.
+ * Runs before the game's activity and native libraries load.
+ *
+ * Every run of the game records its live logcat to a file and a heartbeat, so
+ * a crash leaves evidence whatever Android calls the exit. If the previous run
+ * died within a few seconds of starting (or Android recorded a crash), the next
+ * launch opens the crash report screen, in its own process, instead of the game,
+ * so a tester without a computer can copy the log from the phone.
  */
 public class CrashGuardApp extends Application {
+	private static long runStart;
+
 	@Override
 	public void onCreate() {
 		super.onCreate();
@@ -21,15 +28,28 @@ public class CrashGuardApp extends Application {
 		if (Build.VERSION.SDK_INT >= 28) processName = Application.getProcessName();
 		if (processName == null || !processName.equals(getPackageName())) return; // report process
 
+		final long pendingRun;
+		long pending = 0;
+		try {
+			pending = CrashReport.pendingRun(this);
+		} catch (Throwable ignored) {}
+		pendingRun = pending;
+
+		try {
+			runStart = System.currentTimeMillis();
+			CrashReport.startRun(this, runStart);
+		} catch (Throwable ignored) {}
+
 		final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
 		Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
 			@Override
 			public void uncaughtException(Thread thread, Throwable error) {
-				CrashReport.saveJavaCrash(CrashGuardApp.this, thread, error);
+				try { CrashReport.saveJavaCrash(CrashGuardApp.this, thread, error); } catch (Throwable ignored) {}
 				if (previous != null) previous.uncaughtException(thread, error);
 			}
 		});
 
+		if (pendingRun == 0) return;
 		registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
 			private boolean checked = false;
 
@@ -37,8 +57,11 @@ public class CrashGuardApp extends Application {
 				if (checked || activity instanceof CrashReportActivity) return;
 				checked = true;
 				try {
-					if (!CrashReport.hasUnseenCrash(CrashGuardApp.this)) return;
-					activity.startActivity(new Intent(activity, CrashReportActivity.class));
+					// This run only shows the report: don't count it as a crash next time.
+					CrashReport.markGuarded(CrashGuardApp.this, runStart);
+					Intent intent = new Intent(activity, CrashReportActivity.class);
+					intent.putExtra(CrashReportActivity.EXTRA_RUN, pendingRun);
+					activity.startActivity(intent);
 					activity.finish();
 					// Don't start the game underneath the report: it would crash again.
 					Process.killProcess(Process.myPid());
