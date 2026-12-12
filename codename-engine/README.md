@@ -8,7 +8,7 @@ An unofficial Android (arm64) build of [Codename Engine](https://github.com/Code
 | :--- | :--- |
 | First test build (port of `main`, own touch code) | **Crashed on open** on a tester's phone. No log was available, so the cause is unknown. That approach was replaced by the one below. |
 | `al-mobile` + fixes type-check for Android | Passed |
-| Full native build → signed arm64 APK | Passed in a Linux cloud container (2026-12-11): 205 MB, package `io.androidgameports.codename`, target SDK 36, 924 asset files including the V-Slice note atlas, SHA-256 `fa52122247fc7b80fa46404a1b78255a1747f0216b463776d8a92ad31b231e7a` |
+| Full native build → signed arm64 APK | Passed in a Linux cloud container (build r3, 2026-12-12): 205 MB, package `io.androidgameports.codename`, target SDK 36, V-Slice note atlas and crash reporter included, SHA-256 `aec35bf00efb0c15f29eedc123cca1d6d8c3d40150b2363df02d8c73a4da1c8a` |
 | GitHub Actions build and emulator test | **Not run.** GitHub refused to start the job because of the account's billing/spending limit. The workflow is ready. |
 | Runs on a phone or emulator | **Crashes on open** (second build, tester's phone, 2026-12-12; cause unknown, no log). The third build adds an on-phone crash reporter to get that log. |
 
