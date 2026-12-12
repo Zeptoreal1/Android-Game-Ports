@@ -51,7 +51,8 @@ fi
 # The libraries must be rebuilt whenever patch-libs.py changes what they're built from.
 lime_stamp="$(sha256sum "$here/patch-libs.py" "$here/pins.env" | sha256sum | cut -c1-16)"
 if [[ "$(cat "$lime_dir/ndll/Android/.cne-stamp" 2>/dev/null)" != "$lime_stamp" ]]; then
-  rm -f "$lime_dir/ndll/Android/liblime-64.so"
+  # hxcpp doesn't notice changed defines, so drop the old objects as well.
+  rm -rf "$lime_dir/ndll/Android/liblime-64.so" "$lime_dir/project/obj"
 fi
 if [[ ! -f "$lime_dir/ndll/Android/liblime-64.so" ]]; then
   step "Rebuild cne-lime native libraries for Android arm64 (cached afterwards)"
