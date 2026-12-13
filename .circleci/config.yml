@@ -1,0 +1,61 @@
+version: 2.1
+jobs:
+  wasmdroid-smoke:
+    machine:
+      image: ubuntu-2404:current
+    resource_class: medium.gen2
+    steps:
+      - checkout
+      - run:
+          name: Install runtime and Chromium
+          command: |
+            set -euo pipefail
+            mkdir -p geode-web/evidence
+            free -h
+            node -v
+            if ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 22 ? 0 : 1)'; then
+              export NVM_DIR="$HOME/.nvm"
+              if [ -s "$NVM_DIR/nvm.sh" ]; then
+                . "$NVM_DIR/nvm.sh"
+                nvm install 22
+                nvm use 22
+                echo "export PATH=$(dirname "$(command -v node)"):\$PATH" >> "$BASH_ENV"
+              else
+                echo "Node 22+ required and nvm unavailable" >&2
+                exit 1
+              fi
+            fi
+            git clone https://github.com/Aditya1404Sal/wasmdroid.git upstream
+            git -C upstream checkout --detach e58d8f4079e08b764b1cc42070c5789416f262bc
+            python3 -m venv .venv
+            .venv/bin/python -m pip install playwright
+            .venv/bin/python -m playwright install --with-deps chromium
+      - run:
+          name: Start official runtime and record browser evidence
+          no_output_timeout: 15m
+          command: |
+            set -euo pipefail
+            mkdir -p geode-web/evidence
+            node upstream/local/run.mjs >geode-web/evidence/runtime.log 2>&1 &
+            server=$!
+            trap 'kill "$server" 2>/dev/null || true; tail -60 geode-web/evidence/runtime.log' EXIT
+            for i in $(seq 1 180); do
+              if curl -fsS http://127.0.0.1:8497/ -o /dev/null; then break; fi
+              kill -0 "$server" || exit 1
+              if [ $((i % 12)) -eq 0 ]; then tail -3 geode-web/evidence/runtime.log; fi
+              sleep 5
+            done
+            curl -fsS http://127.0.0.1:8497/ -o /dev/null
+            timeout 12m .venv/bin/python geode-web/tests/browser-smoke.py --url http://127.0.0.1:8497 --out geode-web/evidence
+      - store_artifacts:
+          path: geode-web/evidence
+          destination: wasmdroid-runtime-evidence
+workflows:
+  geode-web:
+    jobs:
+      - wasmdroid-smoke:
+          filters:
+            branches:
+              only: geode-web-runtime
+            tags:
+              ignore: /.*/
