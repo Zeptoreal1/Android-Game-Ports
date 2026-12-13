@@ -1,0 +1,53 @@
+name: Geode Web runtime smoke
+on:
+  workflow_dispatch:
+  push:
+    branches: [geode-web-runtime]
+    paths: ['.github/workflows/wasmdroid-smoke.yml', 'geode-web/tests/browser-smoke.py']
+permissions:
+  contents: read
+concurrency:
+  group: geode-web-runtime-smoke
+  cancel-in-progress: false
+jobs:
+  runtime:
+    if: github.event.repository.private && github.ref == 'refs/heads/geode-web-runtime'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Get official runtime
+        run: |
+          git clone https://github.com/Aditya1404Sal/wasmdroid.git upstream
+          git -C upstream checkout e58d8f4079e08b764b1cc42070c5789416f262bc
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Boot smoke test
+        shell: bash
+        run: |
+          mkdir -p geode-web/evidence
+          free -h
+          node upstream/local/run.mjs >geode-web/evidence/runtime.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 180); do
+            if curl -fsS http://127.0.0.1:8497/ -o /dev/null; then break; fi
+            kill -0 "$server" || { cat geode-web/evidence/runtime.log; exit 1; }
+            sleep 5
+          done
+          curl -fsS http://127.0.0.1:8497/ -o /dev/null
+          python geode-web/tests/browser-smoke.py --url http://127.0.0.1:8497 --out geode-web/evidence
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: wasmdroid-runtime-evidence
+          path: geode-web/evidence/
+          retention-days: 3
