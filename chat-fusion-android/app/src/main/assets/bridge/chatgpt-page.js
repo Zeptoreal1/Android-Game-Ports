@@ -5,6 +5,7 @@
 (function () {
   if (window.__fusion) return;
   var COMPOSER = [
+    '#mobile-composer-prompt', 'textarea[data-mobile-composer-prompt]',
     'form[data-chatgpt-composer] [data-composer-markdown][contenteditable="true"][role="textbox"]',
     '[data-testid="prompt-textarea"]', '#prompt-textarea',
     '[contenteditable="true"][data-lexical-editor="true"]', '.ProseMirror[contenteditable="true"]',
@@ -14,8 +15,9 @@
   var SEND = '[data-testid="send-button"], #composer-submit-button, button[aria-label="Send prompt" i], button[aria-label="Send message" i], form button[type="submit"]';
   var STOP = '[data-testid="stop-button"], button[aria-label*="Stop" i]';
   var TURN = '[data-testid^="conversation-turn-"]:not([data-turn-key] *), [data-turn-id-container]';
-  var ASSISTANT = '[data-message-author-role="assistant"], [data-turn="assistant"]';
-  var USER = '[data-message-author-role="user"], [data-turn="user"]';
+  // The mobile web layout (2026) uses li[data-message-role] in an ol[data-conversation-transcript].
+  var ASSISTANT = '[data-message-author-role="assistant"], [data-message-role="assistant"], [data-turn="assistant"]';
+  var USER = '[data-message-author-role="user"], [data-message-role="user"], [data-turn="user"]';
   var COMPLETE = 'button[data-testid="copy-turn-action-button"], .turn-action-controls button';
   var MODEL_BTN = [
     'button[data-testid="model-switcher-dropdown-button"][aria-haspopup="menu"]',
@@ -41,11 +43,23 @@
     var b = $all(MODEL_BTN).filter(visible)[0];
     if (b) return b;
     // Newer layouts put the model/effort pill in the composer ("Instant", "Thinking", "Auto"…).
-    return $all('button[aria-haspopup], [role="combobox"]').filter(function (x) {
+    return $all('button[aria-haspopup], [role="combobox"], form button, [data-composer-primary] button, [data-mobile-composer] button').filter(function (x) {
       return visible(x) && /^(gpt|o\d|chatgpt|auto|instant|thinking|fast|pro|luna|sol|default|\d)/i.test((x.innerText || x.getAttribute('aria-label') || '').trim());
     })[0] || null;
   }
-  function textOf(el) { return (el.innerText || el.textContent || '').trim(); }
+  // React/Radix menus open on pointerdown, not on a plain click().
+  function press(el) {
+    var r = el.getBoundingClientRect(), o = { bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: 0, pointerType: 'touch', isPrimary: true };
+    try { el.dispatchEvent(new PointerEvent('pointerdown', o)); } catch (e) {}
+    el.dispatchEvent(new MouseEvent('mousedown', o));
+    try { el.dispatchEvent(new PointerEvent('pointerup', o)); } catch (e) {}
+    el.dispatchEvent(new MouseEvent('mouseup', o));
+    el.click();
+  }
+  function textOf(el) {
+    if (el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT')) return String(el.value || '').trim();
+    return (el.innerText || el.textContent || '').trim();
+  }
 
   function assistantMessages() {
     var a = $all(ASSISTANT).filter(function (el) { return !el.parentElement.closest(ASSISTANT); });
@@ -81,7 +95,7 @@
 
   function readMessage(el) {
     if (!el) return null;
-    var md = el.querySelector('.markdown') || el;
+    var md = el.querySelector('[data-assistant-markdown-root], .markdown') || el;
     var code = $all('pre', md).map(function (pre) {
       var c = pre.querySelector('code');
       var cls = c ? String(c.className || '') : '';
@@ -101,10 +115,18 @@
     if (!el) return false;
     el.focus();
     if (el.tagName === 'TEXTAREA') {
-      var setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
-      setter.call(el, text);
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-      return true;
+      // Real editing commands fire the beforeinput/input events every framework listens to.
+      el.select();
+      var done = false;
+      try { done = document.execCommand('insertText', false, text); } catch (e) { done = false; }
+      if (!done || el.value !== text) {
+        var setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+        setter.call(el, text);
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      state.lastSetVia = done ? 'insertText' : 'setter';
+      return el.value.length > 0;
     }
     var sel = window.getSelection();
     var range = document.createRange();
@@ -134,9 +156,18 @@
     var form = (composerEl() || document.body).closest('form') || document;
     var btn = $all(SEND, form).filter(visible)[0] || $all(SEND).filter(visible)[0];
     if (btn && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true') {
-      btn.click();
+      press(btn);
       state.lastSend.status = 'sent';
       state.lastSend.sentAt = Date.now();
+      state.lastSend.clicks = (state.lastSend.clicks || 0) + 1;
+      // Check that it really went: the box empties or a new message appears. Otherwise retry.
+      var users = $all(USER).length, asst = assistantMessages().length;
+      setTimeout(function () {
+        if (state.lastSend.seq !== seq) return;
+        var e2 = composerEl();
+        var gone = !e2 || !textOf(e2) || $all(USER).length > users || assistantMessages().length > asst || busy();
+        if (!gone && state.lastSend.clicks < 4) { state.lastSend.status = 'retrying'; clickSend(seq, 0); }
+      }, 1800);
       return;
     }
     // No usable button after ~3 s: press Enter in the editor, which ChatGPT also treats as send.
@@ -155,11 +186,11 @@
   }
 
   function menuItems() {
-    var items = $all('[role="menuitemradio"], [role="menuitem"], [role="option"]').filter(visible);
+    var items = $all('[role="menuitemradio"], [role="menuitem"], [role="option"], [role="radio"]').filter(visible);
     if (items.length) return items;
     // Mobile layouts open a bottom sheet/dialog of plain buttons instead of a menu.
-    var dlg = $all('[role="dialog"], [data-radix-popper-content-wrapper]').filter(visible).pop();
-    return dlg ? $all('button, [role="button"]', dlg).filter(function (b) { return visible(b) && textOf(b) && !/close|cancel/i.test(textOf(b)); }) : [];
+    var dlg = $all('[role="dialog"], [role="listbox"], [role="menu"], [data-radix-popper-content-wrapper], [popover]').filter(visible).pop();
+    return dlg ? $all('button, [role="button"], li, label', dlg).filter(function (b) { return visible(b) && textOf(b) && !/close|cancel/i.test(textOf(b)); }) : [];
   }
   function closeMenus() {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
@@ -169,7 +200,7 @@
     state.modelList = { status: 'running' };
     var btn = modelButton();
     if (!btn) { state.modelList = { status: 'missing', reason: 'No model picker found on this page' }; return; }
-    btn.click();
+    press(btn);
     setTimeout(function () {
       var seen = {}, out = [];
       menuItems().forEach(function (i) {
@@ -188,29 +219,37 @@
     state.modelResult = { status: 'running', model: model, effort: effort };
     var btn = modelButton();
     if (!btn) { state.modelResult = { status: 'skipped', reason: 'No model picker on this page' }; return; }
-    btn.click();
+    var want = new RegExp(model.pattern, 'i');
+    var firstLine = function (el) { return textOf(el).split('\n')[0].trim(); };
+    if (!effort && want.test(firstLine(btn))) { state.modelResult = { status: 'selected', model: model.label, already: true }; return; }
+    press(btn);
+    var findRow = function () { return menuItems().filter(function (i) { return want.test(firstLine(i)); })[0]; };
     setTimeout(function () {
-      var want = new RegExp(model.pattern, 'i');
-      var row = menuItems().filter(function (i) { return want.test((i.innerText || '').split('\n')[0].trim()); })[0];
+      if (!menuItems().length) press(btn); // menu did not open: try once more
+    }, 600);
+    setTimeout(function () {
+      var row = findRow();
+      if (row && row.querySelector && !row.matches('button, [role="menuitemradio"], [role="menuitem"], [role="option"], [role="radio"]')) row = row.querySelector('button, [role="button"]') || row;
       if (!row) {
-        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-        state.modelResult = { status: 'missing', reason: 'No "' + model.label + '" row in this account\'s picker' };
+        var seen = menuItems().map(firstLine).filter(Boolean).slice(0, 8);
+        closeMenus();
+        state.modelResult = { status: 'missing', reason: seen.length ? 'picker shows: ' + seen.join(', ') : 'the model menu did not open' };
         return;
       }
-      row.click();
+      press(row);
       if (!effort) { state.modelResult = { status: 'selected', model: model.label }; return; }
       setTimeout(function () {
         var eff = new RegExp('^' + effort + '$', 'i');
         var b2 = modelButton();
-        if (b2 && !menuItems().length) b2.click();
+        if (b2 && !menuItems().length) press(b2);
         setTimeout(function () {
           var e = menuItems().filter(function (i) { return eff.test((i.innerText || '').split('\n')[0].trim()); })[0];
-          if (e) e.click(); else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+          if (e) press(e); else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
           state.modelResult = { status: e ? 'selected' : 'partial', model: model.label, effort: e ? effort : null,
             reason: e ? '' : 'Effort "' + effort + '" not offered here' };
         }, 350);
       }, 350);
-    }, 350);
+    }, 600);
   }
 
   window.__fusion = {
@@ -224,7 +263,7 @@
         ok: true, url: location.href, title: document.title,
         composer: !!composer, signedIn: !!composer && !loginBtn,
         busy: busy(), assistantCount: msgs.length, userCount: $all(USER).length,
-        lastComplete: !!(last && ((last.closest(TURN) && last.closest(TURN).querySelector(COMPLETE)) || (last.parentElement && last.parentElement.parentElement && last.parentElement.parentElement.querySelector(COMPLETE)))),
+        lastComplete: !!(last && ((last.hasAttribute('data-message-complete') && last.getAttribute('data-message-complete') !== 'false') || (last.closest(TURN) && last.closest(TURN).querySelector(COMPLETE)) || (last.parentElement && last.parentElement.parentElement && last.parentElement.parentElement.querySelector(COMPLETE)))),
         limit: limitText(),
         last: readMessage(last), model: modelBtn ? (modelBtn.innerText || '').trim() : '',
         send: state.lastSend, modelResult: state.modelResult, modelList: state.modelList
