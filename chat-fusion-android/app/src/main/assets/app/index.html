@@ -1,68 +1,75 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'">
 <title>Chat Fusion</title>
+<link rel="stylesheet" href="icons.css">
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
 <div id="app">
-  <header class="topbar">
-    <button class="icon" id="btnMenu" aria-label="Chats and projects">☰</button>
-    <div class="title-wrap">
-      <div class="title" id="chatTitle">New chat</div>
-      <div class="subtitle" id="chatSub"></div>
-    </div>
-    <button class="chip" id="btnModel" aria-label="Model and effort"></button>
-    <button class="icon" id="btnMore" aria-label="Chat menu">⋮</button>
+  <header class="app-topbar">
+    <button class="tb-btn" id="btnMenu" aria-label="Chats and projects"><i class="ph ph-sidebar-simple"></i></button>
+    <div class="tb-title"><div id="chatTitle" class="tb-name">New chat</div><div id="chatSub" class="tb-sub"></div></div>
+    <button class="tb-btn" id="btnAgents" aria-label="Sub-agents"><i class="ph ph-robot"></i><span id="agentBadge" class="tb-badge hidden"></span></button>
+    <button class="tb-btn" id="btnMore" aria-label="Chat menu"><i class="ph ph-dots-three-vertical"></i></button>
   </header>
 
-  <div id="stuckRow" class="stuck hidden"></div>
-  <main id="timeline" class="timeline"></main>
+  <div id="recovery" class="recovery hidden"></div>
+  <main id="timeline" class="timeline"><div id="tl" class="tl-inner"></div></main>
 
-  <div id="dock" class="dock hidden">
-    <div class="dock-head"><span id="dockTitle">Command output</span>
-      <button class="link" id="dockStop">Stop</button><button class="link" id="dockClose">Hide</button></div>
+  <div id="dock" class="exec-dock hidden">
+    <div class="exec-dock-head"><i class="ph ph-terminal-window"></i><span id="dockTitle"></span>
+      <button class="ghost" id="dockStop">Stop</button><button class="ghost" id="dockClose"><i class="ph ph-x"></i></button></div>
     <pre id="dockOut"></pre>
   </div>
 
-  <footer class="composer">
-    <div class="composer-row">
-      <button class="chip mode" id="btnMode"></button>
-      <span class="meter" id="ctxMeter"></span>
-      <button class="chip" id="btnWorkers">Workers <b id="workerCount">0</b></button>
-      <button class="chip" id="btnFiles">Files</button>
+  <div class="composer-wrap">
+    <section id="planDock" class="plan-dock hidden"></section>
+    <div class="composer" id="composer">
+      <div id="composerImages" class="composer-images hidden"></div>
+      <textarea id="input" rows="1" placeholder="Ask anything..."></textarea>
+      <div class="composer-bar">
+        <button class="cz icon" id="btnPlus" aria-label="Add"><i class="ph ph-plus"></i></button>
+        <button class="cz" id="btnMode"><i class="ph ph-chat-circle"></i><span id="modeLabel">Normal</span><i class="ph ph-caret-down cz-caret"></i></button>
+        <button class="cz" id="btnGoal"><i class="ph ph-list-checks"></i><span>Goal</span></button>
+        <span class="cz-spacer"></span>
+        <span class="ctx" id="ctx" title="Context used"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.5" class="ctx-track"/><circle cx="10" cy="10" r="7.5" class="ctx-fill" id="ctxFill"/></svg><span id="ctxText">0%</span></span>
+        <button class="model-chip" id="btnModel"><span id="modelLabel">Model</span><i class="ph ph-caret-up"></i></button>
+        <button class="send" id="btnSend" aria-label="Send"><i class="ph ph-arrow-up"></i></button>
+      </div>
     </div>
-    <div class="composer-box">
-      <textarea id="input" rows="1" placeholder="Ask ChatGPT to work on your project…"></textarea>
-      <button class="send" id="btnSend" aria-label="Send">↑</button>
-    </div>
-  </footer>
+  </div>
 
-  <aside id="drawer" class="drawer">
-    <div class="drawer-head">
-      <div class="brand"><span class="logo">◆</span> Chat Fusion</div>
-      <button class="primary small" id="btnNewChat">+ New chat</button>
+  <aside id="drawer" class="sidebar">
+    <div class="sidebar-brand"><span class="brand-name">Chat Fusion</span><button class="tb-btn" id="btnSearch" aria-label="Search"><i class="ph ph-magnifying-glass"></i></button></div>
+    <input id="chatSearch" class="sidebar-search hidden" placeholder="Search chats">
+    <nav class="sidebar-primary">
+      <button class="side-item" id="btnNewChat"><i class="ph ph-note-pencil"></i>New chat</button>
+      <button class="side-item" id="btnPhone"><i class="ph ph-device-mobile"></i>Phone control<span id="phoneDot" class="side-dot"></span></button>
+      <button class="side-item" id="btnFiles"><i class="ph ph-folder-simple"></i>Files</button>
+      <button class="side-item" id="btnChatGPT"><i class="ph ph-globe-hemisphere-west"></i>ChatGPT page</button>
+    </nav>
+    <div class="side-scroll">
+      <div class="side-heading"><span><i class="ph ph-caret-down"></i>Projects</span><button class="tb-btn sm" id="btnNewProject" aria-label="Add project"><i class="ph ph-plus"></i></button></div>
+      <div id="projectList"></div>
+      <div class="side-heading"><span><i class="ph ph-caret-down"></i>Chats</span></div>
+      <div id="chatList"></div>
     </div>
-    <input id="chatSearch" class="search" placeholder="Search chats">
-    <div class="section-label">Projects <button class="link" id="btnNewProject">+ Add</button></div>
-    <div id="projectList"></div>
-    <div id="chatList"></div>
-    <div class="drawer-foot">
-      <button class="link" id="btnSetup">Setup</button>
-      <button class="link" id="btnSettings">Settings</button>
-      <button class="link" id="btnChatGPT">ChatGPT page</button>
+    <div class="sidebar-bottom">
+      <button class="side-item grow" id="btnSettings"><i class="ph ph-gear-six"></i>Settings</button>
+      <button class="conn" id="btnAccount" aria-label="ChatGPT account"><span id="connDot" class="conn-dot"></span></button>
     </div>
   </aside>
   <div id="scrim" class="scrim"></div>
 
-  <section id="sheet" class="sheet" aria-modal="true" role="dialog">
-    <div class="sheet-grip"></div>
-    <div class="sheet-head"><h2 id="sheetTitle"></h2><button class="icon" id="sheetClose">✕</button></div>
+  <section id="sheet" class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-head"><h2 id="sheetTitle"></h2><button class="tb-btn" id="sheetClose" aria-label="Close"><i class="ph ph-x"></i></button></div>
     <div id="sheetBody" class="sheet-body"></div>
   </section>
+  <div id="popover" class="popover hidden"></div>
   <div id="toast" class="toast hidden"></div>
 </div>
 <script src="preview-bridge.js"></script>

@@ -12,6 +12,22 @@
   const sim = {}; // per page id
 
   function script(text) {
+    // Scripted phone-control demo.
+    if (/Task:/.test(text) && /dark mode/i.test(text)) {
+      return 'I\'ll open Settings and find the display options.\n\n```fusion-tool\n{"tool":"update_plan","steps":[{"text":"Open Settings","status":"in_progress"},{"text":"Find Display","status":"pending"},{"text":"Turn on Dark theme","status":"pending"}]}\n```\n```fusion-tool\n{"tool":"phone_open_app","name":"Settings"}\n```';
+    }
+    if (/"tool":"phone_open_app"/.test(text)) {
+      return 'Settings should be open. Let me look at the screen.\n\n```fusion-tool\n{"tool":"phone_observe","screenshot":true}\n```';
+    }
+    if (/"tool":"phone_observe"/.test(text)) {
+      return 'I can see Settings with a Display entry at the middle of the list.\n\n```fusion-tool\n{"tool":"update_plan","steps":[{"text":"Open Settings","status":"completed"},{"text":"Find Display","status":"in_progress"},{"text":"Turn on Dark theme","status":"pending"}]}\n```\n```fusion-tool\n{"tool":"phone_tap","text":"Display"}\n```';
+    }
+    if (/"tool":"phone_tap"/.test(text) && !/Dark theme/.test(text)) {
+      return '```fusion-tool\n{"tool":"phone_tap","text":"Dark theme"}\n```';
+    }
+    if (/"tool":"phone_tap"/.test(text)) {
+      return 'Dark theme is on.\n\n```fusion-tool\n{"tool":"update_plan","steps":[{"text":"Open Settings","status":"completed"},{"text":"Find Display","status":"completed"},{"text":"Turn on Dark theme","status":"completed"}]}\n```\n```fusion-tool\n{"tool":"session_finish","summary":"Dark theme turned on in Settings → Display"}\n```';
+    }
     // Scripted ChatGPT: plan + write, then exec, then finish.
     if (/Task:/.test(text) && /fusion-tool/.test(text)) {
       return 'I\'ll set up the script and test it.\n\n```fusion-tool\n{"tool":"update_plan","steps":[{"text":"Write rename_photos.py","status":"in_progress"},{"text":"Run it on sample files","status":"pending"},{"text":"Report results","status":"pending"}]}\n```\n```fusion-tool\n{"tool":"write","path":"projects/scratch/rename_photos.py","content":"import os, time\\nfor f in sorted(os.listdir(\'.\')):\\n    if f.lower().endswith(\'.jpg\'):\\n        t = time.strftime(\'%Y-%m-%d\', time.localtime(os.path.getmtime(f)))\\n        print(f, \'->\', t + \'_\' + f)\\n"}\n```';
@@ -42,6 +58,28 @@
       lastComplete: !p.busy, last: last == null ? null : { text: last, code }, send: { status: 'sent' }, modelResult: { status: 'selected', effort: 'High' } };
   }
 
+  function fakeShot() {
+    // Draws a stand-in "Settings" screen so the preview has something to show.
+    const c = document.createElement('canvas'); c.width = 180; c.height = 380;
+    const g = c.getContext('2d');
+    g.fillStyle = '#f4f6f8'; g.fillRect(0, 0, 180, 380);
+    g.fillStyle = '#1b1c1e'; g.font = 'bold 20px sans-serif'; g.fillText('Settings', 14, 52);
+    ['Network & internet', 'Connected devices', 'Apps', 'Notifications', 'Battery', 'Display', 'Sound', 'Storage'].forEach((t, i) => {
+      const y = 86 + i * 34;
+      g.fillStyle = i === 5 ? '#dbe7fb' : '#ffffff'; g.fillRect(8, y, 164, 28);
+      g.fillStyle = '#5b7fd6'; g.beginPath(); g.arc(24, y + 14, 7, 0, 7); g.fill();
+      g.fillStyle = '#1b1c1e'; g.font = '11px sans-serif'; g.fillText(t, 38, y + 18);
+    });
+    return c.toDataURL('image/jpeg', 0.8);
+  }
+  const phoneNodes = [
+    { i: 0, d: 0, cls: 'FrameLayout', b: [0, 0, 720, 1520] },
+    { i: 1, d: 1, cls: 'TextView', text: 'Settings', b: [56, 150, 360, 220] },
+    { i: 2, d: 1, cls: 'RecyclerView', b: [0, 300, 720, 1500], scroll: true },
+    ...['Network & internet', 'Connected devices', 'Apps', 'Notifications', 'Battery', 'Display', 'Sound', 'Storage'].map((t, k) => ({ i: 3 + k, d: 2, cls: 'LinearLayout', text: t, b: [32, 344 + k * 136, 688, 456 + k * 136], click: true })),
+  ];
+  const phoneReply = (cb, o) => setTimeout(() => window.Fusion.reply(cb, JSON.stringify(Object.assign({ ok: true }, o))), 350);
+
   window.FusionNative = {
     kvGet: (k) => (k in kv ? kv[k] : (k === 'state' ? localStorage.getItem('fusion-preview') : null)),
     kvSet: (k, v) => { kv[k] = v; },
@@ -60,7 +98,7 @@
       else r = { ok: true };
       reply(cb, r);
     },
-    pageLoad() {}, pageShow() { alert('On the phone this opens the live ChatGPT page.'); }, pageClose() {}, pageLimit: () => 5,
+    pageLoad() {}, pageShow() { alert('On the phone this opens the live ChatGPT page.'); }, pageClose() {}, pageLimit: () => 4,
     workspaceRoot: () => '/data/user/0/io.chatfusion.mobile/files/workspace',
     mkdir: () => ok({}),
     list(dir) {
@@ -89,5 +127,16 @@
     stopExec() {}, notify() {}, ntfy: (a, b, c, d, cb) => reply(cb, { ok: true }), telegram: (m, p, cb) => reply(cb, { ok: false, description: 'preview' }),
     setTelegramToken() {}, hasTelegramToken: () => false, copy() {}, paste: () => '',
     platform: () => JSON.stringify({ device: 'Browser preview', android: '—', abi: '' }),
+    pageAttach: (id, ids, cb) => reply(cb, { ok: true, attached: JSON.parse(ids).length }),
+    pageHide() {}, importCookies: () => ok({ count: 3 }), signOut() {}, lastCrash: () => '',
+    phoneStatus: () => JSON.stringify({ enabled: !!window.__previewPhone, screenshots: true }),
+    openAccessibilitySettings() { window.__previewPhone = true; },
+    phoneObserve: (max, cb) => phoneReply(cb, { app: 'com.android.settings', view: [720, 1520], nodes: phoneNodes }),
+    phoneScreenshot: (cb) => phoneReply(cb, { image: 'shot-' + Date.now(), width: 720, height: 1520, thumb: fakeShot() }),
+    phoneTap: (x, y, ms, cb) => phoneReply(cb, {}), phoneSwipe: (a, b, c, d, ms, cb) => phoneReply(cb, {}),
+    phoneClickText: (t, cb) => phoneReply(cb, { clicked: t }), phoneType: (t, a, e, cb) => phoneReply(cb, {}),
+    phoneKey: (k, cb) => phoneReply(cb, {}), phoneListApps: (cb) => phoneReply(cb, { apps: [{ name: 'Settings', package: 'com.android.settings' }] }),
+    phoneOpenApp: (n, cb) => phoneReply(cb, { opened: 'com.android.settings' }), phoneAsk: (q, cb) => phoneReply(cb, { allowed: true }),
+    phoneBar() {}, phoneBarHide() {}, appToFront() {}, appToBack() {},
   };
 })();

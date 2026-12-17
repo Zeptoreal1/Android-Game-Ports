@@ -17,10 +17,40 @@ web session; Chat Fusion does the same inside the app, on your phone.
 | Chat On Steroids | Approvals, read-only mode, chats-at-once limit, goal mode, corrections while running | Same |
 | Chat On Steroids | Command output dock, why-stuck row, Compact & Resume | Same |
 | Chat On Steroids | Phone notifications: ntfy and your own Telegram bot (`/status`, `/stop`, `/deny`) | Plus Android notifications. Nothing can be allowed remotely |
+| Chat On Steroids | UI design: sidebar, activity rows with diff/shell tags, Working-for timer, plan dock, effort slider, sub-agents, Phosphor icons | Rebuilt in the app's WebView UI with the same tokens and icon font |
+| Chat On Steroids | Desktop control | **Phone control** through an Android accessibility service (below) |
+
+## Phone control
+
+Turn on *Chat Fusion phone control* in Android Settings → Accessibility. On Android 13+ a sideloaded
+app's switch may be greyed out: App info → ⋮ → *Allow restricted settings*, then try again.
+
+ChatGPT then gets `phone_observe` (on-screen elements plus a screenshot, attached to the next
+message as an image), `phone_tap`, `phone_long_press`, `phone_swipe`, `phone_type`, `phone_key`,
+`phone_open_app`, `phone_list_apps` and `phone_wait`. *See the screen* and *Act on the phone* are
+each Ask / Allow / Off. While the app is in the background, approvals appear on an overlay bar that
+also has a Stop button. The **+** menu can screenshot another app and attach it to your message.
+Screenshots need Android 11+. Apps that block screenshots stay black. ChatGPT is told never to enter
+passwords, payment details or one-time codes.
+
+## Sign-in
+
+- **Sign in**: opens ChatGPT's login page in the app and returns as soon as you are signed in.
+  "Continue with email" works.
+- **Use my computer's session**: paste the `cookie` request header from a signed-in desktop browser.
+  This is for accounts that use Google or a passkey.
+- Passkeys (WebAuthn) and Google sign-in can't work inside a third-party Android WebView. The app
+  now shows a message instead of crashing when the passkey button is pressed.
+
+## Stability
+
+A crashed WebView renderer no longer takes the app down (`onRenderProcessGone`). ChatGPT pages are
+capped at 4, idle ones close after 2 minutes and reopen from their saved conversation URL, and the
+UI renders in batches. An uncaught Java crash is saved and shown on the next launch.
 
 ## How it works
 
-- `MainActivity` hosts the app UI (`assets/app`) and up to five ChatGPT WebViews, one per chat or
+- `MainActivity` hosts the app UI (`assets/app`) and up to four ChatGPT WebViews, one per chat or
   worker. ChatGPT pages get **no** JavaScript interface; the app drives them with
   `evaluateJavascript` and polling only (`assets/bridge/chatgpt-page.js`).
 - On desktop, tools reach ChatGPT through an MCP connector and tunnel. A phone can't host that, so
@@ -30,13 +60,13 @@ web session; Chat Fusion does the same inside the app, on your phone.
 
 ## Not ported
 
-Desktop control, browser extension, SSH projects, git commit UI, skills/plugins, pets and the 13
+Browser extension, SSH projects, git commit UI, skills/plugins, pets and the 13
 UI languages. Python, Node and git aren't on stock Android; for those, ChatGPT hands you a *step for
 you* (for example in Termux).
 
 ## Limits
 
-- Google blocks its sign-in inside embedded browsers. Use email sign-in for ChatGPT.
+- Google and passkeys don't work in embedded browsers; use email sign-in or *Use my computer's session*.
 - It drives the ChatGPT web page, not a public API. When ChatGPT changes its page, selectors in
   `chatgpt-page.js` may need updating. Your plan's limits and OpenAI's terms apply.
 

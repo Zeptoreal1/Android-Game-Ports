@@ -8,6 +8,8 @@ page selectors they document, not their Electron code.
   MIT License, Copyright (c) 2026 Chat On Steroids contributors
 - **Codex ChatGPT Web** — https://github.com/miuuyy/codex-chatgpt-web
   MIT License, Copyright (c) 2026 codex-chatgpt-web contributors
+- **Phosphor Icons** (icon font subset in `assets/app/fonts/`) — https://phosphoricons.com
+  MIT License, Copyright (c) 2023 Phosphor Icons; full text in `assets/app/fonts/PHOSPHOR-LICENSE.txt`
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
 associated documentation files (the "Software"), to deal in the Software without restriction,

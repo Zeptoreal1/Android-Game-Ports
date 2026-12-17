@@ -1,1 +1,5 @@
-<resources><string name="app_name">Chat Fusion</string></resources>
+<resources>
+    <string name="app_name">Chat Fusion</string>
+    <string name="a11y_label">Chat Fusion phone control</string>
+    <string name="a11y_description">Lets ChatGPT, working through Chat Fusion, see this screen, take screenshots and tap, swipe, type and open apps for you. It acts only while a chat with phone control is running, shows a bar while it does, and asks first unless you allowed it in Settings. Turn it off here at any time.</string>
+</resources>

@@ -83,8 +83,9 @@
       state.lastSend.sentAt = Date.now();
       return;
     }
-    if (tries > 50) { state.lastSend.status = 'failed'; state.lastSend.error = 'Send button never became ready'; return; }
-    setTimeout(function () { clickSend(seq, tries + 1); }, 100);
+    // Up to 45 s: attached screenshots upload before ChatGPT enables Send.
+    if (tries > 300) { state.lastSend.status = 'failed'; state.lastSend.error = 'Send button never became ready'; return; }
+    setTimeout(function () { clickSend(seq, tries + 1); }, 150);
   }
 
   function menuItems() {
@@ -152,6 +153,28 @@
     selectModel: function (model, effort) {
       setTimeout(function () { pickModel(model, effort); }, 0);
       return { ok: true };
+    },
+    attach: function (files) {
+      var list = (files || []).map(function (f) {
+        var bin = atob(f.data), buf = new Uint8Array(bin.length);
+        for (var i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+        return new File([buf], f.name, { type: f.type });
+      });
+      if (!list.length) return { ok: true, attached: 0 };
+      var dt = new DataTransfer();
+      list.forEach(function (f) { dt.items.add(f); });
+      var form = ($(COMPOSER) || document.body).closest('form');
+      var input = (form && form.querySelector('input[type="file"]')) || $('input[type="file"][multiple]') || $('input[type="file"]');
+      if (input) {
+        input.files = dt.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        return { ok: true, attached: list.length, via: 'input' };
+      }
+      var el = $(COMPOSER);
+      if (!el) return { ok: false, error: 'composer not found' };
+      el.focus();
+      el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      return { ok: true, attached: list.length, via: 'paste' };
     },
     smoke: function () {
       var st = this.status();

@@ -69,8 +69,101 @@ public class NativeBridge {
         act.runOnMain(() -> act.loadPage(id, url));
     }
     @JavascriptInterface public void pageShow(String id, String title) { act.runOnMain(() -> act.showPage(id, title)); }
+    @JavascriptInterface public void pageHide() { act.runOnMain(act::hidePage); }
     @JavascriptInterface public void pageClose(String id) { act.runOnMain(() -> act.closePage(id)); }
     @JavascriptInterface public int pageLimit() { return MainActivity.MAX_PAGES; }
+
+    /** Attaches saved screenshots (ids from phoneScreenshot) to a ChatGPT page's composer. */
+    @JavascriptInterface public void pageAttach(String id, String imageIdsJson, String cb) {
+        pool.execute(() -> {
+            try {
+                JSONArray ids = new JSONArray(imageIdsJson), files = new JSONArray();
+                for (int i = 0; i < ids.length(); i++) {
+                    String img = ids.getString(i);
+                    if (!img.matches("shot-\\d+")) continue;
+                    File f = new File(new File(act.getCacheDir(), "shots"), img + ".jpg");
+                    if (!f.exists()) continue;
+                    files.put(new JSONObject().put("name", img + ".jpg").put("type", "image/jpeg")
+                            .put("data", android.util.Base64.encodeToString(readBytes(f, 8 * 1024 * 1024), android.util.Base64.NO_WRAP)));
+                }
+                String json = files.toString();
+                act.runOnMain(() -> act.pageAttach(id, json, cb));
+            } catch (Exception e) { act.reply(cb, err(e)); }
+        });
+    }
+
+    // ---- sign-in ------------------------------------------------------------------
+
+    /** Copies a ChatGPT session from a computer: the Cookie header value for chatgpt.com. */
+    @JavascriptInterface public String importCookies(String header) {
+        try {
+            android.webkit.CookieManager cm = android.webkit.CookieManager.getInstance();
+            int n = 0;
+            for (String part : header.replaceFirst("(?i)^\\s*cookie:\\s*", "").split(";")) {
+                String kv = part.trim();
+                int eq = kv.indexOf('=');
+                if (eq <= 0) continue;
+                cm.setCookie("https://chatgpt.com", kv + "; Domain=.chatgpt.com; Path=/; Secure");
+                n++;
+            }
+            cm.flush();
+            return ok(new JSONObject().put("count", n));
+        } catch (Exception e) { return err(e); }
+    }
+
+    @JavascriptInterface public void signOut() {
+        act.runOnMain(() -> {
+            android.webkit.CookieManager.getInstance().removeAllCookies(null);
+            android.webkit.CookieManager.getInstance().flush();
+            android.webkit.WebStorage.getInstance().deleteAllData();
+        });
+    }
+
+    @JavascriptInterface public String lastCrash() { return CrashLog.takeLast(act); }
+
+    // ---- phone control (accessibility) ---------------------------------------------
+
+    private PhoneControlService phone() throws IOException {
+        PhoneControlService p = PhoneControlService.instance;
+        if (p == null) throw new IOException("Phone control is off. Turn on Chat Fusion in Android Settings → Accessibility.");
+        return p;
+    }
+    private void phoneAsync(String cb, PhoneTask t) {
+        pool.execute(() -> { try { t.run(phone(), json -> act.reply(cb, json)); } catch (Exception e) { act.reply(cb, err(e)); } });
+    }
+    interface PhoneTask { void run(PhoneControlService p, PhoneControlService.Callback done) throws Exception; }
+
+    @JavascriptInterface public String phoneStatus() {
+        try {
+            return new JSONObject().put("enabled", PhoneControlService.instance != null)
+                    .put("screenshots", android.os.Build.VERSION.SDK_INT >= 30).toString();
+        } catch (Exception e) { return "{}"; }
+    }
+    @JavascriptInterface public void openAccessibilitySettings() {
+        act.runOnMain(() -> act.startActivity(new android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)));
+    }
+    @JavascriptInterface public void phoneObserve(int max, String cb) { phoneAsync(cb, (p, d) -> d.done(p.observe(max))); }
+    @JavascriptInterface public void phoneScreenshot(String cb) { phoneAsync(cb, (p, d) -> p.screenshot(d)); }
+    @JavascriptInterface public void phoneTap(double x, double y, int ms, String cb) { phoneAsync(cb, (p, d) -> p.tap(x, y, ms, d)); }
+    @JavascriptInterface public void phoneSwipe(double x1, double y1, double x2, double y2, int ms, String cb) { phoneAsync(cb, (p, d) -> p.swipe(x1, y1, x2, y2, ms, d)); }
+    @JavascriptInterface public void phoneClickText(String text, String cb) { phoneAsync(cb, (p, d) -> d.done(p.clickText(text))); }
+    @JavascriptInterface public void phoneType(String text, boolean append, boolean enter, String cb) { phoneAsync(cb, (p, d) -> d.done(p.type(text, append, enter))); }
+    @JavascriptInterface public void phoneKey(String key, String cb) { phoneAsync(cb, (p, d) -> d.done(p.key(key))); }
+    @JavascriptInterface public void phoneListApps(String cb) { phoneAsync(cb, (p, d) -> d.done(p.listApps())); }
+    @JavascriptInterface public void phoneOpenApp(String name, String cb) {
+        if (name != null && (name.equalsIgnoreCase("chat fusion") || name.equals(act.getPackageName()))) {
+            act.runOnMain(act::bringToFront);
+            act.reply(cb, "{\"ok\":true,\"opened\":\"Chat Fusion\"}");
+            return;
+        }
+        phoneAsync(cb, (p, d) -> d.done(p.openApp(name)));
+    }
+    @JavascriptInterface public void phoneAsk(String question, String cb) { phoneAsync(cb, (p, d) -> p.ask(question, d)); }
+    @JavascriptInterface public void phoneBar(String text) { PhoneControlService p = PhoneControlService.instance; if (p != null) p.showBar(text); }
+    @JavascriptInterface public void phoneBarHide() { PhoneControlService p = PhoneControlService.instance; if (p != null) p.hideBar(); }
+    @JavascriptInterface public void appToFront() { act.runOnMain(act::bringToFront); }
+    @JavascriptInterface public void appToBack() { act.runOnMain(() -> act.moveTaskToBack(true)); }
 
     // ---- files --------------------------------------------------------------------
 

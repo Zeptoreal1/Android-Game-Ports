@@ -2,7 +2,9 @@ package io.chatfusion.mobile;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -13,13 +15,13 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -34,23 +36,30 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Hosts the merged app UI (a local WebView) and up to five ChatGPT Web pages, one per
- * worker. The ChatGPT pages get no JavaScript interface: the app drives them only through
+ * Hosts the app UI (a local WebView) and up to MAX_PAGES ChatGPT Web pages, one per chat or
+ * worker. ChatGPT pages get no JavaScript interface: the app drives them only through
  * evaluateJavascript and polling, so chatgpt.com scripts cannot call native code.
+ *
+ * Stability: a crashed or killed WebView renderer is handled (onRenderProcessGone) instead of
+ * taking the whole app down, which is what Android does when nobody handles it.
  */
 public class MainActivity extends Activity {
-    static final int MAX_PAGES = 5; // Same parallel-tab cap as the desktop launcher.
+    static final int MAX_PAGES = 4;
     static final String CHATGPT_URL = "https://chatgpt.com/";
     private static final int FILE_CHOOSER = 41;
+    static MainActivity current;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Map<String, WebView> pages = new LinkedHashMap<>();
+    private final Map<String, String> pageUrls = new LinkedHashMap<>();
+    private FrameLayout root;
     private WebView ui;
     private FrameLayout pageHost;
-    private LinearLayout pageOverlay;
+    private LinearLayout pageBar;
     private TextView pageTitle;
     private String shownPage;
     private String pageScript;
+    private String shimScript;
     private ValueCallback<Uri[]> pendingChooser;
     NativeBridge bridge;
 
@@ -58,61 +67,92 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        CrashLog.install(this);
+        current = this;
         pageScript = readAsset("bridge/chatgpt-page.js");
+        shimScript = readAsset("bridge/page-start.js");
 
-        FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.parseColor("#0f1115"));
-
-        // Hidden host keeps worker pages alive and laid out while the app UI is in front.
+        root = new FrameLayout(this);
+        root.setBackgroundColor(Color.parseColor("#181818"));
         pageHost = new FrameLayout(this);
         root.addView(pageHost, match());
+        bridge = new NativeBridge(this);
+        createUi();
 
+        pageBar = buildPageBar();
+        root.addView(pageBar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56), Gravity.TOP));
+        pageBar.setVisibility(View.GONE);
+        setContentView(root);
+        CookieManager.getInstance().setAcceptCookie(true);
+        askNotificationsOnce();
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private void createUi() {
         ui = new WebView(this);
         WebSettings s = ui.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setAllowFileAccess(true);
         s.setAllowContentAccess(false);
-        ui.setBackgroundColor(Color.parseColor("#0f1115"));
-        bridge = new NativeBridge(this);
+        s.setTextZoom(100);
+        ui.setBackgroundColor(Color.parseColor("#181818"));
         ui.addJavascriptInterface(bridge, "FusionNative");
         ui.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl();
                 if ("file".equals(u.getScheme())) return false;
-                startActivity(new Intent(Intent.ACTION_VIEW, u));
+                openExternal(u);
+                return true;
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
+                // Rebuild the app UI instead of letting Android kill the process.
+                root.removeView(ui);
+                ui.destroy();
+                createUi();
                 return true;
             }
         });
-        root.addView(ui, match());
-
-        pageOverlay = buildOverlayBar();
-        root.addView(pageOverlay, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(52), Gravity.TOP));
-        pageOverlay.setVisibility(View.GONE);
-
-        setContentView(root);
-        CookieManager.getInstance().setAcceptCookie(true);
+        root.addView(ui, 1, match());
         ui.loadUrl("file:///android_asset/app/index.html");
     }
 
-    private LinearLayout buildOverlayBar() {
+    private void askNotificationsOnce() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED) return;
+        if (getSharedPreferences("fusion", MODE_PRIVATE).getBoolean("askedNotify", false)) return;
+        getSharedPreferences("fusion", MODE_PRIVATE).edit().putBoolean("askedNotify", true).apply();
+        requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 7);
+    }
+
+    private LinearLayout buildPageBar() {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(Color.parseColor("#171a21"));
-        bar.setPadding(dp(8), 0, dp(8), 0);
-        Button back = new Button(this);
-        back.setText("← Back to app");
-        back.setAllCaps(false);
+        bar.setBackgroundColor(Color.parseColor("#20221f"));
+        bar.setPadding(dp(6), 0, dp(12), 0);
+        TextView back = new TextView(this);
+        back.setText("‹  Back to app");
+        back.setTextColor(Color.parseColor("#eceeeb"));
+        back.setTextSize(15);
+        back.setPadding(dp(12), dp(10), dp(12), dp(10));
         back.setOnClickListener(v -> hidePage());
         bar.addView(back);
         pageTitle = new TextView(this);
-        pageTitle.setTextColor(Color.parseColor("#c9d1d9"));
-        pageTitle.setPadding(dp(12), 0, 0, 0);
-        bar.addView(pageTitle);
+        pageTitle.setTextColor(Color.parseColor("#8f9488"));
+        pageTitle.setTextSize(13);
+        pageTitle.setSingleLine(true);
+        bar.addView(pageTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         return bar;
+    }
+
+    void openExternal(Uri u) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, u));
+        } catch (ActivityNotFoundException ignored) { }
     }
 
     // ---- ChatGPT pages -------------------------------------------------------------
@@ -121,6 +161,7 @@ public class MainActivity extends Activity {
     WebView page(String id, String startUrl) {
         WebView w = pages.get(id);
         if (w != null) return w;
+        if (pages.size() >= MAX_PAGES) evictOldestPage(id);
         if (pages.size() >= MAX_PAGES) return null;
         w = new WebView(this);
         WebSettings s = w.getSettings();
@@ -130,13 +171,40 @@ public class MainActivity extends Activity {
         s.setMediaPlaybackRequiresUserGesture(true);
         s.setSupportMultipleWindows(false);
         s.setAllowFileAccess(false);
+        s.setTextZoom(100);
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, true);
         final String pid = id;
         w.setWebViewClient(new WebViewClient() {
             @Override
+            public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                String scheme = r.getUrl().getScheme();
+                if ("https".equals(scheme) || "http".equals(scheme)) return false;
+                openExternal(r.getUrl()); // intent:, mailto:, etc. never crash the page
+                return true;
+            }
+
+            @Override
+            public void onPageStarted(WebView v, String url, android.graphics.Bitmap icon) {
+                v.evaluateJavascript(shimScript, null);
+            }
+
+            @Override
             public void onPageFinished(WebView v, String url) {
+                v.evaluateJavascript(shimScript, null);
                 v.evaluateJavascript(pageScript, null);
+                if (url != null && url.startsWith("https://chatgpt.com/")) pageUrls.put(pid, url);
                 emit("page", "{\"id\":" + JSONObject.quote(pid) + ",\"url\":" + JSONObject.quote(url) + "}");
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
+                boolean crashed = d.didCrash();
+                pages.remove(pid);
+                pageHost.removeView(v);
+                v.destroy();
+                if (pid.equals(shownPage)) hidePage();
+                emit("pageGone", "{\"id\":" + JSONObject.quote(pid) + ",\"crashed\":" + crashed + "}");
+                return true;
             }
         });
         w.setWebChromeClient(new WebChromeClient() {
@@ -155,8 +223,21 @@ public class MainActivity extends Activity {
         });
         pages.put(id, w);
         pageHost.addView(w, match());
-        w.loadUrl(startUrl == null || startUrl.isEmpty() ? CHATGPT_URL : startUrl);
+        if (shownPage != null && !id.equals(shownPage)) w.setVisibility(View.INVISIBLE);
+        String url = startUrl;
+        if (url == null || url.isEmpty()) url = pageUrls.containsKey(id) ? pageUrls.get(id) : CHATGPT_URL;
+        w.loadUrl(url);
         return w;
+    }
+
+    /** Frees the least recently created page that is neither shown nor the one being opened. */
+    private void evictOldestPage(String keep) {
+        for (String k : pages.keySet()) {
+            if (k.equals(keep) || k.equals(shownPage)) continue;
+            closePage(k);
+            emit("pageGone", "{\"id\":" + JSONObject.quote(k) + ",\"crashed\":false,\"evicted\":true}");
+            return;
+        }
     }
 
     void closePage(String id) {
@@ -167,8 +248,6 @@ public class MainActivity extends Activity {
         w.destroy();
     }
 
-    int pageCount() { return pages.size(); }
-
     void showPage(String id, String title) {
         WebView w = page(id, null);
         if (w == null) return;
@@ -176,30 +255,32 @@ public class MainActivity extends Activity {
         for (WebView other : pages.values()) other.setVisibility(other == w ? View.VISIBLE : View.INVISIBLE);
         pageTitle.setText(title == null ? "ChatGPT" : title);
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) pageHost.getLayoutParams();
-        lp.topMargin = dp(52);
+        lp.topMargin = dp(56);
         pageHost.setLayoutParams(lp);
         ui.setVisibility(View.GONE);
-        pageOverlay.setVisibility(View.VISIBLE);
+        pageBar.setVisibility(View.VISIBLE);
     }
 
     void hidePage() {
+        if (shownPage == null) return;
+        String was = shownPage;
         shownPage = null;
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) pageHost.getLayoutParams();
         lp.topMargin = 0;
         pageHost.setLayoutParams(lp);
-        pageOverlay.setVisibility(View.GONE);
+        pageBar.setVisibility(View.GONE);
         ui.setVisibility(View.VISIBLE);
-        emit("pageHidden", "{}");
+        emit("pageHidden", "{\"id\":" + JSONObject.quote(was) + "}");
     }
 
     /** Runs one call of the page driver and hands its JSON result to the app UI. */
     void pageCall(String id, String js, String callbackId) {
         WebView w = page(id, null);
         if (w == null) {
-            reply(callbackId, "{\"ok\":false,\"error\":\"Up to " + MAX_PAGES + " ChatGPT pages can run at once.\"}");
+            reply(callbackId, "{\"ok\":false,\"error\":\"Too many ChatGPT pages are open.\"}");
             return;
         }
-        String wrapped = "(function(){try{if(!window.__fusion){" + pageScript + "}"
+        String wrapped = "(function(){try{if(!window.__fusion)return JSON.stringify({ok:false,loading:true,error:'page loading'});"
                 + "return JSON.stringify(" + js + ");}catch(e){return JSON.stringify({ok:false,error:String(e)});}})()";
         w.evaluateJavascript(wrapped, value -> {
             String json = "{\"ok\":false,\"error\":\"no result\"}";
@@ -210,21 +291,40 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** Hands saved images to the page driver, which attaches them to ChatGPT's composer. */
+    void pageAttach(String id, String filesJson, String callbackId) {
+        WebView w = page(id, null);
+        if (w == null) { reply(callbackId, "{\"ok\":false,\"error\":\"page closed\"}"); return; }
+        String js = "JSON.stringify(window.__fusion?__fusion.attach(" + filesJson + "):{ok:false,error:'page loading'})";
+        w.evaluateJavascript(js, value -> {
+            String json = "{\"ok\":false,\"error\":\"no result\"}";
+            try { if (value != null && !"null".equals(value)) json = new org.json.JSONTokener(value).nextValue().toString(); }
+            catch (Exception ignored) { }
+            reply(callbackId, json);
+        });
+    }
+
     void loadPage(String id, String url) {
-        WebView w = page(id, url);
-        if (w != null) w.loadUrl(url);
+        WebView w = pages.get(id);
+        if (w == null) page(id, url);
+        else w.loadUrl(url);
+    }
+
+    void bringToFront() {
+        Intent i = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivity(i);
     }
 
     // ---- UI callbacks --------------------------------------------------------------
 
     void reply(String callbackId, String json) {
-        main.post(() -> ui.evaluateJavascript("window.Fusion&&Fusion.reply(" + JSONObject.quote(callbackId)
-                + "," + JSONObject.quote(json) + ")", null));
+        main.post(() -> { if (ui != null) ui.evaluateJavascript("window.Fusion&&Fusion.reply(" + JSONObject.quote(callbackId)
+                + "," + JSONObject.quote(json) + ")", null); });
     }
 
     void emit(String type, String json) {
-        main.post(() -> ui.evaluateJavascript("window.Fusion&&Fusion.event(" + JSONObject.quote(type)
-                + "," + JSONObject.quote(json) + ")", null));
+        main.post(() -> { if (ui != null) ui.evaluateJavascript("window.Fusion&&Fusion.event(" + JSONObject.quote(type)
+                + "," + JSONObject.quote(json) + ")", null); });
     }
 
     void runOnMain(Runnable r) { main.post(r); }
@@ -237,7 +337,7 @@ public class MainActivity extends Activity {
             return;
         }
         ui.evaluateJavascript("window.Fusion?Fusion.back():false", v -> {
-            if (!"true".equals(v)) MainActivity.super.onBackPressed();
+            if (!"true".equals(v)) moveTaskToBack(true); // keep running chats alive
         });
     }
 
@@ -254,7 +354,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 7);
+        emit("resume", "{}");
     }
 
     @Override
@@ -263,7 +363,19 @@ public class MainActivity extends Activity {
         CookieManager.getInstance().flush();
     }
 
-    private String readAsset(String path) {
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_RUNNING_LOW) emit("lowMemory", "{\"level\":" + level + "}");
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (current == this) current = null;
+        super.onDestroy();
+    }
+
+    String readAsset(String path) {
         try (InputStream in = getAssets().open(path)) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buf = new byte[8192];
