@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'">
+<title>Chat Fusion</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <button class="icon" id="btnMenu" aria-label="Chats and projects">☰</button>
+    <div class="title-wrap">
+      <div class="title" id="chatTitle">New chat</div>
+      <div class="subtitle" id="chatSub"></div>
+    </div>
+    <button class="chip" id="btnModel" aria-label="Model and effort"></button>
+    <button class="icon" id="btnMore" aria-label="Chat menu">⋮</button>
+  </header>
+
+  <div id="stuckRow" class="stuck hidden"></div>
+  <main id="timeline" class="timeline"></main>
+
+  <div id="dock" class="dock hidden">
+    <div class="dock-head"><span id="dockTitle">Command output</span>
+      <button class="link" id="dockStop">Stop</button><button class="link" id="dockClose">Hide</button></div>
+    <pre id="dockOut"></pre>
+  </div>
+
+  <footer class="composer">
+    <div class="composer-row">
+      <button class="chip mode" id="btnMode"></button>
+      <span class="meter" id="ctxMeter"></span>
+      <button class="chip" id="btnWorkers">Workers <b id="workerCount">0</b></button>
+      <button class="chip" id="btnFiles">Files</button>
+    </div>
+    <div class="composer-box">
+      <textarea id="input" rows="1" placeholder="Ask ChatGPT to work on your project…"></textarea>
+      <button class="send" id="btnSend" aria-label="Send">↑</button>
+    </div>
+  </footer>
+
+  <aside id="drawer" class="drawer">
+    <div class="drawer-head">
+      <div class="brand"><span class="logo">◆</span> Chat Fusion</div>
+      <button class="primary small" id="btnNewChat">+ New chat</button>
+    </div>
+    <input id="chatSearch" class="search" placeholder="Search chats">
+    <div class="section-label">Projects <button class="link" id="btnNewProject">+ Add</button></div>
+    <div id="projectList"></div>
+    <div id="chatList"></div>
+    <div class="drawer-foot">
+      <button class="link" id="btnSetup">Setup</button>
+      <button class="link" id="btnSettings">Settings</button>
+      <button class="link" id="btnChatGPT">ChatGPT page</button>
+    </div>
+  </aside>
+  <div id="scrim" class="scrim"></div>
+
+  <section id="sheet" class="sheet" aria-modal="true" role="dialog">
+    <div class="sheet-grip"></div>
+    <div class="sheet-head"><h2 id="sheetTitle"></h2><button class="icon" id="sheetClose">✕</button></div>
+    <div id="sheetBody" class="sheet-body"></div>
+  </section>
+  <div id="toast" class="toast hidden"></div>
+</div>
+<script src="preview-bridge.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

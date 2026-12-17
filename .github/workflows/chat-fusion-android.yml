@@ -1,0 +1,114 @@
+name: Chat Fusion Android build and emulator screenshots
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths: ['chat-fusion-android/**', '.github/workflows/chat-fusion-android.yml']
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      PKG: io.chatfusion.mobile
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Build the APK with SDK tools only
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' >/dev/null
+          chat-fusion-android/build-apk.sh
+          mkdir -p evidence
+          cp chat-fusion-android/build/chat-fusion.apk evidence/
+          (cd evidence && sha256sum chat-fusion.apk > SHA256.txt)
+      - name: Boot a phone emulator and capture the app
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          collect() {
+            set +e
+            timeout 10 adb logcat -d > evidence/logcat.txt
+            grep -E "chatfusion|chromium|AndroidRuntime" evidence/logcat.txt | tail -80
+            tail -30 evidence/emulator.txt
+          }
+          trap collect EXIT
+          test -e /dev/kvm
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          sdkmanager 'emulator' 'platform-tools' 'system-images;android-34;google_apis;x86_64' >/dev/null
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avds"
+          mkdir -p "$ANDROID_AVD_HOME/phone.avd"
+          printf 'path=%s\ntarget=android-34\navd.ini.encoding=UTF-8\n' "$ANDROID_AVD_HOME/phone.avd" > "$ANDROID_AVD_HOME/phone.ini"
+          cat > "$ANDROID_AVD_HOME/phone.avd/config.ini" <<AVD
+          AvdId=phone
+          target=android-34
+          abi.type=x86_64
+          hw.cpu.arch=x86_64
+          image.sysdir.1=$ANDROID_HOME/system-images/android-34/google_apis/x86_64/
+          tag.id=google_apis
+          hw.ramSize=3072
+          hw.cpu.ncore=2
+          hw.lcd.width=1080
+          hw.lcd.height=2340
+          hw.lcd.density=420
+          hw.keyboard=yes
+          hw.gpu.enabled=yes
+          disk.dataPartition.size=4G
+          AVD
+          emulator -avd phone -accel on -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -no-boot-anim >evidence/emulator.txt 2>&1 &
+          timeout 180 adb wait-for-device
+          for i in $(seq 1 60); do
+            [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break
+            sleep 5
+          done
+          [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell input keyevent 82
+          adb install -r evidence/chat-fusion.apk
+          adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS || true
+          adb shell am start -W -n "$PKG/.MainActivity"
+          sleep 8
+          adb exec-out screencap -p > evidence/01-launch-setup.png
+          # Tap a WebView element by its visible text or label, read from the accessibility tree.
+          tap() {
+            adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || return 1
+            adb shell cat /sdcard/ui.xml > evidence/ui.xml
+            xy=$(python3 - "$1" <<'PY'
+          import re, sys, xml.etree.ElementTree as ET
+          want = sys.argv[1]
+          for n in ET.parse('evidence/ui.xml').iter('node'):
+              if want in (n.get('text') or '') or want in (n.get('content-desc') or ''):
+                  a, b, c, d = map(int, re.findall(r'\d+', n.get('bounds')))
+                  print((a + c) // 2, (b + d) // 2); break
+          PY
+            )
+            [ -n "$xy" ] || { echo "No element: $1"; return 1; }
+            adb shell input tap $xy
+          }
+          adb shell input keyevent KEYCODE_BACK; sleep 2
+          adb exec-out screencap -p > evidence/02-empty-chat.png
+          tap 'Model and effort' && sleep 2 && adb exec-out screencap -p > evidence/03-model-picker.png || true
+          adb shell input keyevent KEYCODE_BACK; sleep 1
+          tap 'Chats and projects' && sleep 2 && adb exec-out screencap -p > evidence/04-drawer.png || true
+          tap 'Settings' && sleep 2 && adb exec-out screencap -p > evidence/05-settings.png || true
+          adb shell input keyevent KEYCODE_BACK; sleep 1
+          tap 'Chats and projects' && sleep 1 && tap 'ChatGPT page' && sleep 15 && adb exec-out screencap -p > evidence/06-chatgpt-sign-in-page.png || true
+          adb shell input keyevent KEYCODE_BACK; sleep 2
+          adb exec-out screencap -p > evidence/07-back-in-app.png
+          adb shell pidof "$PKG"
+          adb shell dumpsys activity activities | grep -E "mResumedActivity|topResumedActivity" | tee evidence/foreground.txt
+          grep -F "$PKG" evidence/foreground.txt
+      - name: Save APK and screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: chat-fusion-android
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7
