@@ -153,8 +153,10 @@
     if (s && visible(s)) return true;
     // Thinking models can show only a "Thinking…" line in the newest turn before any reply text.
     var turns = $all(TURN), last = turns[turns.length - 1];
-    if (!last || last.querySelector(USER) || last.querySelector('.markdown')) return false;
-    return /^(thinking|reasoning|searching|analy[sz]ing|working)\b/i.test(textOf(last).split('\n')[0].trim());
+    if (!last || last.querySelector(USER) || last.querySelector('.markdown, [data-assistant-markdown-root]')) return false;
+    // Only a bare status line counts: a finished reply under a "Thinking" header is not busy.
+    var t = textOf(last);
+    return t.length < 60 && /^(thinking|reasoning|searching|analy[sz]ing|working)\b/i.test(t);
   }
 
   function setComposer(text) {

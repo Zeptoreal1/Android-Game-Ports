@@ -706,7 +706,9 @@ async function sendAndWait(chat, text, images) {
       if (!item) item = push(chat, { kind: 'assistant', text: '', streaming: true });
       if (st.last.text !== lastText) { lastText = st.last.text; item.text = lastText; stable = 0; lastProgress = Date.now(); touch(chat); }
       else stable++;
-      if (!st.busy && (st.lastComplete || stable >= 3)) {
+      // stable counts 1 s polls with unchanged text: 45 s of no change ends the turn even if a
+      // busy signal is stuck on, so a finished reply can't hang the chat.
+      if ((!st.busy && (st.lastComplete || stable >= 3)) || stable >= 45) {
         item.streaming = false; item.text = st.last.text; chat.recovery = null; touch(chat);
         return st.last;
       }
@@ -1403,7 +1405,7 @@ async function diagnose(c) {
   openSheet('Diagnose', [h('p', { class: 'lead' }, 'Reading the ChatGPT page…')]);
   await sleep(c.pageOpen ? 300 : 3000);
   const r = await page.call(c.pageOpen ? pageOf(c) : id, '__fusion.debug()');
-  const text = JSON.stringify(Object.assign({ session: hasSession(), app: 'v3.6.5' }, r), null, 1);
+  const text = JSON.stringify(Object.assign({ session: hasSession(), app: 'v3.6.6' }, r), null, 1);
   openSheet('Diagnose', [h('p', { class: 'lead' }, 'This shows what the app finds on the ChatGPT page. No messages or account details are included.'),
     h('div', { class: 'cmd-box' }, h('pre', {}, text)),
     h('div', { class: 'ureq-actions', style: 'margin-top:12px' }, h('button', { class: 'btn-pill', onclick: () => { Native.copy(text); toast('Copied'); } }, ic('copy'), 'Copy'),

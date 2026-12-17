@@ -118,3 +118,4 @@ Codex reads this file and CI.json at the start of repository work. The scheduled
   - The driver's `busy()` also counts a newest turn that only shows "Thinking…/Reasoning…".
   - The preview mock has a `window.__slowReplyMs` hook.
 - Tested in the preview: a reply delayed 95 s was read and the task continued; before this change it failed at 45 s. Not tested on a device.
+- v3.6.6: a possible endless wait after v3.6.5 is fixed (not reproduced on a device). busy() now only counts a bare thinking line under 60 chars with no markdown root, and a reply with no text change for 45 s ends the turn even if busy stays on.
