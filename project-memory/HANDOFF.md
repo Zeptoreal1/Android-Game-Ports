@@ -92,3 +92,9 @@ Codex reads this file and CI.json at the start of repository work. The scheduled
 - **Theme engine** (tools.js): seed-based palettes for both modes, contrast checks, text and bubble styles, canvas particles, and Undo.
   - Fixed bugs, reproduced in the preview: a partial palette (purple page with grey cards), light mode with dark text, and low-contrast ink being accepted.
   - Tested in the desktop preview only, not on a device.
+
+## Chat Fusion v3.6.3 (verified facts)
+- **Bug, from the user's device:** every Shizuku action failed with "IllegalArgumentException: process hasn't exited".
+  - Cause: `Process.waitFor(timeout)` polls `exitValue()`. Shizuku's remote process sends the "not exited" error over binder as an IllegalArgumentException, which the poll doesn't catch.
+  - Fix: `ShizukuBridge.exec` now calls a plain `waitFor()` on a worker thread and bounds it with `join(timeout)`.
+  - Tested with a fake desktop Process that throws the same error. Not yet confirmed on the device.

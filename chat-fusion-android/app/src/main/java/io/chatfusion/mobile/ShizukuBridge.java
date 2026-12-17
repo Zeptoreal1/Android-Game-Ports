@@ -8,7 +8,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
-import java.util.concurrent.TimeUnit;
 
 import rikka.shizuku.Shizuku;
 
@@ -75,13 +74,22 @@ final class ShizukuBridge {
             p.getOutputStream().close();
             final ByteArrayOutputStream out = new ByteArrayOutputStream(), errb = new ByteArrayOutputStream();
             Thread a = pump(p.getInputStream(), out), b = pump(p.getErrorStream(), errb);
-            boolean done = p.waitFor(Math.max(1, Math.min(timeoutSec, 300)), TimeUnit.SECONDS);
-            if (!done) p.destroy();
+            // Shizuku's remote process can't do a timed wait: Process.waitFor(timeout) polls
+            // exitValue(), whose "hasn't exited" error comes back over binder as an
+            // IllegalArgumentException that the poll doesn't catch. Wait without a timeout on
+            // a worker thread instead, and bound that thread.
+            final int[] code = {Integer.MIN_VALUE};
+            Thread w = new Thread(() -> { try { code[0] = p.waitFor(); } catch (Throwable ignored) { } });
+            w.start();
+            w.join(Math.max(1, Math.min(timeoutSec, 300)) * 1000L);
+            boolean done = code[0] != Integer.MIN_VALUE;
+            if (!done) { try { p.destroy(); } catch (Throwable ignored) { } w.interrupt(); }
             a.join(1000); b.join(1000);
-            JSONObject o = new JSONObject().put("ok", done && p.exitValue() == 0).put("exitCode", done ? p.exitValue() : -1)
+            int exit = done ? code[0] : -1;
+            JSONObject o = new JSONObject().put("ok", done && exit == 0).put("exitCode", exit)
                     .put("stdout", clip(out)).put("stderr", clip(errb)).put("ms", System.currentTimeMillis() - t0);
             if (!done) o.put("error", "Timed out after " + timeoutSec + " s");
-            else if (p.exitValue() != 0) o.put("error", "exit code " + p.exitValue());
+            else if (exit != 0) o.put("error", "exit code " + exit);
             return o.toString();
         } catch (Throwable e) {
             Throwable c = e.getCause() != null ? e.getCause() : e;
