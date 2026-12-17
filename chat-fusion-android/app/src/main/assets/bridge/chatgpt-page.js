@@ -10,11 +10,12 @@
     '[contenteditable="true"][data-lexical-editor="true"]', '.ProseMirror[contenteditable="true"]',
     'form textarea', 'textarea[placeholder]'
   ].join(', ');
-  var SEND = '[data-testid="send-button"], form button[type="submit"]';
+  var COMPOSER_LIST = COMPOSER.split(', ');
+  var SEND = '[data-testid="send-button"], #composer-submit-button, button[aria-label="Send prompt" i], button[aria-label="Send message" i], form button[type="submit"]';
   var STOP = '[data-testid="stop-button"], button[aria-label*="Stop" i]';
   var TURN = '[data-testid^="conversation-turn-"]:not([data-turn-key] *), [data-turn-id-container]';
-  var ASSISTANT = '[data-message-author-role="assistant"]';
-  var USER = '[data-message-author-role="user"]';
+  var ASSISTANT = '[data-message-author-role="assistant"], [data-turn="assistant"]';
+  var USER = '[data-message-author-role="user"], [data-turn="user"]';
   var COMPLETE = 'button[data-testid="copy-turn-action-button"], .turn-action-controls button';
   var MODEL_BTN = [
     'button[data-testid="model-switcher-dropdown-button"][aria-haspopup="menu"]',
@@ -28,6 +29,23 @@
   function $(sel, root) { return (root || document).querySelector(sel); }
   function $all(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
   function visible(el) { return !!el && el.getClientRects().length > 0; }
+  // The first VISIBLE match in priority order (a hidden fallback textarea must not win).
+  function composerEl() {
+    for (var i = 0; i < COMPOSER_LIST.length; i++) {
+      var v = $all(COMPOSER_LIST[i]).filter(visible)[0];
+      if (v) return v;
+    }
+    return null;
+  }
+  function modelButton() {
+    var b = $all(MODEL_BTN).filter(visible)[0];
+    if (b) return b;
+    // Newer layouts put the model/effort pill in the composer ("Instant", "Thinking", "Auto"…).
+    return $all('button[aria-haspopup], [role="combobox"]').filter(function (x) {
+      return visible(x) && /^(gpt|o\d|chatgpt|auto|instant|thinking|fast|pro|luna|sol|default|\d)/i.test((x.innerText || x.getAttribute('aria-label') || '').trim());
+    })[0] || null;
+  }
+  function textOf(el) { return (el.innerText || el.textContent || '').trim(); }
 
   function assistantMessages() {
     return $all(ASSISTANT).filter(function (el) { return !el.parentElement.closest(ASSISTANT); });
@@ -51,7 +69,7 @@
   }
 
   function setComposer(text) {
-    var el = $(COMPOSER);
+    var el = composerEl();
     if (!el) return false;
     el.focus();
     if (el.tagName === 'TEXTAREA') {
@@ -66,23 +84,42 @@
     sel.removeAllRanges();
     sel.addRange(range);
     document.execCommand('delete', false);
-    if (!document.execCommand('insertText', false, text)) {
+    var okIns = false;
+    try { okIns = document.execCommand('insertText', false, text); } catch (e) { okIns = false; }
+    if (!okIns || !textOf(el)) {
       var dt = new DataTransfer();
       dt.setData('text/plain', text);
       el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
     }
-    return (el.innerText || '').trim().length > 0;
+    if (!textOf(el)) {
+      // Last resort: write paragraphs; ProseMirror reads DOM changes back into its state.
+      el.innerHTML = '';
+      text.split('\n').forEach(function (line) { var p = document.createElement('p'); p.textContent = line; el.appendChild(p); });
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+    }
+    state.lastSetVia = okIns ? 'insertText' : 'fallback';
+    return textOf(el).length > 0;
   }
 
   function clickSend(seq, tries) {
     if (state.lastSend && state.lastSend.seq !== seq) return;
-    var form = ($(COMPOSER) || document.body).closest('form') || document;
-    var btn = $(SEND, form);
+    var form = (composerEl() || document.body).closest('form') || document;
+    var btn = $all(SEND, form).filter(visible)[0] || $all(SEND).filter(visible)[0];
     if (btn && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true') {
       btn.click();
       state.lastSend.status = 'sent';
       state.lastSend.sentAt = Date.now();
       return;
+    }
+    // No usable button after ~3 s: press Enter in the editor, which ChatGPT also treats as send.
+    var ed = composerEl();
+    if (state.lastSend.enter && ed && !textOf(ed)) { state.lastSend.status = 'sent'; state.lastSend.sentAt = Date.now(); state.lastSend.via = 'enter'; return; }
+    if ((tries === 20 || tries === 120) && ed && textOf(ed)) {
+      state.lastSend.enter = true;
+      ed.focus();
+      ['keydown', 'keypress', 'keyup'].forEach(function (t) {
+        ed.dispatchEvent(new KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+      });
     }
     // Up to 45 s: attached screenshots upload before ChatGPT enables Send.
     if (tries > 300) { state.lastSend.status = 'failed'; state.lastSend.error = 'Send button never became ready'; return; }
@@ -90,12 +127,38 @@
   }
 
   function menuItems() {
-    return $all('[role="menuitemradio"], [role="menuitem"]').filter(visible);
+    var items = $all('[role="menuitemradio"], [role="menuitem"], [role="option"]').filter(visible);
+    if (items.length) return items;
+    // Mobile layouts open a bottom sheet/dialog of plain buttons instead of a menu.
+    var dlg = $all('[role="dialog"], [data-radix-popper-content-wrapper]').filter(visible).pop();
+    return dlg ? $all('button, [role="button"]', dlg).filter(function (b) { return visible(b) && textOf(b) && !/close|cancel/i.test(textOf(b)); }) : [];
+  }
+  function closeMenus() {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+  }
+  function listModels() {
+    state.modelList = { status: 'running' };
+    var btn = modelButton();
+    if (!btn) { state.modelList = { status: 'missing', reason: 'No model picker found on this page' }; return; }
+    btn.click();
+    setTimeout(function () {
+      var seen = {}, out = [];
+      menuItems().forEach(function (i) {
+        var lines = textOf(i).split('\n').map(function (x) { return x.trim(); }).filter(Boolean);
+        if (!lines.length || seen[lines[0]] || lines[0].length > 40) return;
+        seen[lines[0]] = 1;
+        out.push({ label: lines[0], sub: lines.slice(1).join(' · ').slice(0, 80), checked: i.getAttribute('aria-checked') === 'true' || i.getAttribute('data-state') === 'checked',
+          submenu: i.getAttribute('aria-haspopup') === 'menu' });
+      });
+      closeMenus();
+      state.modelList = out.length ? { status: 'done', models: out, current: textOf(btn) } : { status: 'missing', reason: 'The picker opened but no models were readable' };
+    }, 600);
   }
 
   function pickModel(model, effort) {
     state.modelResult = { status: 'running', model: model, effort: effort };
-    var btn = $(MODEL_BTN);
+    var btn = modelButton();
     if (!btn) { state.modelResult = { status: 'skipped', reason: 'No model picker on this page' }; return; }
     btn.click();
     setTimeout(function () {
@@ -110,7 +173,7 @@
       if (!effort) { state.modelResult = { status: 'selected', model: model.label }; return; }
       setTimeout(function () {
         var eff = new RegExp('^' + effort + '$', 'i');
-        var b2 = $(MODEL_BTN);
+        var b2 = modelButton();
         if (b2 && !menuItems().length) b2.click();
         setTimeout(function () {
           var e = menuItems().filter(function (i) { return eff.test((i.innerText || '').split('\n')[0].trim()); })[0];
@@ -126,17 +189,29 @@
     status: function () {
       var msgs = assistantMessages();
       var last = msgs[msgs.length - 1];
-      var composer = $(COMPOSER);
+      var composer = composerEl();
       var loginBtn = $all('button, a').filter(function (b) { return /^(log in|sign up)$/i.test((b.innerText || '').trim()); })[0];
-      var modelBtn = $(MODEL_BTN);
+      var modelBtn = modelButton();
       return {
         ok: true, url: location.href, title: document.title,
         composer: !!composer, signedIn: !!composer && !loginBtn,
         busy: busy(), assistantCount: msgs.length, userCount: $all(USER).length,
         lastComplete: !!(last && last.closest(TURN) && last.closest(TURN).querySelector(COMPLETE)),
         last: readMessage(last), model: modelBtn ? (modelBtn.innerText || '').trim() : '',
-        send: state.lastSend, modelResult: state.modelResult
+        send: state.lastSend, modelResult: state.modelResult, modelList: state.modelList
       };
+    },
+    listModels: function () { setTimeout(listModels, 0); return { ok: true }; },
+    debug: function () {
+      var ed = composerEl();
+      var sends = $all(SEND);
+      return { ok: true, url: location.href, visibility: document.visibilityState, focus: document.hasFocus(),
+        size: [innerWidth, innerHeight], composer: ed ? (ed.tagName + (ed.id ? '#' + ed.id : '') + ' "' + textOf(ed).slice(0, 40) + '"') : 'none',
+        composerHits: COMPOSER_LIST.map(function (q) { return q + ' → ' + $all(q).length + '/' + $all(q).filter(visible).length; }),
+        sendButtons: sends.map(function (b) { return (b.getAttribute('data-testid') || b.id || b.getAttribute('aria-label') || 'button') + (b.disabled ? ' disabled' : '') + (visible(b) ? '' : ' hidden'); }),
+        stop: busy(), assistant: assistantMessages().length, user: $all(USER).length, turns: $all(TURN).length,
+        modelButton: (function (b) { return b ? textOf(b) || b.getAttribute('aria-label') : 'none'; })(modelButton()),
+        lastSend: state.lastSend, setVia: state.lastSetVia || '' };
     },
     send: function (text) {
       if (busy()) return { ok: false, error: 'ChatGPT is still answering' };
@@ -164,14 +239,14 @@
       if (!list.length) return { ok: true, attached: 0 };
       var dt = new DataTransfer();
       list.forEach(function (f) { dt.items.add(f); });
-      var form = ($(COMPOSER) || document.body).closest('form');
+      var form = (composerEl() || document.body).closest('form');
       var input = (form && form.querySelector('input[type="file"]')) || $('input[type="file"][multiple]') || $('input[type="file"]');
       if (input) {
         input.files = dt.files;
         input.dispatchEvent(new Event('change', { bubbles: true }));
         return { ok: true, attached: list.length, via: 'input' };
       }
-      var el = $(COMPOSER);
+      var el = composerEl();
       if (!el) return { ok: false, error: 'composer not found' };
       el.focus();
       el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
@@ -180,7 +255,7 @@
     smoke: function () {
       var st = this.status();
       return { ok: true, signedIn: st.signedIn, composer: st.composer, sendButton: !!$(SEND),
-        modelPicker: !!$(MODEL_BTN), url: st.url };
+        modelPicker: !!modelButton(), url: st.url };
     }
   };
 })();

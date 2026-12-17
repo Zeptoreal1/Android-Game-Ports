@@ -271,7 +271,9 @@ public class MainActivity extends Activity {
         });
         pages.put(id, w);
         pageHost.addView(w, match());
-        if (shownPage != null && !id.equals(shownPage)) w.setVisibility(View.INVISIBLE);
+        // Pages stay VISIBLE behind the app UI: a hidden WebView pauses rendering and focus,
+        // and ChatGPT's editor then ignores typed text. The shown page is raised instead.
+        if (shownPage != null && !id.equals(shownPage)) { WebView top = pages.get(shownPage); if (top != null) top.bringToFront(); }
         String url = startUrl;
         if (url == null || url.isEmpty()) url = pageUrls.containsKey(id) ? pageUrls.get(id) : CHATGPT_URL;
         w.loadUrl(url);
@@ -300,7 +302,8 @@ public class MainActivity extends Activity {
         WebView w = page(id, null);
         if (w == null) return;
         shownPage = id;
-        for (WebView other : pages.values()) other.setVisibility(other == w ? View.VISIBLE : View.INVISIBLE);
+        for (WebView other : pages.values()) other.setVisibility(View.VISIBLE);
+        w.bringToFront();
         pageTitle.setText(title == null ? "ChatGPT" : title);
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) pageHost.getLayoutParams();
         lp.topMargin = dp(56);

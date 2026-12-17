@@ -374,7 +374,7 @@ async function ensureReady(chat) {
   const id = pageOf(chat);
   for (let i = 0; i < 75; i++) {
     const st = await page.status(id);
-    if (st.ok && st.composer) { if (/\/c\//.test(st.url || '')) chat.url = st.url; return st; }
+    if (st.ok && st.composer) { if (/\/c\//.test(st.url || '')) chat.url = st.url; if (st.model) S.setup.pageModel = st.model.split('\n')[0].slice(0, 24); return st; }
     if (st.ok && i > 10 && !st.composer && /auth|login|log-in/.test(st.url || '')) break;
     await sleep(800);
   }
@@ -415,7 +415,7 @@ async function runTurn(chat, text, images) {
   await ensureReady(chat);
   if (!chat.started) {
     chat.started = true;
-    const m = MODELS.find((x) => x.id === chat.model);
+    const m = findModel(chat.model);
     if (m && m.id !== 'current') {
       await page.selectModel(pageOf(chat), { label: m.label, pattern: m.pattern }, chat.effort);
       const res = await pollModel(chat);
@@ -478,7 +478,7 @@ async function sendAndWait(chat, text, images) {
   let sent = await page.send(id, text);
   for (let i = 0; !sent.ok && i < 25 && /still answering|loading/.test(sent.error || ''); i++) { await sleep(1000); sent = await page.send(id, text); }
   if (!sent.ok) throw new Error(sent.error || 'Could not send');
-  const baseline = sent.baseline;
+  const baseline = sent.baseline, sentAt = Date.now();
   let item = null, lastText = '', stable = 0, lastProgress = Date.now(), attempts = 0;
   for (;;) {
     await sleep(1000);
@@ -486,7 +486,9 @@ async function sendAndWait(chat, text, images) {
     const st = await page.status(id);
     if (!st.ok) { if (st.loading) lastProgress = Date.now(); continue; }
     if (/\/c\//.test(st.url || '') && st.url !== chat.url) chat.url = st.url;
-    if (st.send && st.send.status === 'failed') throw new Error(st.send.error || 'Send failed');
+    if (st.send && st.send.status === 'failed') throw new Error((st.send.error || 'Send failed') + ' — open ⋮ → Diagnose ChatGPT page');
+    if (st.send && st.send.status !== 'sent' && !item && Date.now() - sentAt > 25000)
+      throw new Error('The message was typed but ChatGPT\'s Send never went through. Open ⋮ → Diagnose ChatGPT page and send me a screenshot.');
     if (st.assistantCount > baseline && st.last) {
       if (!item) item = push(chat, { kind: 'assistant', text: '', streaming: true });
       if (st.last.text !== lastText) { lastText = st.last.text; item.text = lastText; stable = 0; lastProgress = Date.now(); touch(chat); }
@@ -496,6 +498,8 @@ async function sendAndWait(chat, text, images) {
         return st.last;
       }
     } else if (st.busy) lastProgress = Date.now();
+    else if (st.send && st.send.status === 'sent' && !item && Date.now() - sentAt > 45000)
+      throw new Error('Sent, but no reply showed up on the ChatGPT page after 45 s. Open ⋮ → Diagnose ChatGPT page, or ⋮ → Open its ChatGPT page to look.');
     if (Date.now() - lastProgress > 75000) {
       chat.recovery = chat.recovery || { since: lastProgress, steps: [] };
       attempts++;
@@ -634,8 +638,25 @@ function inlineCode(s) {
   s.split(/(`[^`\n]+`)/g).forEach((p) => frag.append(p.length > 2 && p[0] === '`' && p[p.length - 1] === '`' ? h('code', {}, p.slice(1, -1)) : document.createTextNode(p)));
   return frag;
 }
-function modelOf(c) { return MODELS.find((x) => x.id === (c ? c.model : S.settings.model)) || MODELS[0]; }
-function modelLabel(c) { const m = modelOf(c), e = c ? c.effort : S.settings.effort; return m.id === 'current' ? 'ChatGPT' : m.short + (e ? ' · ' + e : ''); }
+function allModels() { return MODELS.concat(S.pageModels || []); }
+function findModel(id) { return allModels().find((x) => x.id === id); }
+function modelOf(c) { return findModel(c ? c.model : S.settings.model) || MODELS[0]; }
+function modelLabel(c) { const m = modelOf(c), e = c ? c.effort : S.settings.effort; return m.id === 'current' ? (S.setup.pageModel || 'Default model') : m.short + (e ? ' · ' + e : ''); }
+const escRe = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+async function loadPageModels(after) {
+  toast('Reading the models in your ChatGPT account…');
+  let st = await page.status('setup');
+  if (!st.ok || !st.composer) { page.load('setup', 'https://chatgpt.com/'); for (let i = 0; i < 25; i++) { await sleep(800); st = await page.status('setup'); if (st.ok && st.composer) break; } }
+  await page.call('setup', '__fusion.listModels()');
+  let r = null;
+  for (let i = 0; i < 12; i++) { await sleep(400); st = await page.status('setup'); if (st.modelList && st.modelList.status !== 'running') { r = st.modelList; break; } }
+  if (!r || r.status !== 'done') { toast('Could not read the model list: ' + (r ? r.reason : 'no answer from the page')); return; }
+  S.pageModels = r.models.map((m) => ({ id: 'page:' + m.label, label: m.label, short: m.label, group: 'Your ChatGPT account', efforts: [], sub: m.sub, pattern: '^' + escRe(m.label) + '$' }));
+  if (r.current) S.setup.pageModel = r.current.split('\n')[0].slice(0, 24);
+  save(); scheduleRender();
+  toast(r.models.length + ' models found in your account');
+  if (after) after();
+}
 const STATUS_TEXT = { idle: '', running: 'Working', queued: 'Queued', waiting: 'Waiting for you', done: 'Finished', error: 'Failed' };
 const mode0 = (c) => (c ? c.mode : S.settings.mode);
 
@@ -967,12 +988,15 @@ function modelPopover(showList) {
   const c = current();
   const holder = c && !c.started ? c : null;
   const target = holder || S.settings;
-  const m = MODELS.find((x) => x.id === target.model) || MODELS[0];
+  const m = findModel(target.model) || MODELS[0];
   const set = (k, v) => { target[k] = v; S.settings[k] = v; save(); scheduleRender(); };
   if (showList || !m.efforts.length) {
     const groups = {};
+    for (const x of (S.pageModels || [])) (groups[x.group] = groups[x.group] || []).push(x);
     for (const x of MODELS) (groups[x.group] = groups[x.group] || []).push(x);
     const kids = [];
+    kids.push(h('button', { class: 'menu-item', onclick: (e) => { e.stopPropagation(); closePopover(); loadPageModels(() => modelPopover(true)); } }, ic('arrows-clockwise'),
+      h('span', { class: 't' }, (S.pageModels || []).length ? 'Refresh models from ChatGPT' : 'Load the models in my ChatGPT account', h('small', {}, 'Reads ChatGPT\'s own model picker'))));
     if (c && c.started) kids.push(h('div', { class: 'menu-label' }, 'This chat keeps ' + modelLabel(c) + '. Changes apply to new chats.'));
     for (const [g, ms] of Object.entries(groups)) {
       kids.push(h('div', { class: 'menu-label' }, g));
@@ -981,7 +1005,7 @@ function modelPopover(showList) {
         set('model', x.id);
         if (!x.efforts.includes(target.effort)) set('effort', x.efforts[Math.min(2, x.efforts.length - 1)] || '');
         x.efforts.length ? modelPopover(false) : closePopover();
-      } }, h('span', { class: 't' }, x.id === 'current' ? x.label : x.label + ' (Web)', h('small', {}, x.efforts.length ? x.efforts.join(' · ') : x.id === 'current' ? 'Leave ChatGPT\'s picker as it is' : 'Pro reasoning')), x.id === target.model ? ic('check') : null));
+      } }, h('span', { class: 't' }, x.id === 'current' ? 'Keep ChatGPT\'s current model' : x.id.startsWith('page:') ? x.label : x.label + ' (Web)', h('small', {}, x.efforts.length ? x.efforts.join(' · ') : x.id === 'current' ? (S.setup.pageModel ? 'Now: ' + S.setup.pageModel : 'Leave ChatGPT\'s picker as it is') : x.sub || (x.group === 'Pro' ? 'Pro reasoning' : ''))), x.id === target.model ? ic('check') : null));
     }
     kids.push(h('div', { class: 'menu-label' }, 'Selected in ChatGPT\'s own picker before the first message. Your plan\'s limits apply.'));
     return openPopover(kids, $('#btnModel'));
@@ -1046,6 +1070,7 @@ function chatMenu(c) {
     item('push-pin-simple', c.pinned ? 'Unpin' : 'Pin to top', null, () => { c.pinned = !c.pinned; touch(c); closeSheet(); }),
     item('pencil-simple', 'Rename', null, () => renameSheet(c)),
     c.mode !== 'zero' ? item('globe-hemisphere-west', 'Open its ChatGPT page', 'See or fix the live conversation', () => { closeSheet(); if (!c.pageOpen && c.url) page.load(pageOf(c), c.url); c.pageOpen = true; page.show(pageOf(c), c.title); }) : null,
+    c.mode !== 'zero' ? item('magnifying-glass', 'Diagnose ChatGPT page', 'What the app sees on the page', () => diagnose(c)) : null,
     c.mode !== 'zero' ? item('arrows-clockwise', 'Compact & Resume', 'Carry a checkpoint into a fresh chat', () => { closeSheet(); compactAndResume(c); }) : null,
     projects.length ? h('div', { class: 'menu-label' }, 'Move to project') : null,
     ...projects.map((p) => item('folder-simple', p.name, null, () => {
@@ -1060,6 +1085,18 @@ function chatMenu(c) {
       if (S.current === c.id) S.current = null; save(); render(); closeSheet();
     }, true),
   ]);
+}
+async function diagnose(c) {
+  const id = c.pageOpen ? pageOf(c) : 'setup';
+  if (!c.pageOpen && c.url) { page.load(pageOf(c), c.url); c.pageOpen = true; }
+  openSheet('Diagnose', [h('p', { class: 'lead' }, 'Reading the ChatGPT page…')]);
+  await sleep(c.pageOpen ? 300 : 3000);
+  const r = await page.call(c.pageOpen ? pageOf(c) : id, '__fusion.debug()');
+  const text = JSON.stringify(Object.assign({ session: hasSession(), app: 'v3.1' }, r), null, 1);
+  openSheet('Diagnose', [h('p', { class: 'lead' }, 'This shows what the app finds on the ChatGPT page. No messages or account details are included.'),
+    h('div', { class: 'cmd-box' }, h('pre', {}, text)),
+    h('div', { class: 'ureq-actions', style: 'margin-top:12px' }, h('button', { class: 'btn-pill', onclick: () => { Native.copy(text); toast('Copied'); } }, ic('copy'), 'Copy'),
+      h('button', { class: 'btn-pill', onclick: () => { closeSheet(); page.show(c.pageOpen ? pageOf(c) : 'setup', c.title); } }, 'Open the page'))]);
 }
 function renameSheet(c) {
   const inp = h('input', { value: c.title });
@@ -1205,6 +1242,7 @@ async function runSmoke(quiet) {
   S.setup.smokeText = r.ok ? ['Signed in: ' + (r.signedIn ? 'yes' : 'no'), 'composer: ' + (r.composer ? 'found' : 'missing'), 'model picker: ' + (r.modelPicker ? 'found' : 'missing')].join(' · ') : 'Failed: ' + r.error;
   if (r.ok) S.setup.signedIn = !!r.signedIn;
   save(); scheduleRender();
+  if (r.ok && r.modelPicker && !(S.pageModels || []).length) loadPageModels();
   if (!quiet && ui.sheetOpen) setupSheet();
 }
 function setupSheet() {
