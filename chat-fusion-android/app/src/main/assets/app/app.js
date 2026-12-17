@@ -26,6 +26,7 @@ window.Fusion = {
     if (type === 'execOutput') dockAppend(d.id, d.chunk);
     else if (type === 'pageHidden') { if (d.id === 'setup') { ui.signWatch = false; checkSignIn(); } scheduleRender(); }
     else if (type === 'pageGone') onPageGone(d);
+    else if (type === 'signedIn') onSignedIn();
     else if (type === 'phoneStop') S.chats.filter((c) => c.status === 'running').forEach(stopChat);
     else if (type === 'lowMemory') reapPages(0);
     else if (type === 'resume') { refreshPhone(); scheduleRender(); }
@@ -377,8 +378,9 @@ async function ensureReady(chat) {
     if (st.ok && i > 10 && !st.composer && /auth|login|log-in/.test(st.url || '')) break;
     await sleep(800);
   }
-  S.setup.signedIn = false; save(); scheduleRender();
-  throw new Error('ChatGPT is not signed in. Tap the dot next to Settings to sign in.');
+  if (!hasSession()) { S.setup.signedIn = false; save(); scheduleRender(); }
+  throw new Error(hasSession() ? 'Signed in, but ChatGPT\'s message box was not found. The page may still be loading or have changed: open the ChatGPT page from the chat menu to check.'
+    : 'ChatGPT is not signed in. Tap the dot next to Settings to sign in.');
 }
 function startTurn(chat, text, images) { runTurn(chat, text, images || []).catch((e) => failChat(chat, e)); }
 function failChat(chat, e) {
@@ -1159,26 +1161,33 @@ function signInSheet() {
     } }, ic('sign-out'), ' Sign out') : null,
   ], true);
 }
+const hasSession = () => !!(Native.hasSession && Native.hasSession());
+function onSignedIn() {
+  ui.signWatch = false;
+  if (S.setup.signedIn && ui.signedToast) return;
+  ui.signedToast = true;
+  S.setup.signedIn = true; save();
+  closeSheet();
+  toast('Signed in to ChatGPT ✓');
+  runSmoke(true);
+  scheduleRender();
+}
 async function startSignIn() {
   closeSheet();
-  page.load('setup', 'https://chatgpt.com/auth/login');
-  page.show('setup', 'Sign in to ChatGPT');
+  ui.signedToast = false;
+  // Already signed in (the login cookie exists): open ChatGPT itself, not the login page.
+  page.load('setup', hasSession() ? 'https://chatgpt.com/' : 'https://chatgpt.com/auth/login');
+  page.show('setup', 'Sign in to ChatGPT — comes back by itself');
+  if (Native.signInWatch) Native.signInWatch();
   ui.signWatch = true;
   for (let i = 0; i < 300 && ui.signWatch; i++) {
     await sleep(2000);
     const st = await page.status('setup');
-    if (st.ok && st.signedIn) {
-      ui.signWatch = false;
-      S.setup.signedIn = true; save();
-      Native.pageHide();
-      toast('Signed in to ChatGPT ✓');
-      runSmoke(true);
-      scheduleRender();
-      return;
-    }
+    if ((st.ok && st.signedIn) || hasSession()) { Native.pageHide(); onSignedIn(); return; }
   }
 }
 async function checkSignIn(report) {
+  if (hasSession()) { S.setup.signedIn = true; save(); scheduleRender(); if (report) { toast('Signed in to ChatGPT ✓'); if (ui.sheetOpen) signInSheet(); } return true; }
   for (let i = 0; i < 6; i++) {
     const st = await page.status('setup');
     if (st.ok) {
@@ -1377,6 +1386,7 @@ for (const c of S.chats) {
   }
 }
 refreshPhone();
+if (hasSession()) S.setup.signedIn = true;
 render();
 const crash = Native.lastCrash ? Native.lastCrash() : '';
 if (crash) openSheet('Chat Fusion closed unexpectedly', [h('p', { class: 'lead' }, 'This is what Android reported last time. Copy it and send it to whoever maintains this build.'),

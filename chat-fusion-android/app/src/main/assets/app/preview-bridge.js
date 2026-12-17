@@ -128,7 +128,7 @@
     setTelegramToken() {}, hasTelegramToken: () => false, copy() {}, paste: () => '',
     platform: () => JSON.stringify({ device: 'Browser preview', android: '—', abi: '' }),
     pageAttach: (id, ids, cb) => reply(cb, { ok: true, attached: JSON.parse(ids).length }),
-    pageHide() {}, importCookies: () => ok({ count: 3 }), signOut() {}, lastCrash: () => '',
+    pageHide() {}, hasSession: () => false, signInWatch() {}, importCookies: () => ok({ count: 3 }), signOut() {}, lastCrash: () => '',
     phoneStatus: () => JSON.stringify({ enabled: !!window.__previewPhone, screenshots: true }),
     openAccessibilitySettings() { window.__previewPhone = true; },
     phoneObserve: (max, cb) => phoneReply(cb, { app: 'com.android.settings', view: [720, 1520], nodes: phoneNodes }),

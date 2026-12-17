@@ -13,6 +13,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowInsets;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.RenderProcessGoneDetail;
@@ -83,6 +84,7 @@ public class MainActivity extends Activity {
         root.addView(pageBar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56), Gravity.TOP));
         pageBar.setVisibility(View.GONE);
         setContentView(root);
+        applyInsets();
         CookieManager.getInstance().setAcceptCookie(true);
         askNotificationsOnce();
     }
@@ -119,6 +121,52 @@ public class MainActivity extends Activity {
         root.addView(ui, 1, match());
         ui.loadUrl("file:///android_asset/app/index.html");
     }
+
+    /** Android 15 draws apps under the status and navigation bars; keep content (and the
+     *  keyboard) out of them. Older versions already lay out below the bars. */
+    private void applyInsets() {
+        if (Build.VERSION.SDK_INT < 35) return;
+        root.setOnApplyWindowInsetsListener((v, in) -> {
+            android.graphics.Insets bars = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            android.graphics.Insets ime = in.getInsets(WindowInsets.Type.ime());
+            v.setPadding(bars.left, bars.top, bars.right, Math.max(bars.bottom, ime.bottom));
+            return WindowInsets.CONSUMED;
+        });
+        root.requestApplyInsets();
+    }
+
+    // ---- sign-in watch: the session cookie is the signal, not the page's DOM ----------
+    private boolean watchingSignIn;
+    private long signInDeadline;
+
+    static boolean hasSession() {
+        String c = CookieManager.getInstance().getCookie("https://chatgpt.com");
+        return c != null && c.matches("(?s).*(__Secure-next-auth|__Secure-authjs)\\.session-token[.0-9]*=[^;\\s].*");
+    }
+
+    void watchSignIn() {
+        watchingSignIn = true;
+        signInDeadline = System.currentTimeMillis() + 15 * 60_000L;
+        main.removeCallbacks(signInTick);
+        main.postDelayed(signInTick, 1500);
+    }
+
+    private final Runnable signInTick = new Runnable() {
+        @Override public void run() {
+            if (!watchingSignIn) return;
+            WebView w = pages.get("setup");
+            String url = w == null ? "" : String.valueOf(w.getUrl());
+            if (hasSession() && !url.contains("/auth") && !url.contains("auth.openai.com")) {
+                watchingSignIn = false;
+                CookieManager.getInstance().flush();
+                hidePage();
+                emit("signedIn", "{}");
+                return;
+            }
+            if (System.currentTimeMillis() < signInDeadline) main.postDelayed(this, 1000);
+            else watchingSignIn = false;
+        }
+    };
 
     private void askNotificationsOnce() {
         if (Build.VERSION.SDK_INT < 33) return;
@@ -265,6 +313,7 @@ public class MainActivity extends Activity {
         if (shownPage == null) return;
         String was = shownPage;
         shownPage = null;
+        if ("setup".equals(was)) watchingSignIn = false;
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) pageHost.getLayoutParams();
         lp.topMargin = 0;
         pageHost.setLayoutParams(lp);

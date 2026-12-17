@@ -7,7 +7,8 @@
   var COMPOSER = [
     'form[data-chatgpt-composer] [data-composer-markdown][contenteditable="true"][role="textbox"]',
     '[data-testid="prompt-textarea"]', '#prompt-textarea',
-    '[contenteditable="true"][data-lexical-editor="true"]', 'form textarea'
+    '[contenteditable="true"][data-lexical-editor="true"]', '.ProseMirror[contenteditable="true"]',
+    'form textarea', 'textarea[placeholder]'
   ].join(', ');
   var SEND = '[data-testid="send-button"], form button[type="submit"]';
   var STOP = '[data-testid="stop-button"], button[aria-label*="Stop" i]';

@@ -119,6 +119,9 @@ public class NativeBridge {
         });
     }
 
+    @JavascriptInterface public boolean hasSession() { return MainActivity.hasSession(); }
+    @JavascriptInterface public void signInWatch() { act.runOnMain(act::watchSignIn); }
+
     @JavascriptInterface public String lastCrash() { return CrashLog.takeLast(act); }
 
     // ---- phone control (accessibility) ---------------------------------------------
