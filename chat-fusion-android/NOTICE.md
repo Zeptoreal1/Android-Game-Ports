@@ -27,3 +27,9 @@ DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
 OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 Not affiliated with or endorsed by OpenAI. ChatGPT and Codex are OpenAI trademarks.
+
+## Shizuku API (client library)
+`app/libs/shizuku-{api,provider,shared,aidl}-13.1.5.jar` are the compiled classes of
+dev.rikka.shizuku 13.1.5 (https://github.com/RikkaApps/Shizuku-API), MIT License,
+Copyright (c) RikkaW. `app/compile-only/androidx-annotation-1.3.0.jar` (Apache License 2.0)
+is used only at compile time and is not packaged.

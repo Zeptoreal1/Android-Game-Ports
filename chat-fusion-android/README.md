@@ -105,3 +105,18 @@ in an in-memory workspace and a scripted stand-in for ChatGPT. Inside the APK it
 - **Phone tools:** `phone_double_tap`, `phone_drag`, `phone_find`, `phone_wait_for`, `phone_state` and `phone_sequence`. Stop also cancels any gesture in progress.
 - **Phone files:** `phone_files` on `/sdcard` after the user grants "All files access". `Android/data` and `Android/obb` are refused, deletes always ask, and standard top-level folders can't be deleted.
 - **Themes:** `theme_set`, `theme_get` and `theme_reset`. Only colour and radius CSS variables can be set, with solid colours only (gradients are rejected). Reset is in Settings.
+
+## v3.6: public MCP for ChatGPT, Shizuku, permissions, reliable sending
+
+- **Public MCP access.**
+  - The token can be put in the path (`/mcp/<token>`) for clients that can't send headers, such as ChatGPT developer-mode connectors (No authentication).
+  - The MCP sheet starts a Cloudflare quick tunnel in Termux through RUN_COMMAND. The script sends the `trycloudflare.com` address back through `chatfusion://tunnel?url=…`; that link is not BROWSABLE, so web pages can't trigger it.
+  - The app verifies the address without sending the token. An unauthenticated POST must return 401 with this server's random `X-Chat-Fusion-Instance` header.
+  - More than 20 wrong tokens a minute get 429.
+  - "Ask before every MCP action" is on by default.
+- **Shizuku** (`ShizukuBridge`). Adds the `shizuku_exec` tool, which runs commands as shell or root through the user's Shizuku app; it asks first by default. It also has buttons to turn on phone control and all files access. `Shizuku.newProcess` is private in API 13, so it is called through reflection.
+- **Permissions screen.** Shows accessibility, microphone, notifications, all files access, battery exemption, Shizuku and Termux in one place. When Shizuku is connected, one button grants them all.
+- **Sending:**
+  - Retries for up to about 40 s while the ChatGPT composer loads, reloading the page once.
+  - If the message didn't go out (stuck Send, page reset), it gets up to 3 more tries; the last one reloads the page.
+  - `__fusion.resend` never re-sends once a new user message has appeared, or once the driver has confirmed the send with an empty composer.

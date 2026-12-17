@@ -112,3 +112,6 @@
 .ph-floppy-disk:before { content: "\e248"; }
 .ph-seal-check:before { content: "\e606"; }
 .ph-export:before { content: "\eaf0"; }
+.ph-globe:before { content: "\e288"; }
+.ph-terminal:before { content: "\e47e"; }
+.ph-battery-charging:before { content: "\e0ba"; }

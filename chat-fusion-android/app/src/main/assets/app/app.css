@@ -398,3 +398,5 @@ input, textarea, select { font: inherit; color: var(--ink); }
 .log-row .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--red); flex: none; } .log-row .dot.on { background: var(--green); }
 .log-row pre { margin-top: 8px; }
 .btn-pill.danger { color: var(--red); border-color: var(--red-wash); }
+.perm-row > .ph { font-size: 20px; color: var(--soft); margin-right: 12px; flex: none; }
+.perm-row .tag.ok { margin-left: 8px; }

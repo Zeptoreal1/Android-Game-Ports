@@ -28,10 +28,13 @@ import java.util.concurrent.TimeUnit;
 /**
  * A small MCP server (Streamable HTTP transport, JSON responses) on the phone's local network.
  * POST /mcp takes JSON-RPC: initialize, ping, tools/list, tools/call. Every request needs
- * "Authorization: Bearer <token>" with the pairing token shown in the app. Tool calls are
+ * the pairing token, either as "Authorization: Bearer <token>" or in the path as /mcp/<token>
+ * (for clients such as ChatGPT connectors that cannot send custom headers). Tool calls are
  * handed to the app UI, which runs them through the same executor and permission settings as
  * ChatGPT's tool calls (approvals included), and the result comes back here.
- * Plain HTTP on the LAN only: there is no TLS, so use it on a network you trust.
+ * The server itself speaks plain HTTP; for public HTTPS the user runs a tunnel (cloudflared in
+ * Termux) that forwards to it. Every response carries X-Chat-Fusion-Instance so the app can
+ * check that a tunnel URL really reaches this phone.
  */
 final class McpServer {
     private static volatile McpServer instance;
@@ -44,6 +47,9 @@ final class McpServer {
     private volatile String toolsJson = "[]";
     private ServerSocket server;
     private long calls;
+    private final String instanceId = newToken().substring(0, 16);
+    private long failWindow;
+    private int fails;
 
     private McpServer(MainActivity act, int port, String token) { this.act = act; this.port = port; this.token = token; }
 
@@ -130,12 +136,21 @@ final class McpServer {
                 else if (k.equals("origin")) origin = v;
             }
             String method = req.length > 0 ? req[0] : "", path = req.length > 1 ? req[1] : "";
-            if (origin != null) { send(out, 403, "{\"error\":\"browser origins are refused\"}"); return; }  // DNS-rebinding guard
-            if (!path.startsWith("/mcp")) { send(out, 404, "{\"error\":\"use POST /mcp\"}"); return; }
+            int q = path.indexOf('?');
+            if (q >= 0) path = path.substring(0, q);
+            if (!path.equals("/mcp") && !path.startsWith("/mcp/")) { send(out, 404, "{\"error\":\"use POST /mcp\"}"); return; }
+            String pathToken = path.startsWith("/mcp/") ? path.substring(5) : "";
+            boolean authed = constantTimeEquals(auth, "Bearer " + token) || (!pathToken.isEmpty() && constantTimeEquals(pathToken, token));
+            if (!authed) {
+                if (throttled()) { send(out, 429, "{\"error\":\"too many wrong tokens, wait a minute\"}"); return; }
+                send(out, 401, "{\"error\":\"missing or wrong pairing token\"}");
+                return;
+            }
+            // Browser pages could only get here with the token, so a valid token is what protects
+            // against DNS rebinding; Origin is no longer refused (ChatGPT's connector may send one).
             if (method.equals("GET")) { send(out, 405, "{\"error\":\"this server answers POST only (no SSE stream)\"}"); return; }
             if (method.equals("DELETE")) { send(out, 200, "{}"); return; }
             if (!method.equals("POST")) { send(out, 405, "{\"error\":\"method not allowed\"}"); return; }
-            if (!constantTimeEquals(auth, "Bearer " + token)) { send(out, 401, "{\"error\":\"missing or wrong pairing token\"}"); return; }
             if (length <= 0 || length > 4 * 1024 * 1024) { send(out, 400, "{\"error\":\"bad body\"}"); return; }
             byte[] body = new byte[length];
             for (int got = 0; got < length; ) { int n = raw.read(body, got, length - got); if (n < 0) throw new IOException("eof"); got += n; }
@@ -161,7 +176,7 @@ final class McpServer {
                 return res.put("result", new JSONObject()
                         .put("protocolVersion", m.optJSONObject("params") != null ? m.getJSONObject("params").optString("protocolVersion", "2025-06-18") : "2025-06-18")
                         .put("capabilities", new JSONObject().put("tools", new JSONObject().put("listChanged", false)))
-                        .put("serverInfo", new JSONObject().put("name", "chat-fusion-phone").put("version", "3.5"))
+                        .put("serverInfo", new JSONObject().put("name", "chat-fusion-phone").put("version", "3.6"))
                         .put("instructions", "Tools that see and control this Android phone and its Chat Fusion workspace. Coordinates are in view space (720 px wide). Every call follows the permissions set in the app."));
             case "ping": return res.put("result", new JSONObject());
             case "tools/list": return res.put("result", new JSONObject().put("tools", new JSONArray(toolsJson)));
@@ -185,6 +200,14 @@ final class McpServer {
         }
     }
 
+    private synchronized boolean throttled() {
+        long now = System.currentTimeMillis();
+        if (now - failWindow > 60000) { failWindow = now; fails = 0; }
+        return ++fails > 20;
+    }
+
+    String instance() { return instanceId; }
+
     private static boolean constantTimeEquals(String a, String b) {
         try { return MessageDigest.isEqual(a.getBytes(StandardCharsets.UTF_8), b.getBytes(StandardCharsets.UTF_8)); }
         catch (Exception e) { return false; }
@@ -202,10 +225,11 @@ final class McpServer {
         return b.toString("UTF-8");
     }
 
-    private static void send(OutputStream out, int code, String body) throws IOException {
+    private void send(OutputStream out, int code, String body) throws IOException {
         byte[] b = body.getBytes(StandardCharsets.UTF_8);
         String head = "HTTP/1.1 " + code + " " + (code == 200 ? "OK" : code == 202 ? "Accepted" : "Error") + "\r\n"
-                + "Content-Type: application/json\r\nContent-Length: " + b.length + "\r\nConnection: close\r\n\r\n";
+                + "Content-Type: application/json\r\nContent-Length: " + b.length + "\r\nX-Chat-Fusion-Instance: " + instanceId
+                + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
         out.write(head.getBytes(StandardCharsets.UTF_8));
         out.write(b);
         out.flush();

@@ -210,6 +210,7 @@
         var e2 = composerEl();
         var gone = !e2 || !textOf(e2) || userMessages().length > users || assistantMessages().length > asst || busy();
         if (!gone && state.lastSend.clicks < 4) { state.lastSend.status = 'retrying'; clickSend(seq, 0); }
+        else if (!gone) { state.lastSend.status = 'stuck'; state.lastSend.error = 'Send was pressed but the message stayed in the box'; }
       }, 1800);
       return;
     }
@@ -343,9 +344,25 @@
       if (busy()) return { ok: false, error: 'ChatGPT is still answering' };
       if (!setComposer(text)) return { ok: false, error: 'ChatGPT composer not found — sign in first' };
       var seq = ++state.sendSeq;
-      state.lastSend = { seq: seq, status: 'queued', baseline: assistantMessages().length };
+      state.lastSend = { seq: seq, status: 'queued', baseline: assistantMessages().length, users: userMessages().length };
       setTimeout(function () { clickSend(seq, 0); }, 150);
-      return { ok: true, seq: seq, baseline: state.lastSend.baseline };
+      return { ok: true, seq: seq, baseline: state.lastSend.baseline, users: state.lastSend.users };
+    },
+    // Second chance for a message that did not go out. Never re-sends if a new user message
+    // already appeared (usersBefore), so a slow page can't cause a duplicate.
+    resend: function (text, usersBefore) {
+      if (busy()) return { ok: true, skipped: 'busy' };
+      if (userMessages().length > usersBefore) return { ok: true, skipped: 'already sent' };
+      if (state.lastSend && state.lastSend.status === 'sent' && !textOf(composerEl() || document.createElement('i')).trim()) return { ok: true, skipped: 'already sent' };
+      var ed = composerEl();
+      if (!ed) return { ok: false, error: 'composer not found' };
+      var have = textOf(ed).trim();
+      var want = String(text).trim();
+      if (!have || have.slice(0, 40) !== want.slice(0, 40)) { if (!setComposer(text)) return { ok: false, error: 'could not type into ChatGPT' }; }
+      var seq = ++state.sendSeq;
+      state.lastSend = { seq: seq, status: 'queued', baseline: assistantMessages().length, users: usersBefore, resend: true };
+      setTimeout(function () { clickSend(seq, 0); }, 250);
+      return { ok: true, seq: seq, retyped: !have };
     },
     stop: function () {
       var s = $(STOP);

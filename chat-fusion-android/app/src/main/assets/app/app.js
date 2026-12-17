@@ -35,8 +35,11 @@ window.Fusion = {
     else if (type === 'phoneStop') S.chats.filter((c) => c.status === 'running').forEach(stopChat);
     else if (type === 'lowMemory') reapPages(0);
     else if (type === 'mcpCall') onMcpCall(d);
+    else if (type === 'tunnelUrl') onTunnelUrl(d);
+    else if (type === 'permsChanged') { if (ui.sheetOpen && $('#sheetTitle').textContent === 'Permissions') permissionsSheet(); }
+    else if (type === 'shizukuPermission') { toast(d.granted ? 'Shizuku allowed' : (d.error || 'Shizuku permission denied')); shizukuState(); if (ui.sheetOpen) shizukuSheet(); }
     else if (type === 'persistentStopped') { S.settings.persistent = false; save(); }
-    else if (type === 'resume') { refreshPhone(); scheduleRender(); }
+    else if (type === 'resume') { refreshPhone(); scheduleRender(); if (ui.sheetOpen && $('#sheetTitle').textContent === 'Permissions') permissionsSheet(); }
   },
   back() {
     if (!$('#popover').classList.contains('hidden')) { closePopover(); return true; }
@@ -49,6 +52,7 @@ const page = {
   call(id, expr) { return nativeAsync('pageCall', id, expr); },
   status(id) { return page.call(id, '__fusion.status()'); },
   send(id, text) { return page.call(id, '__fusion.send(' + JSON.stringify(text) + ')'); },
+  resend(id, text, users) { return page.call(id, '__fusion.resend(' + JSON.stringify(text) + ',' + (users | 0) + ')'); },
   stop(id) { return page.call(id, '__fusion.stop()'); },
   smoke(id) { return page.call(id, '__fusion.smoke()'); },
   selectModel(id, m, e) { return page.call(id, '__fusion.selectModel(' + JSON.stringify(m) + ',' + JSON.stringify(e || '') + ')'); },
@@ -628,10 +632,17 @@ async function sendAndWait(chat, text, images) {
       await pickOn(chat, findModel('instant'), '');
     }
   }
-  let sent = await page.send(id, text);
-  for (let i = 0; !sent.ok && i < 25 && /still answering|loading/.test(sent.error || ''); i++) { await sleep(1000); sent = await page.send(id, text); }
-  if (!sent.ok) throw new Error(sent.error || 'Could not send');
-  let baseline = sent.baseline, sentAt = Date.now(), limitSwitched = false;
+  // The page may still be loading or hydrating (no composer yet), or finishing a reply: keep
+  // trying for up to ~40 s, and reload the page once if the composer never shows up.
+  let sent = await page.send(id, text), reloaded = false;
+  for (let i = 0; !sent.ok && i < 40; i++) {
+    if (rt.abort) return { text: '', code: [] };
+    if (/sign in/.test(sent.error || '') && i >= 12 && !reloaded) { reloaded = true; page.load(id, chat.url || newChatUrl()); await sleep(4000); }
+    await sleep(1000);
+    sent = await page.send(id, text);
+  }
+  if (!sent.ok) throw new Error((sent.error || 'Could not send') + (/sign in/.test(sent.error || '') ? '' : ' — open ⋮ → Diagnose ChatGPT page'));
+  let baseline = sent.baseline, sentAt = Date.now(), limitSwitched = false, usersBefore = sent.users | 0, resends = 0;
   let item = null, lastText = '', stable = 0, lastProgress = Date.now(), attempts = 0;
   for (;;) {
     await sleep(1000);
@@ -655,9 +666,21 @@ async function sendAndWait(chat, text, images) {
         continue;
       }
     }
-    if (st.send && st.send.status === 'failed') throw new Error((st.send.error || 'Send failed') + ' — open ⋮ → Diagnose ChatGPT page');
-    if (st.send && st.send.status !== 'sent' && !item && Date.now() - sentAt > 25000)
-      throw new Error('The message was typed but ChatGPT\'s Send never went through. Open ⋮ → Diagnose ChatGPT page and send me a screenshot.');
+    // Did the message really go out? A new user message, a reply or "busy" means yes.
+    // 'sent' survives the driver's own 1.8 s check (it flips to retrying/stuck otherwise).
+    const confirmed = st.send && st.send.status === 'sent' && st.send.sentAt && Date.now() - st.send.sentAt > 2500;
+    const went = item || st.busy || confirmed || (st.userCount | 0) > usersBefore || st.assistantCount > baseline;
+    const stuck = st.send && (st.send.status === 'failed' || st.send.status === 'stuck');
+    if (!went && (stuck || !st.send || Date.now() - sentAt > 12000)) {
+      if (resends >= 3) throw new Error('ChatGPT didn\'t accept the message after 4 tries' + (st.send && st.send.error ? ' (' + st.send.error + ')' : '') + '. Open ⋮ → Diagnose ChatGPT page and send me a screenshot.');
+      resends++;
+      if (resends === 3) { push(chat, { kind: 'note', text: 'Send didn\'t go through — reloading the ChatGPT page and trying again.' }); page.load(id, st.url || chat.url || newChatUrl()); await sleep(5000); }
+      let r = await page.resend(id, text, usersBefore);
+      for (let i = 0; !r.ok && i < 15; i++) { await sleep(1000); r = await page.resend(id, text, usersBefore); }
+      if (r.ok && r.seq) { sentAt = Date.now(); lastProgress = Date.now(); }
+      else if (r.ok && r.skipped) sentAt = Date.now();
+      continue;
+    }
     if (st.assistantCount > baseline && st.last) {
       if (!item) item = push(chat, { kind: 'assistant', text: '', streaming: true });
       if (st.last.text !== lastText) { lastText = st.last.text; item.text = lastText; stable = 0; lastProgress = Date.now(); touch(chat); }
@@ -1353,7 +1376,7 @@ async function diagnose(c) {
   openSheet('Diagnose', [h('p', { class: 'lead' }, 'Reading the ChatGPT page…')]);
   await sleep(c.pageOpen ? 300 : 3000);
   const r = await page.call(c.pageOpen ? pageOf(c) : id, '__fusion.debug()');
-  const text = JSON.stringify(Object.assign({ session: hasSession(), app: 'v3.5' }, r), null, 1);
+  const text = JSON.stringify(Object.assign({ session: hasSession(), app: 'v3.6' }, r), null, 1);
   openSheet('Diagnose', [h('p', { class: 'lead' }, 'This shows what the app finds on the ChatGPT page. No messages or account details are included.'),
     h('div', { class: 'cmd-box' }, h('pre', {}, text)),
     h('div', { class: 'ureq-actions', style: 'margin-top:12px' }, h('button', { class: 'btn-pill', onclick: () => { Native.copy(text); toast('Copied'); } }, ic('copy'), 'Copy'),
@@ -1551,11 +1574,13 @@ function settingsSheet() {
   const num = (label, val, set, min, max) => h('label', { class: 'field' }, label, h('input', { type: 'number', min, max, value: val, onchange: (e) => { set(Math.max(min, Math.min(max, e.target.value | 0))); save(); } }));
   openSheet('Settings', [
     h('button', { class: 'menu-item', onclick: signInSheet }, ic('user-circle'), h('span', { class: 't' }, 'ChatGPT account', h('small', {}, S.setup.signedIn ? 'Signed in' : 'Not signed in')), ic('caret-right')),
+    h('button', { class: 'menu-item', onclick: permissionsSheet }, ic('shield-check'), h('span', { class: 't' }, 'Permissions', h('small', {}, 'Everything the app can use, in one place')), ic('caret-right')),
     h('button', { class: 'menu-item', onclick: phoneSheet }, ic('device-mobile'), h('span', { class: 't' }, 'Phone control', h('small', {}, ui.phone.enabled ? 'On' : 'Off')), ic('caret-right')),
     h('button', { class: 'menu-item', onclick: toolManager }, ic('wrench'), h('span', { class: 't' }, 'Tool Manager', h('small', {}, tbAll().length + ' custom tools · ' + tbLive().length + ' on')), ic('caret-right')),
     h('button', { class: 'menu-item', onclick: phoneFilesSheet }, ic('folder-open'), h('span', { class: 't' }, 'Phone files', h('small', {}, sdOn() ? 'All files access on' : 'Off')), ic('caret-right')),
+    h('button', { class: 'menu-item', onclick: shizukuSheet }, ic('terminal'), h('span', { class: 't' }, 'Shizuku', h('small', {}, (() => { const z = shizukuState(); return z.granted ? 'Connected as ' + z.as : z.running ? 'Needs permission' : z.installed ? 'Not running' : 'Not installed'; })())), ic('caret-right')),
     h('button', { class: 'menu-item', onclick: persistentSheet }, ic('infinity'), h('span', { class: 't' }, 'Persistent mode', h('small', {}, S.settings.persistent ? 'On' + (S.settings.checkinMin ? ' · check-ins every ' + S.settings.checkinMin + ' min' : '') : 'Off')), ic('caret-right')),
-    h('button', { class: 'menu-item', onclick: mcpSheet }, ic('plugs-connected'), h('span', { class: 't' }, 'MCP server', h('small', {}, J(Native.mcpStatus()).running ? 'Running' : 'Off')), ic('caret-right')),
+    h('button', { class: 'menu-item', onclick: mcpSheet }, ic('plugs-connected'), h('span', { class: 't' }, 'MCP server', h('small', {}, J(Native.mcpStatus()).running ? 'Running' + (S.settings.mcp.publicUrl ? ' · public' : ' · Wi-Fi') : 'Off')), ic('caret-right')),
     h('button', { class: 'menu-item', onclick: notifySheet }, ic('bell'), h('span', { class: 't' }, 'Phone notifications', h('small', {}, 'Android, ntfy, Telegram')), ic('caret-right')),
     h('button', { class: 'menu-item', onclick: setupSheet }, ic('list-checks'), h('span', { class: 't' }, 'Setup'), ic('caret-right')),
     h('div', { class: 'group-title' }, 'Access'),
@@ -1746,4 +1771,4 @@ const crash = Native.lastCrash ? Native.lastCrash() : '';
 if (crash) openSheet('Chat Fusion closed unexpectedly', [h('p', { class: 'lead' }, 'This is what Android reported last time. Copy it and send it to whoever maintains this build.'),
   h('div', { class: 'err-box' }, clipText(crash, 4000)), h('div', { class: 'ureq-actions', style: 'margin-top:12px' }, h('button', { class: 'btn-pill', onclick: () => { Native.copy(crash); toast('Copied'); } }, ic('copy'), 'Copy report'))]);
 else if (!S.setup.signedIn && !S.chats.length) setTimeout(signInSheet, 300);
-window.FusionApp = { S, ui, runTool, toolManager: () => toolManager(), mcpSheet: () => mcpSheet(), persistentSheet: () => persistentSheet(), phoneFilesSheet: () => phoneFilesSheet(), toolDetail: (n) => toolDetail(n), render, openChat, newChat, push, touch, modelPopover, modePopover, plusPopover, settingsSheet, setupSheet, agentsSheet, filesSheet, notifySheet, phoneSheet, signInSheet, chatMenu, startTurn, rtOf };
+window.FusionApp = { S, ui, runTool, permissionsSheet: () => permissionsSheet(), shizukuSheet: () => shizukuSheet(), onTunnelUrl: (d) => onTunnelUrl(d), toolManager: () => toolManager(), mcpSheet: () => mcpSheet(), persistentSheet: () => persistentSheet(), phoneFilesSheet: () => phoneFilesSheet(), toolDetail: (n) => toolDetail(n), render, openChat, newChat, push, touch, modelPopover, modePopover, plusPopover, settingsSheet, setupSheet, agentsSheet, filesSheet, notifySheet, phoneSheet, signInSheet, chatMenu, startTurn, rtOf };

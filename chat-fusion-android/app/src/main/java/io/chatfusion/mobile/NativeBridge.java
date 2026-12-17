@@ -232,6 +232,117 @@ public class NativeBridge {
     @JavascriptInterface public void mcpTools(String json) { McpServer m = McpServer.get(); if (m != null) m.setTools(json); }
     @JavascriptInterface public void mcpReply(String id, String resultJson) { McpServer m = McpServer.get(); if (m != null) m.finish(id, resultJson); }
 
+    // ---- public tunnel (cloudflared in Termux) ---------------------------------------
+
+    @JavascriptInterface public String termuxStatus() {
+        try {
+            boolean installed;
+            try { act.getPackageManager().getPackageInfo("com.termux", 0); installed = true; } catch (Exception e) { installed = false; }
+            boolean perm = act.checkSelfPermission("com.termux.permission.RUN_COMMAND") == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            return ok(new JSONObject().put("installed", installed).put("permission", perm));
+        } catch (Exception e) { return err(e); }
+    }
+
+    @JavascriptInterface public void termuxPermission() {
+        act.runOnMain(() -> act.requestPermissions(new String[]{"com.termux.permission.RUN_COMMAND"}, 14));
+    }
+
+    /** Opens a Termux session that installs cloudflared if needed and starts a quick tunnel to the MCP port. */
+    @JavascriptInterface public String termuxTunnel(int port) {
+        try {
+            int p = port <= 0 ? 8765 : port;
+            String script = "command -v cloudflared >/dev/null 2>&1 || pkg install -y cloudflared\n"
+                    + "echo 'Chat Fusion: starting a public tunnel to the MCP server on port " + p + ". Keep this session open.'\n"
+                    + "cloudflared tunnel --no-autoupdate --url http://127.0.0.1:" + p + " 2>&1 | while IFS= read -r l; do\n"
+                    + "  echo \"$l\"\n"
+                    + "  if [ -z \"$sent\" ]; then u=$(printf '%s' \"$l\" | grep -o 'https://[a-z0-9-]*\\.trycloudflare\\.com' | grep -v '://api\\.' | head -n1)\n"
+                    + "    if [ -n \"$u\" ]; then sent=1; am start -a android.intent.action.VIEW -d \"chatfusion://tunnel?url=$u\" >/dev/null 2>&1; echo \"Chat Fusion: sent $u to the app\"; fi; fi\n"
+                    + "done\n";
+            Intent i = new Intent("com.termux.RUN_COMMAND");
+            i.setClassName("com.termux", "com.termux.app.RunCommandService");
+            i.putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash");
+            i.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[]{"-c", script});
+            i.putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home");
+            i.putExtra("com.termux.RUN_COMMAND_BACKGROUND", false);
+            i.putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0");
+            if (android.os.Build.VERSION.SDK_INT >= 26) act.startForegroundService(i); else act.startService(i);
+            return ok(new JSONObject().put("started", true));
+        } catch (SecurityException e) {
+            return err(new IOException("Termux refused. In Termux run: echo allow-external-apps=true >> ~/.termux/termux.properties, then allow Chat Fusion's Termux permission."));
+        } catch (Exception e) { return err(e); }
+    }
+
+    /**
+     * Checks a public URL reaches this phone's server WITHOUT sending the token: an unauthenticated
+     * POST gets 401, and the X-Chat-Fusion-Instance header must match this server's random id.
+     */
+    @JavascriptInterface public void mcpCheckTunnel(String base, String cb) {
+        pool.execute(() -> {
+            long t0 = System.currentTimeMillis();
+            try {
+                McpServer m = McpServer.get();
+                if (m == null) throw new IOException("Turn the MCP server on first");
+                if (!base.matches("https://[a-z0-9.-]+(:\\d+)?")) throw new IOException("Not an https base URL");
+                HttpURLConnection c = (HttpURLConnection) new URL(base + "/mcp").openConnection();
+                c.setConnectTimeout(15000); c.setReadTimeout(20000);
+                c.setRequestMethod("POST"); c.setDoOutput(true);
+                c.setRequestProperty("Content-Type", "application/json");
+                c.setRequestProperty("Accept", "application/json, text/event-stream");
+                try (OutputStream o = c.getOutputStream()) {
+                    o.write("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}".getBytes(StandardCharsets.UTF_8));
+                }
+                int code = c.getResponseCode();
+                String inst = c.getHeaderField("X-Chat-Fusion-Instance");
+                boolean mine = m.instance().equals(inst);
+                act.reply(cb, new JSONObject().put("ok", code == 401 && mine).put("status", code).put("mine", mine).put("ms", System.currentTimeMillis() - t0)
+                        .put("error", mine ? JSONObject.NULL : code == 401 || code == 200 ? "That URL answers, but not from this phone's server" : "HTTP " + code)
+                        .toString());
+            } catch (Exception e) { act.reply(cb, err(e)); }
+        });
+    }
+
+    // ---- permission overview -----------------------------------------------------------
+
+    @JavascriptInterface public String permStatus() {
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) act.getSystemService(Context.POWER_SERVICE);
+            int g = android.content.pm.PackageManager.PERMISSION_GRANTED;
+            return ok(new JSONObject()
+                    .put("mic", act.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == g)
+                    .put("notifications", android.os.Build.VERSION.SDK_INT < 33 || act.checkSelfPermission("android.permission.POST_NOTIFICATIONS") == g)
+                    .put("files", android.os.Build.VERSION.SDK_INT >= 30 && android.os.Environment.isExternalStorageManager())
+                    .put("battery", pm != null && pm.isIgnoringBatteryOptimizations(act.getPackageName()))
+                    .put("termux", act.checkSelfPermission("com.termux.permission.RUN_COMMAND") == g));
+        } catch (Exception e) { return err(e); }
+    }
+
+    @JavascriptInterface public void permRequest(String which) {
+        act.runOnMain(() -> {
+            try {
+                switch (which) {
+                    case "mic": act.requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 8); break;
+                    case "notifications": if (android.os.Build.VERSION.SDK_INT >= 33) act.requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 15); break;
+                    case "battery":
+                        act.startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:" + act.getPackageName())));
+                        break;
+                    default:
+                        act.startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + act.getPackageName())));
+                }
+            } catch (Exception e) {
+                act.startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + act.getPackageName())));
+            }
+        });
+    }
+
+    // ---- Shizuku ------------------------------------------------------------------
+
+    @JavascriptInterface public String shizukuStatus() { return ShizukuBridge.status(act); }
+    @JavascriptInterface public void shizukuRequest() { act.runOnMain(() -> ShizukuBridge.request(act)); }
+    @JavascriptInterface public void shizukuExec(String command, int timeoutSec, String cb) {
+        pool.execute(() -> act.reply(cb, ShizukuBridge.exec(command, timeoutSec <= 0 ? 60 : timeoutSec)));
+    }
+    @JavascriptInterface public String packageName() { return act.getPackageName(); }
+
     // ---- phone storage (shared storage, opt-in "All files access") ------------------
 
     private static File sdRoot() { return android.os.Environment.getExternalStorageDirectory(); }

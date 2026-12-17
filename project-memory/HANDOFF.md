@@ -66,3 +66,12 @@ Codex reads this file and CI.json at the start of repository work. The scheduled
 - **Sandbox (tested in Chromium on a file:// page with the app CSP):** blob workers run with `worker-src blob:`. Inside them fetch and eval are blocked and FusionNative is undefined.
 - **MCP server (tested on a desktop JVM with a stubbed MainActivity):** without the token it returns 401, with an Origin header 403, and initialize, tools/list, tools/call and unknown methods work (unknown gives -32601). Not run on a device.
 - **Not verified on a real device:** gestures (drag via continueStroke), MANAGE_EXTERNAL_STORAGE flow, foreground service on Android 14+.
+
+## Chat Fusion v3.6 (verified facts)
+- **Shizuku:** client jars 13.1.5 are vendored in `chat-fusion-android/app/libs`. `build-apk.sh` puts them through javac and d8; 30 `rikka/shizuku` classes ended up in classes.dex. Not run on a device.
+- **MCP path-token auth, tested on a desktop JVM:**
+  - Requests with an `Origin: https://chatgpt.com` header get 200.
+  - Wrong tokens get 401, plus the instance header.
+  - The 20th wrong token in a minute gets 429.
+- **cloudflared 2026.12.2:** its quick tunnel printed a `*.trycloudflare.com` URL that the app's grep extracts. The edge connection failed in the build sandbox (DNS for argotunnel blocked), so the public route has NOT been tested end to end.
+- **Send recovery, tested against a mock page** (late composer, Send ignores 6 presses): recovered with exactly 1 user message, and the second resend was skipped.

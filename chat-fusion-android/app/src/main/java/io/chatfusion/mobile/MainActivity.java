@@ -87,6 +87,29 @@ public class MainActivity extends Activity {
         applyInsets();
         CookieManager.getInstance().setAcceptCookie(true);
         askNotificationsOnce();
+        main.postDelayed(() -> handleLink(getIntent()), 1500); // the UI must be loaded first
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleLink(intent);
+    }
+
+    /**
+     * chatfusion://tunnel?url=https://NAME.trycloudflare.com — sent by the cloudflared script
+     * that the MCP sheet starts in Termux. Any app can send this link, so the UI only offers the
+     * URL to the user and checks it reaches this phone (X-Chat-Fusion-Instance) before using it.
+     */
+    private void handleLink(Intent intent) {
+        if (intent == null || intent.getData() == null) return;
+        Uri d = intent.getData();
+        if (!"chatfusion".equals(d.getScheme()) || !"tunnel".equals(d.getHost())) return;
+        String url = d.getQueryParameter("url");
+        intent.setData(null);
+        if (url == null || !url.matches("https://[a-z0-9-]{3,80}\\.trycloudflare\\.com/?")) return;
+        try { emit("tunnelUrl", new JSONObject().put("url", url.replaceAll("/$", "")).toString()); } catch (Exception ignored) { }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -540,6 +563,7 @@ public class MainActivity extends Activity {
             if (granted && r != null) r.run();
             else if (!granted) emit("micDenied", "{}");
         }
+        emit("permsChanged", "{}");
     }
 
     /** One utterance; the result goes to the app UI as callback {ok, text}. */

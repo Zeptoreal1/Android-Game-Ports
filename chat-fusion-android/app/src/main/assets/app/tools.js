@@ -26,7 +26,7 @@ function builtinNames() {
   try { return new Set(toolList({ parent: null, projectId: 'scratch' }).map((x) => x.split(' ')[0]).concat(TB_MGMT, BUILTIN_EXTRA)); }
   finally { S.settings.customTools = saved; }
 }
-const BUILTIN_EXTRA = ['read', 'list', 'find', 'write', 'edit', 'exec', 'ask_user_to_run', 'update_plan', 'agents', 'session_finish', 'phone_observe', 'phone_list_apps',
+const BUILTIN_EXTRA = ['shizuku_exec', 'read', 'list', 'find', 'write', 'edit', 'exec', 'ask_user_to_run', 'update_plan', 'agents', 'session_finish', 'phone_observe', 'phone_list_apps',
   'phone_tap', 'phone_long_press', 'phone_swipe', 'phone_type', 'phone_key', 'phone_open_app', 'phone_wait', 'phone_double_tap', 'phone_drag', 'phone_sequence',
   'phone_find', 'phone_wait_for', 'phone_state', 'phone_files', 'theme_set', 'theme_get', 'theme_reset'];
 function tbLog(name, entry) {
@@ -453,6 +453,7 @@ async function extraTool(chat, card, call) {
     return themeTool(call);
   }
   if (t === 'phone_files') return filesTool(chat, card, call);
+  if (t === 'shizuku_exec') return shizukuTool(chat, card, call);
   const x = tbGet(t);
   if (x) { const { tool, ...args } = call; return tbRunRegistered(chat, card, x, call.args && Object.keys(args).length === 1 ? call.args : args); }
   return undefined;
@@ -461,6 +462,7 @@ async function extraTool(chat, card, call) {
 // ---- prompt text for the tool list
 function builderToolLines() {
   const p = S.settings.perm, out = [];
+  if ((p.shizuku || 'ask') !== 'off' && shizukuReady()) out.push('shizuku_exec {command, timeout?: 60} — run a shell command as Android\'s ' + (ui.shz.as || 'shell') + ' user through Shizuku: input tap X Y / input swipe (real screen pixels), input text, screencap -p /sdcard/x.png, am start, pm list packages, pm grant, settings get/put, cmd, dumpsys. Destructive commands (pm uninstall, rm -rf, wipe) only when the user asked for exactly that.');
   if (p.makeTools) out.push(
     'tool_create {name, description, input_schema, output_schema, permissions: [tool names it may call], steps: [{"tool": "...", ...}] OR code: "JS body"} — build a NEW reusable tool. Workflow steps can use {{param}}, {{steps.N.result.field}} and {{prev.field}}. Script code runs in a sandbox (no network, no eval) as an async function body with `args`, `await call(tool, args)`, `log(...)`, `sleep(ms)`; return the result.',
     'tool_edit {name, …fields} · tool_validate {name} · tool_test {name, args} (side-effecting steps ask the user) · tool_register {name} (needs a passing test; the user approves)',
@@ -504,6 +506,13 @@ async function onMcpCall(d) {
   const call = Object.assign({}, d.args || {}, { tool: d.name });
   let res;
   chat.outImages = [];
+  const readOnly = TB_READONLY.has(d.name) || d.name === 'tool_list' || d.name === 'tool_inspect' || d.name === 'tool_logs' || (d.name === 'phone_files' && ['list', 'read', 'search', 'info'].includes((d.args || {}).action));
+  if (S.settings.mcp.askAll !== false && !readOnly) {
+    const card = push(chat, { kind: 'tool', tool: d.name, args: call, state: 'run', status: 'Waiting for you', started: Date.now() });
+    const ok = await approve(chat, card, 'MCP client wants to run ' + d.name + ' ' + clipText(JSON.stringify(d.args || {}), 200), true);
+    chat.items = chat.items.filter((i) => i !== card); touch(chat);
+    if (!ok) { Native.mcpReply(d.id, JSON.stringify({ content: [{ type: 'text', text: '{"ok":false,"error":"The phone\'s owner denied this call"}' }], isError: true })); return; }
+  }
   try { res = await runTool(chat, call); } catch (e) { res = { ok: false, error: String(e.message || e) }; }
   const content = [{ type: 'text', text: JSON.stringify(res, null, 1).slice(0, 60000) }];
   for (const img of chat.outImages || []) { const b = Native.shotBase64(img.id); if (b) content.push({ type: 'image', data: b, mimeType: 'image/jpeg' }); }
@@ -535,7 +544,93 @@ function mcpSheet() {
     h('div', { class: 'ureq-actions' },
       h('button', { class: 'btn-pill', onclick: () => { Native.copy(token); toast('Token copied'); } }, ic('key'), 'Copy token'),
       h('button', { class: 'btn-pill', onclick: () => { Native.mcpNewToken(); if (st.running) { mcpStart(false); mcpStart(true); } mcpSheet(); toast('New token — old clients are disconnected'); } }, ic('arrows-clockwise'), 'New token')),
-    h('p', { class: 'fine lead', style: 'margin-top:10px' }, 'Plain HTTP on the local network (no TLS): use it on a network you trust. Browser pages are refused. Turn on Persistent mode so Android keeps it running in the background.'),
+    h('p', { class: 'fine lead', style: 'margin-top:10px' }, 'On Wi-Fi the server is plain HTTP: use it on a network you trust. Turn on Persistent mode so Android keeps it running in the background.'),
+    sw('Ask before every MCP action', 'Anything that changes something (taps, writes, commands, Shizuku) waits for your OK on the phone. Reading stays automatic.', () => S.settings.mcp.askAll !== false, (v) => { S.settings.mcp.askAll = v; }),
+    ...publicSection(st, token),
+  ]);
+}
+function publicSection(st, token) {
+  const tx = J(Native.termuxStatus ? Native.termuxStatus() : '{}');
+  const pub = S.settings.mcp.publicUrl;
+  const urlIn = h('input', { value: pub || '', placeholder: 'https://something.trycloudflare.com' });
+  const result = h('div');
+  const connector = pub && token ? pub + '/mcp/' + token : '';
+  return [
+    h('div', { class: 'group-title' }, 'Public access (ChatGPT, anywhere)'),
+    h('p', { class: 'lead' }, 'ChatGPT\'s connectors run on OpenAI\'s servers, so they need a public HTTPS address. Chat Fusion makes one with a free Cloudflare tunnel running in Termux. The secret token goes in the URL because ChatGPT can\'t send custom headers — anyone with the full URL can use your phone, so keep it private and press New token when you\'re done.'),
+    !st.running ? h('p', { class: 'warn' }, 'Turn the MCP server on first.') : null,
+    h('div', { class: 'step' }, h('span', { class: 'step-mark' }, '1'), h('div', {}, h('h3', {}, 'Termux'),
+      h('p', {}, tx.installed ? (tx.permission ? 'Installed and allowed.' : 'Installed. Allow Chat Fusion to run commands in it. In Termux, also run once:') : 'Install Termux from F-Droid or GitHub (not the old Play Store version), open it once, then run:'),
+      !tx.permission ? codeBlock("mkdir -p ~/.termux && echo 'allow-external-apps=true' >> ~/.termux/termux.properties && termux-reload-settings", 'bash') : null,
+      tx.installed && !tx.permission ? h('div', { class: 'row' }, h('button', { class: 'btn-pill', onclick: () => { Native.termuxPermission(); setTimeout(mcpSheet, 1500); } }, 'Allow Termux commands')) : null)),
+    h('div', { class: 'step' }, h('span', { class: 'step-mark' }, '2'), h('div', {}, h('h3', {}, 'Start the tunnel'),
+      h('p', {}, 'Opens a Termux session that installs cloudflared (first time) and starts the tunnel. The address comes back to this screen automatically. Keep the Termux session running.'),
+      h('div', { class: 'row' }, h('button', { class: 'btn-pill primary', disabled: !(st.running && tx.installed) || null, onclick: () => { const r = J(Native.termuxTunnel(S.settings.mcp.port | 0)); toast(r.ok ? 'Starting the tunnel in Termux…' : r.error); } }, ic('globe'), 'Start public tunnel')),
+      h('p', { class: 'fine lead' }, 'Or run it yourself and paste the https address below:'),
+      codeBlock('cloudflared tunnel --url http://127.0.0.1:' + (S.settings.mcp.port | 0 || 8765), 'bash'),
+      h('label', { class: 'field' }, 'Tunnel address', urlIn),
+      h('div', { class: 'row' }, h('button', { class: 'btn-pill', onclick: async () => { const r = await verifyTunnel(urlIn.value.trim()); result.replaceChildren(h('p', { class: r.ok ? 'fine lead' : 'warn' }, r.ok ? 'Verified: it reaches this phone (' + r.ms + ' ms).' : r.error)); if (r.ok) mcpSheet(); } }, ic('check-circle'), 'Verify')),
+      result)),
+    connector ? h('div', { class: 'step' }, h('span', { class: 'step-mark' }, '3'), h('div', {}, h('h3', {}, 'Add it to ChatGPT'),
+      h('p', {}, 'ChatGPT (web) → Settings → Apps & Connectors → Advanced settings → turn on Developer mode. Then Create (or Add connector), name it Chat Fusion, paste this URL, choose No authentication, tick that you trust it, and create. In a chat, pick it from + → More / Developer mode.'),
+      h('div', { class: 'cmd-box' }, h('pre', {}, connector)),
+      h('div', { class: 'ureq-actions' }, h('button', { class: 'btn-pill primary', onclick: () => { Native.copy(connector); toast('Connector URL copied'); } }, ic('copy'), 'Copy connector URL'),
+        h('button', { class: 'btn-pill', onclick: () => { S.settings.mcp.publicUrl = null; save(); mcpSheet(); } }, 'Forget address')),
+      h('p', { class: 'fine lead' }, 'Quick tunnels get a new address each time they start, so re-add the connector after restarting Termux. The same URL works in Claude (custom connector) and other MCP clients.'))) : null,
+  ];
+}
+async function verifyTunnel(url) {
+  const base = String(url || '').trim().replace(/\/+$/, '').replace(/\/mcp(\/.*)?$/, '');
+  if (!/^https:\/\/[a-z0-9.-]+$/i.test(base)) return { ok: false, error: 'Paste the https address cloudflared printed (https://….trycloudflare.com)' };
+  const r = await nativeAsync('mcpCheckTunnel', base.toLowerCase());
+  if (r.ok) { S.settings.mcp.publicUrl = base.toLowerCase(); save(); }
+  return r;
+}
+async function onTunnelUrl(d) {
+  const r = await verifyTunnel(d.url);
+  if (r.ok) { toast('Public tunnel ready'); Native.appToFront(); if (ui.sheetOpen) mcpSheet(); else mcpSheet(); }
+  else toast('Tunnel address did not verify: ' + r.error);
+}
+
+// ---- Shizuku
+function shizukuState() { ui.shz = J(Native.shizukuStatus ? Native.shizukuStatus() : '{}'); return ui.shz; }
+function shizukuReady() { return !!(ui.shz || shizukuState()).granted; }
+async function shizukuTool(chat, card, call) {
+  const p = S.settings.perm, level = p.shizuku || 'ask';
+  if (level === 'off') return { ok: false, error: 'Shizuku is turned off in Settings' };
+  if (!shizukuState().granted) return { ok: false, error: ui.shz.running ? 'Chat Fusion has no Shizuku permission yet. The user can allow it in Settings → Shizuku.' : 'Shizuku is not running on this phone.' };
+  const cmd = String(call.command || '').trim();
+  if (!cmd) return { ok: false, error: 'command is required' };
+  if (level === 'ask' && !rtOf(chat).allowShizuku && !(await approve(chat, card, 'Shizuku (' + (ui.shz.as || 'shell') + '): ' + cmd, true))) return { ok: false, error: 'The user denied this command' };
+  card.state = 'run'; card.status = 'Running'; touch(chat);
+  return nativeAsync('shizukuExec', cmd, Math.min(300, call.timeout | 0 || 60));
+}
+function shizukuSheet() {
+  const st = shizukuState(), p = S.settings.perm;
+  const out = h('div');
+  const run = async (label, cmd) => {
+    out.replaceChildren(h('p', { class: 'fine lead' }, label + '…'));
+    const r = await nativeAsync('shizukuExec', cmd, 30);
+    out.replaceChildren(h('p', { class: r.ok ? 'fine lead' : 'warn' }, r.ok ? label + ': done' : label + ': ' + (r.error || 'failed')), (r.stdout || r.stderr) ? codeBlock(String(r.stdout || r.stderr).trim(), 'text') : null);
+    refreshPhone(); return r;
+  };
+  const pkg = Native.packageName ? Native.packageName() : 'io.chatfusion.mobile';
+  const a11y = pkg + '/' + pkg + '.PhoneControlService';
+  openSheet('Shizuku', [
+    h('div', { class: 'status-line' }, h('span', { class: 'dot' + (st.granted ? ' on' : '') }),
+      st.granted ? 'Connected as ' + st.as + ' (Shizuku v' + st.version + ')' : st.running ? 'Shizuku is running — permission needed' : st.installed ? 'Shizuku is installed but not running' : 'Shizuku is not installed'),
+    h('p', { class: 'lead', style: 'margin-top:12px' }, 'Shizuku lets Chat Fusion run commands with ADB-level (shell) rights without root: real input events, screencap, managing apps and settings. ChatGPT gets a shizuku_exec tool, and you can use it to set things up below.'),
+    !st.installed ? h('p', {}, 'Install Shizuku (by RikkaApps) from Google Play or GitHub, open it and start it with Wireless debugging (Android 11+) or root. Then come back here.') : null,
+    st.installed && !st.running ? h('div', { class: 'row' }, h('button', { class: 'btn-pill primary', onclick: () => Native.phoneOpenApp ? nativeAsync('phoneOpenApp', 'moe.shizuku.privileged.api') : null }, 'Open Shizuku')) : null,
+    st.running && !st.granted ? h('div', { class: 'row' }, h('button', { class: 'btn-pill primary', onclick: () => Native.shizukuRequest() }, ic('shield-check'), 'Allow Chat Fusion in Shizuku')) : null,
+    h('div', { class: 'group-title' }, 'Permission'),
+    seg('shizuku_exec', 'Shell commands from ChatGPT and MCP clients', p.shizuku || 'ask', [['ask', 'Ask'], ['auto', 'Allow'], ['off', 'Off']], (v) => { p.shizuku = v; }, shizukuSheet),
+    st.granted ? h('div', { class: 'group-title' }, 'Set up with Shizuku') : null,
+    st.granted ? h('div', { class: 'ureq-actions' },
+      h('button', { class: 'btn-pill', onclick: () => run('Turn on phone control', "cur=$(settings get secure enabled_accessibility_services); case \"$cur\" in *" + a11y + "*) ;; null|'') settings put secure enabled_accessibility_services " + a11y + " ;; *) settings put secure enabled_accessibility_services \"$cur:" + a11y + "\" ;; esac; settings put secure accessibility_enabled 1") }, ic('device-mobile'), 'Turn on phone control'),
+      h('button', { class: 'btn-pill', onclick: () => run('Allow all files access', 'appops set ' + pkg + ' MANAGE_EXTERNAL_STORAGE allow') }, ic('folder-open'), 'Allow all files access'),
+      h('button', { class: 'btn-pill', onclick: () => run('Test', 'id; getprop ro.build.version.release') }, ic('play'), 'Test')) : null,
+    out,
   ]);
 }
 
@@ -655,3 +750,43 @@ applyTheme();
 if (S.settings.persistent) Native.persistent(true);
 if (S.settings.mcp && S.settings.mcp.on) mcpStart(true);
 setInterval(checkinTick, 60000);
+
+// ---- one place for every permission
+function permissionsSheet() {
+  refreshPhone();
+  const st = J(Native.permStatus ? Native.permStatus() : '{}'), z = shizukuState(), tx = J(Native.termuxStatus ? Native.termuxStatus() : '{}');
+  const pkg = Native.packageName ? Native.packageName() : 'io.chatfusion.mobile';
+  const out = h('div');
+  const row = (icon, title, sub, on, action, label) => h('div', { class: 'setting perm-row' }, ic(icon),
+    h('span', { class: 't' }, title, h('small', {}, sub)),
+    on ? h('span', { class: 'tag ok' }, 'on') : h('button', { class: 'btn-pill', onclick: action }, label || 'Allow'));
+  openSheet('Permissions', [
+    h('p', { class: 'lead' }, 'Everything Chat Fusion can use, in one place. Android keeps some of these outside the normal App permissions page (Accessibility, All files access, Battery), so they are listed here with a button that opens the right screen.'),
+    row('device-mobile', 'Phone control', 'Accessibility service: see the screen, tap, type', ui.phone.enabled, () => Native.openAccessibilitySettings(), 'Open'),
+    row('microphone', 'Microphone', 'Voice input and live voice', st.mic, () => Native.permRequest('mic')),
+    row('bell', 'Notifications', 'Finished tasks, approvals, check-ins', st.notifications, () => Native.permRequest('notifications')),
+    row('folder-open', 'All files access', 'phone_files on /sdcard (special app access)', st.files, () => Native.sdGrant(), 'Open'),
+    row('battery-charging', 'Unrestricted battery', 'Keeps persistent mode, MCP and check-ins alive', st.battery, () => Native.permRequest('battery')),
+    row('terminal', 'Shizuku', z.granted ? 'Connected as ' + z.as : z.running ? 'Running — needs permission' : z.installed ? 'Installed, not running' : 'Not installed', z.granted, () => shizukuSheet(), 'Set up'),
+    row('globe', 'Termux commands', 'Starts the public tunnel for ChatGPT', st.termux, () => tx.installed ? Native.termuxPermission() : toast('Install Termux first'), tx.installed ? 'Allow' : 'Not installed'),
+    h('p', { class: 'fine lead', style: 'margin-top:8px' }, 'Local network ("Nearby devices" on Samsung) is granted automatically — it lets MCP clients on your Wi-Fi reach the phone.'),
+    z.granted ? h('div', { class: 'group-title' }, 'Shizuku is connected') : null,
+    z.granted ? h('button', { class: 'btn-pill primary', onclick: async () => {
+      const a11y = pkg + '/' + pkg + '.PhoneControlService';
+      const cmd = [
+        'pm grant ' + pkg + ' android.permission.RECORD_AUDIO',
+        'pm grant ' + pkg + ' android.permission.POST_NOTIFICATIONS 2>/dev/null',
+        'appops set ' + pkg + ' MANAGE_EXTERNAL_STORAGE allow',
+        'appops set ' + pkg + ' RUN_ANY_IN_BACKGROUND allow',
+        'dumpsys deviceidle whitelist +' + pkg + ' >/dev/null',
+        "cur=$(settings get secure enabled_accessibility_services); case \"$cur\" in *" + a11y + "*) ;; null|'') settings put secure enabled_accessibility_services " + a11y + " ;; *) settings put secure enabled_accessibility_services \"$cur:" + a11y + "\" ;; esac",
+        'settings put secure accessibility_enabled 1',
+        'echo done'].join('; ');
+      out.replaceChildren(h('p', { class: 'fine lead' }, 'Granting…'));
+      const r = await nativeAsync('shizukuExec', cmd, 30);
+      out.replaceChildren(h('p', { class: r.ok ? 'fine lead' : 'warn' }, r.ok ? 'Granted.' : (r.error || 'Failed')), r.stderr ? codeBlock(r.stderr.trim(), 'text') : null);
+      setTimeout(permissionsSheet, 900);
+    } }, ic('shield-check'), 'Grant everything with Shizuku') : null,
+    out,
+  ]);
+}
