@@ -48,7 +48,35 @@
   function textOf(el) { return (el.innerText || el.textContent || '').trim(); }
 
   function assistantMessages() {
-    return $all(ASSISTANT).filter(function (el) { return !el.parentElement.closest(ASSISTANT); });
+    var a = $all(ASSISTANT).filter(function (el) { return !el.parentElement.closest(ASSISTANT); });
+    if (a.length) return a;
+    // Fallbacks for layouts without role attributes: turns announced as "ChatGPT said",
+    // then rendered markdown blocks (user messages are plain text, not markdown).
+    var said = $all('h1, h2, h3, h4, h5, h6, [class*="sr-only"]').filter(function (x) { return /^ChatGPT said/i.test(textOf(x)); })
+      .map(function (x) { return x.closest('article, [data-testid^="conversation-turn-"]') || x.parentElement; });
+    if (said.length) return said;
+    return $all('.markdown').filter(function (el) { return !el.parentElement.closest('.markdown') && !el.closest('form') && !el.closest(USER); });
+  }
+  var LIMIT_RE = /(you('|’)ve|you have) (hit|reached) (your|the) .{0,40}limit|usage (cap|limit)|limit (resets|will reset)|until your limit resets|upgrade to (plus|go|pro) to keep using|responses will use another model/i;
+  function limitText() {
+    var spots = $all('[role="alert"], [role="status"], [data-testid*="limit" i], [class*="banner" i], [class*="toast" i]').filter(visible);
+    var last = assistantMessages().pop();
+    if (last) spots.push(last);
+    var form = (composerEl() || document.body).closest('form');
+    if (form && form.parentElement) spots.push(form.parentElement);
+    for (var i = 0; i < spots.length; i++) { var t = textOf(spots[i]); var m = t.match(LIMIT_RE); if (m && t.length < 4000) return t.slice(Math.max(0, m.index - 60), m.index + 160); }
+    return '';
+  }
+  // Structure (tag names, ids, data-* attributes, classes) above the last reply, no text.
+  function probe() {
+    var md = $all('.markdown').pop() || $all('article').pop();
+    var chain = [];
+    for (var el = md; el && el !== document.body && chain.length < 9; el = el.parentElement) {
+      var attrs = Array.prototype.filter.call(el.attributes, function (a) { return /^(data-|role|id$)/.test(a.name); })
+        .map(function (a) { return a.name + '=' + String(a.value).slice(0, 30); });
+      chain.push(el.tagName.toLowerCase() + (attrs.length ? '[' + attrs.join(' ') + ']' : '') + '.' + String(el.className || '').split(' ').slice(0, 3).join('.'));
+    }
+    return chain;
   }
 
   function readMessage(el) {
@@ -196,7 +224,8 @@
         ok: true, url: location.href, title: document.title,
         composer: !!composer, signedIn: !!composer && !loginBtn,
         busy: busy(), assistantCount: msgs.length, userCount: $all(USER).length,
-        lastComplete: !!(last && last.closest(TURN) && last.closest(TURN).querySelector(COMPLETE)),
+        lastComplete: !!(last && ((last.closest(TURN) && last.closest(TURN).querySelector(COMPLETE)) || (last.parentElement && last.parentElement.parentElement && last.parentElement.parentElement.querySelector(COMPLETE)))),
+        limit: limitText(),
         last: readMessage(last), model: modelBtn ? (modelBtn.innerText || '').trim() : '',
         send: state.lastSend, modelResult: state.modelResult, modelList: state.modelList
       };
@@ -209,7 +238,7 @@
         size: [innerWidth, innerHeight], composer: ed ? (ed.tagName + (ed.id ? '#' + ed.id : '') + ' "' + textOf(ed).slice(0, 40) + '"') : 'none',
         composerHits: COMPOSER_LIST.map(function (q) { return q + ' → ' + $all(q).length + '/' + $all(q).filter(visible).length; }),
         sendButtons: sends.map(function (b) { return (b.getAttribute('data-testid') || b.id || b.getAttribute('aria-label') || 'button') + (b.disabled ? ' disabled' : '') + (visible(b) ? '' : ' hidden'); }),
-        stop: busy(), assistant: assistantMessages().length, user: $all(USER).length, turns: $all(TURN).length,
+        stop: busy(), limit: limitText().slice(0, 80), probe: probe(), markdown: $all('.markdown').length, roleAssistant: $all('[data-message-author-role="assistant"]').length, articles: $all('article').length, assistant: assistantMessages().length, user: $all(USER).length, turns: $all(TURN).length,
         modelButton: (function (b) { return b ? textOf(b) || b.getAttribute('aria-label') : 'none'; })(modelButton()),
         lastSend: state.lastSend, setVia: state.lastSetVia || '' };
     },

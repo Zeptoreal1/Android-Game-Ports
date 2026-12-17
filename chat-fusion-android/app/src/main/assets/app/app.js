@@ -54,8 +54,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ================================================================ catalog
 // Web models as Codex ChatGPT Web lists them; availability depends on the account.
+// Matches ChatGPT's fast model row ("Instant", "GPT-5 Instant", "Auto"/"Fast" on some plans).
+const INSTANT_RE = '^((gpt[-\\s]?[\\d.]+\\s+)?instant|instant\\b.*|fast|auto)$';
 const MODELS = [
   { id: 'current', label: "ChatGPT's choice", short: 'ChatGPT', group: 'Default', efforts: [], pattern: '' },
+  { id: 'instant', label: 'Instant', short: 'Instant', group: 'Default', efforts: [], pattern: INSTANT_RE },
   { id: 'luna', label: 'GPT-5.6 Luna', short: 'Luna', group: 'Free / Go', efforts: ['Default', 'Think'], pattern: '^(GPT[-\\s]?5\\.6\\s+)?Luna$' },
   { id: 'sol62', label: 'GPT-6.2 Sol', short: 'GPT-6.2', group: 'Paid plans', efforts: ['Instant', 'Medium', 'High', 'Extra High'], pattern: '^((GPT[-\\s]?)?6\\.2(\\s+Sol)?|Latest)$' },
   { id: 'sol6', label: 'GPT-6 Sol', short: 'GPT-6', group: 'Paid plans', efforts: ['Instant', 'Medium', 'High', 'Extra High'], pattern: '^(GPT[-\\s]?)?6(\\s+Sol)?$' },
@@ -72,7 +75,7 @@ const CONTEXT_TOKENS = 196000;
 
 // ================================================================ state
 const DEFAULT_SETTINGS = {
-  mode: 'full', model: 'current', effort: '', temporaryChats: false, theme: 'dark',
+  mode: 'full', model: 'instant', effort: '', autoInstant: true, temporaryChats: false, theme: 'dark',
   perm: { read: true, write: 'ask', exec: 'ask', readOnly: false, workers: true, finish: true, phoneSee: 'ask', phoneAct: 'ask' },
   chatsAtOnce: 2, maxRounds: 30, goalRounds: 8,
   push: { local: true, ntfy: false, ntfyServer: 'https://ntfy.sh', ntfyTopic: '', telegram: false, telegramChat: '', includeContent: false },
@@ -89,6 +92,7 @@ function load() {
   s.projects = s.projects || [{ id: 'scratch', name: 'Scratch', folder: 'projects/scratch', related: [] }];
   s.chats = s.chats || [];
   s.setup = s.setup || {};
+  if (!s.setup.instantDefault) { s.setup.instantDefault = true; s.settings.model = 'instant'; s.settings.effort = ''; }
   return s;
 }
 let saveTimer = null;
@@ -417,9 +421,14 @@ async function runTurn(chat, text, images) {
     chat.started = true;
     const m = findModel(chat.model);
     if (m && m.id !== 'current') {
-      await page.selectModel(pageOf(chat), { label: m.label, pattern: m.pattern }, chat.effort);
-      const res = await pollModel(chat);
-      if (res.status !== 'selected') push(chat, { kind: 'note', text: m.label + ' not selected (' + (res.reason || res.status) + '). Using ChatGPT\'s current model.' });
+      let res = await pickOn(chat, m, chat.effort);
+      if (res.status === 'skipped') { await sleep(2000); res = await pickOn(chat, m, chat.effort); }
+      if (res.status !== 'selected' && res.status !== 'partial') {
+        if (S.settings.autoInstant && m.id !== 'instant') {
+          const r2 = await pickOn(chat, findModel('instant'), '');
+          push(chat, { kind: 'note', text: m.label + ' isn\'t available right now (' + (res.reason || res.status) + ')' + (r2.status === 'selected' ? ' — using Instant.' : '. Using ChatGPT\'s current model.') });
+        } else push(chat, { kind: 'note', text: m.label + ' not selected (' + (res.reason || res.status) + '). Using ChatGPT\'s current model.' });
+      }
     }
   }
   let payload = text;
@@ -460,6 +469,10 @@ async function runTurn(chat, text, images) {
   if (!rt.abort) notifyAll(chat, 'finished', chat.finished || lastAssistant(chat));
 }
 function phoneBarDone() { if (!S.chats.some((c) => c.status === 'running')) Native.phoneBarHide(); }
+async function pickOn(chat, m, effort) {
+  await page.selectModel(pageOf(chat), { label: m.label, pattern: m.pattern }, effort || '');
+  return pollModel(chat);
+}
 async function pollModel(chat) {
   for (let i = 0; i < 12; i++) {
     await sleep(400);
@@ -475,10 +488,18 @@ async function sendAndWait(chat, text, images) {
     if (!a.ok) push(chat, { kind: 'note', text: 'Could not attach the screenshot: ' + a.error, error: true });
     else await sleep(1500);
   }
+  if (S.settings.autoInstant && chat.model !== 'instant') {
+    const pre = await page.status(id);
+    if (pre.ok && pre.limit) {
+      push(chat, { kind: 'note', text: 'ChatGPT shows a usage limit — using Instant for this message.' });
+      chat.model = 'instant'; chat.effort = '';
+      await pickOn(chat, findModel('instant'), '');
+    }
+  }
   let sent = await page.send(id, text);
   for (let i = 0; !sent.ok && i < 25 && /still answering|loading/.test(sent.error || ''); i++) { await sleep(1000); sent = await page.send(id, text); }
   if (!sent.ok) throw new Error(sent.error || 'Could not send');
-  const baseline = sent.baseline, sentAt = Date.now();
+  let baseline = sent.baseline, sentAt = Date.now(), limitSwitched = false;
   let item = null, lastText = '', stable = 0, lastProgress = Date.now(), attempts = 0;
   for (;;) {
     await sleep(1000);
@@ -486,6 +507,22 @@ async function sendAndWait(chat, text, images) {
     const st = await page.status(id);
     if (!st.ok) { if (st.loading) lastProgress = Date.now(); continue; }
     if (/\/c\//.test(st.url || '') && st.url !== chat.url) chat.url = st.url;
+    if (st.limit && !limitSwitched && S.settings.autoInstant && !(item && item.text && item.text.length > 200)) {
+      limitSwitched = true;
+      push(chat, { kind: 'note', text: 'ChatGPT says you hit a usage limit for this model. Switching to Instant and sending again.' });
+      chat.model = 'instant'; chat.effort = '';
+      const r = await pickOn(chat, findModel('instant'), '');
+      if (r.status !== 'selected') { push(chat, { kind: 'note', text: 'Could not switch to Instant (' + (r.reason || r.status) + ').', error: true }); }
+      else {
+        if (item) { chat.items = chat.items.filter((x) => x !== item); item = null; }
+        await sleep(600);
+        const again = await page.send(id, text);
+        if (!again.ok) throw new Error(again.error || 'Could not send again');
+        baseline = again.baseline; sentAt = Date.now(); lastText = ''; stable = 0; lastProgress = Date.now();
+        touch(chat);
+        continue;
+      }
+    }
     if (st.send && st.send.status === 'failed') throw new Error((st.send.error || 'Send failed') + ' — open ⋮ → Diagnose ChatGPT page');
     if (st.send && st.send.status !== 'sent' && !item && Date.now() - sentAt > 25000)
       throw new Error('The message was typed but ChatGPT\'s Send never went through. Open ⋮ → Diagnose ChatGPT page and send me a screenshot.');
@@ -499,7 +536,7 @@ async function sendAndWait(chat, text, images) {
       }
     } else if (st.busy) lastProgress = Date.now();
     else if (st.send && st.send.status === 'sent' && !item && Date.now() - sentAt > 45000)
-      throw new Error('Sent, but no reply showed up on the ChatGPT page after 45 s. Open ⋮ → Diagnose ChatGPT page, or ⋮ → Open its ChatGPT page to look.');
+      throw new Error('Sent, but the app could not read ChatGPT\'s reply after 45 s. Open ⋮ → Diagnose ChatGPT page and send a screenshot of it.');
     if (Date.now() - lastProgress > 75000) {
       chat.recovery = chat.recovery || { since: lastProgress, steps: [] };
       attempts++;
@@ -993,7 +1030,7 @@ function modelPopover(showList) {
   if (showList || !m.efforts.length) {
     const groups = {};
     for (const x of (S.pageModels || [])) (groups[x.group] = groups[x.group] || []).push(x);
-    for (const x of MODELS) (groups[x.group] = groups[x.group] || []).push(x);
+    for (const x of MODELS) if (!(S.pageModels || []).length || x.group === 'Default') (groups[x.group] = groups[x.group] || []).push(x);
     const kids = [];
     kids.push(h('button', { class: 'menu-item', onclick: (e) => { e.stopPropagation(); closePopover(); loadPageModels(() => modelPopover(true)); } }, ic('arrows-clockwise'),
       h('span', { class: 't' }, (S.pageModels || []).length ? 'Refresh models from ChatGPT' : 'Load the models in my ChatGPT account', h('small', {}, 'Reads ChatGPT\'s own model picker'))));
@@ -1303,6 +1340,7 @@ function settingsSheet() {
     num('Tool rounds per message', S.settings.maxRounds, (v) => { S.settings.maxRounds = v; }, 1, 100),
     num('Goal rounds', S.settings.goalRounds, (v) => { S.settings.goalRounds = v; }, 1, 50),
     h('div', { class: 'group-title' }, 'ChatGPT'),
+    sw('Use Instant when a limit is hit', 'When ChatGPT says you\'ve used up a model, or it isn\'t available, switch to Instant and resend', () => S.settings.autoInstant, (v) => { S.settings.autoInstant = v; }),
     sw('Temporary chats', 'Not saved in ChatGPT history. A temporary chat cannot be reopened after its page closes.', () => S.settings.temporaryChats, (v) => { S.settings.temporaryChats = v; }),
     h('div', { class: 'group-title' }, 'Appearance'),
     seg('Theme', null, S.settings.theme, [['dark', 'Dark'], ['light', 'Light']], (v) => { S.settings.theme = v; render(); }, settingsSheet),
