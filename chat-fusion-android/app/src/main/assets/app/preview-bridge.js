@@ -56,7 +56,7 @@
     const code = [];
     if (last && !p.busy) { const re = /```([\w-]*)\n([\s\S]*?)```/g; let m; while ((m = re.exec(last))) code.push({ lang: m[1], text: m[2] }); }
     return { ok: true, url: 'https://chatgpt.com/', composer: true, signedIn: true, busy: p.busy, assistantCount: p.msgs.length,
-      lastComplete: !p.busy, last: last == null ? null : { text: last, code }, send: { status: 'sent' }, modelResult: { status: 'selected', effort: 'High' } };
+      lastComplete: !p.busy, last: last == null ? null : { text: last, code }, send: { status: 'sent', sentAt: 1 }, modelResult: { status: 'selected', effort: 'High' } };
   }
 
   function fakeShot() {
@@ -93,7 +93,7 @@
         const text = JSON.parse(m[2]);
         const p = sim[id] || (sim[id] = { msgs: [], busy: false, target: '', shown: '' });
         const baseline = p.msgs.length;
-        setTimeout(() => { p.msgs.push(''); p.target = script(text); p.shown = ''; p.busy = true; }, 700);
+        setTimeout(() => { p.msgs.push(''); p.target = script(text); p.shown = ''; p.busy = true; }, 700 + (window.__slowReplyMs || 0));
         r = { ok: true, baseline };
       } else if (fn === 'smoke') r = { ok: true, signedIn: true, composer: true, sendButton: true, modelPicker: true };
       else r = { ok: true };

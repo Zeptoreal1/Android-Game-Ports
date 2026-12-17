@@ -91,7 +91,7 @@ const DEFAULT_SETTINGS = {
   mode: 'full', model: 'current', effort: '', autoInstant: true, temporaryChats: false, theme: 'dark',
   perm: { read: true, write: 'ask', exec: 'ask', readOnly: false, workers: true, finish: true, phoneSee: 'ask', phoneAct: 'ask', files: 'ask', theme: true, makeTools: true },
   persistent: false, checkinMin: 0, mcp: { on: false, port: 8765 }, customTheme: null, customTools: [],
-  chatsAtOnce: 2, maxRounds: 30, goalRounds: 8,
+  chatsAtOnce: 2, maxRounds: 0, goalRounds: 8,
   push: { local: true, ntfy: false, ntfyServer: 'https://ntfy.sh', ntfyTopic: '', telegram: false, telegramChat: '', includeContent: false },
 };
 let S = load();
@@ -108,6 +108,7 @@ function load() {
   s.setup = s.setup || {};
   // Instant only appears in ChatGPT's picker once the usage limit is reached, so the default is
   // ChatGPT's current model; the app switches to Instant itself when it sees the limit.
+  if (!s.setup.unlimitedRounds) { s.setup.unlimitedRounds = true; s.settings.maxRounds = 0; }
   if (!s.setup.currentDefault) {
     s.setup.currentDefault = true;
     if (s.settings.model === 'instant') s.settings.model = 'current';
@@ -576,7 +577,7 @@ async function runTurn(chat, text, images) {
     if (rt.abort) break;
     const calls = chat.mode === 'full' ? parseTools(reply) : [];
     if (calls.length) {
-      if (++chat.rounds > S.settings.maxRounds) { push(chat, { kind: 'note', text: 'Stopped after ' + S.settings.maxRounds + ' tool rounds (Settings → Limits).' }); break; }
+      if (++chat.rounds > S.settings.maxRounds && S.settings.maxRounds > 0) { push(chat, { kind: 'note', text: 'Stopped after ' + S.settings.maxRounds + ' tool rounds (Settings → Limits).' }); break; }
       const results = [];
       chat.outImages = [];
       for (const call of calls.slice(0, 8)) {
@@ -661,6 +662,7 @@ async function sendAndWait(chat, text, images) {
     sent = await page.send(id, text);
   }
   if (!sent.ok) throw new Error((sent.error || 'Could not send') + (/sign in/.test(sent.error || '') ? '' : ' — open ⋮ → Diagnose ChatGPT page'));
+  chat.slowNote = null;
   let baseline = sent.baseline, sentAt = Date.now(), limitSwitched = false, usersBefore = sent.users | 0, resends = 0;
   let item = null, lastText = '', stable = 0, lastProgress = Date.now(), attempts = 0;
   for (;;) {
@@ -709,14 +711,20 @@ async function sendAndWait(chat, text, images) {
         return st.last;
       }
     } else if (st.busy) lastProgress = Date.now();
-    else if (st.send && st.send.status === 'sent' && !item && Date.now() - sentAt > 45000)
-      throw new Error('Sent, but the app could not read ChatGPT\'s reply after 45 s. Open ⋮ → Diagnose ChatGPT page and send a screenshot of it.');
+    else if (st.send && st.send.status === 'sent' && !item && Date.now() - sentAt > 45000 && !chat.slowNote) {
+      // Thinking models can take minutes before the first reply text: keep waiting (the
+      // recovery below re-reads, then reloads, then gives up) instead of failing here.
+      chat.slowNote = true; push(chat, { kind: 'note', text: 'ChatGPT is taking a while (thinking models can take minutes) — still waiting. Press Stop to cancel.' });
+    }
     if (Date.now() - lastProgress > 75000) {
       chat.recovery = chat.recovery || { since: lastProgress, steps: [] };
       attempts++;
       if (attempts === 1) chat.recovery.steps.push({ t: Date.now(), s: 'Read the ChatGPT page again' });
       else if (attempts === 2) { chat.recovery.steps.push({ t: Date.now(), s: 'Reloaded the ChatGPT page' }); page.load(id, st.url || chat.url || newChatUrl()); }
-      else { chat.recovery.steps.push({ t: Date.now(), s: 'Stopped trying. Open the ChatGPT page to check.' }); chat.recovery.gaveUp = true; touch(chat); throw new Error('No reply from ChatGPT'); }
+      // No time limit: keep waiting, re-reading the page every 75 s and reloading it every
+      // fourth time. Only Stop ends the wait.
+      else if (attempts % 4 === 2) { chat.recovery.steps.push({ t: Date.now(), s: 'Reloaded the ChatGPT page again' }); page.load(id, st.url || chat.url || newChatUrl()); }
+      else if (attempts === 3) chat.recovery.steps.push({ t: Date.now(), s: 'Still waiting — press Stop to cancel' });
       lastProgress = Date.now(); touch(chat);
     }
   }
@@ -1395,7 +1403,7 @@ async function diagnose(c) {
   openSheet('Diagnose', [h('p', { class: 'lead' }, 'Reading the ChatGPT page…')]);
   await sleep(c.pageOpen ? 300 : 3000);
   const r = await page.call(c.pageOpen ? pageOf(c) : id, '__fusion.debug()');
-  const text = JSON.stringify(Object.assign({ session: hasSession(), app: 'v3.6.4' }, r), null, 1);
+  const text = JSON.stringify(Object.assign({ session: hasSession(), app: 'v3.6.5' }, r), null, 1);
   openSheet('Diagnose', [h('p', { class: 'lead' }, 'This shows what the app finds on the ChatGPT page. No messages or account details are included.'),
     h('div', { class: 'cmd-box' }, h('pre', {}, text)),
     h('div', { class: 'ureq-actions', style: 'margin-top:12px' }, h('button', { class: 'btn-pill', onclick: () => { Native.copy(text); toast('Copied'); } }, ic('copy'), 'Copy'),
@@ -1611,7 +1619,7 @@ function settingsSheet() {
     sw('Session finish', 'ChatGPT says when a task is done', () => p.finish, (v) => { p.finish = v; }),
     h('div', { class: 'group-title' }, 'Limits'),
     num('Chats at once', S.settings.chatsAtOnce, (v) => { S.settings.chatsAtOnce = v; }, 1, 3),
-    num('Tool rounds per message', S.settings.maxRounds, (v) => { S.settings.maxRounds = v; }, 1, 100),
+    num('Tool rounds per message (0 = no limit)', S.settings.maxRounds, (v) => { S.settings.maxRounds = v; }, 0, 1000),
     num('Goal rounds', S.settings.goalRounds, (v) => { S.settings.goalRounds = v; }, 1, 50),
     h('div', { class: 'group-title' }, 'ChatGPT'),
     sw('Use Instant when a limit is hit', 'When ChatGPT says you\'ve used up a model, or it isn\'t available, switch to Instant and resend', () => S.settings.autoInstant, (v) => { S.settings.autoInstant = v; }),

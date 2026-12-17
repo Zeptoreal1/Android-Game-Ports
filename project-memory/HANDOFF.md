@@ -108,3 +108,13 @@ Codex reads this file and CI.json at the start of repository work. The scheduled
   - A new Termux sheet covers install, allow-external-apps (Copy and open Termux) and Allow.
   - When Shizuku is connected, Allow uses `pm grant`. "Grant everything with Shizuku" includes it too.
 - **Tested:** the preview flows only (tx.js, tx2.js). Not tested on a device.
+
+## Chat Fusion v3.6.5 (verified facts)
+- **User report:** "Sent, but the app could not read ChatGPT's reply after 45 s" with the "6.2 Sol High" thinking model. The user asked for no limits.
+- **Changes:**
+  - The 45 s failure is replaced by a one-time "still waiting" note.
+  - Recovery no longer gives up. It re-reads every 75 s, reloads at attempts 2, 6, 10 and so on, and only Stop ends the wait.
+  - Tool rounds now default to 0, meaning no limit. A one-time migration (`setup.unlimitedRounds`) applies this to existing installs.
+  - The driver's `busy()` also counts a newest turn that only shows "Thinking…/Reasoning…".
+  - The preview mock has a `window.__slowReplyMs` hook.
+- Tested in the preview: a reply delayed 95 s was read and the task continued; before this change it failed at 45 s. Not tested on a device.

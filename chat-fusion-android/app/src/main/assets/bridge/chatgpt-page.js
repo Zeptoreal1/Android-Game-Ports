@@ -150,7 +150,11 @@
 
   function busy() {
     var s = $(STOP);
-    return !!(s && visible(s));
+    if (s && visible(s)) return true;
+    // Thinking models can show only a "Thinking…" line in the newest turn before any reply text.
+    var turns = $all(TURN), last = turns[turns.length - 1];
+    if (!last || last.querySelector(USER) || last.querySelector('.markdown')) return false;
+    return /^(thinking|reasoning|searching|analy[sz]ing|working)\b/i.test(textOf(last).split('\n')[0].trim());
   }
 
   function setComposer(text) {
