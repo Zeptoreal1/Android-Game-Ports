@@ -28,12 +28,14 @@ window.Fusion = {
     else if (type === 'pageGone') onPageGone(d);
     else if (type === 'signedIn') onSignedIn();
     else if (type === 'overlaySend') onOverlaySend(d);
-    else if (type === 'partialSpeech') { $('#input').value = d.text; autosize(); }
-    else if (type === 'listening') { ui.listening = d.state === 'ready'; updateSend(); }
+    else if (type === 'partialSpeech') { $('#input').value = d.text; autosize(); voiceCard(d.text); }
+    else if (type === 'listening') { if (d.state === 'ready') { ui.listening = true; voiceCard(''); } updateSend(); }
     else if (type === 'spoke') { if (ui.live) liveNext(); }
     else if (type === 'micDenied') toast('Microphone permission is needed for voice');
     else if (type === 'phoneStop') S.chats.filter((c) => c.status === 'running').forEach(stopChat);
     else if (type === 'lowMemory') reapPages(0);
+    else if (type === 'mcpCall') onMcpCall(d);
+    else if (type === 'persistentStopped') { S.settings.persistent = false; save(); }
     else if (type === 'resume') { refreshPhone(); scheduleRender(); }
   },
   back() {
@@ -81,7 +83,8 @@ const CONTEXT_TOKENS = 196000;
 // ================================================================ state
 const DEFAULT_SETTINGS = {
   mode: 'full', model: 'instant', effort: '', autoInstant: true, temporaryChats: false, theme: 'dark',
-  perm: { read: true, write: 'ask', exec: 'ask', readOnly: false, workers: true, finish: true, phoneSee: 'ask', phoneAct: 'ask' },
+  perm: { read: true, write: 'ask', exec: 'ask', readOnly: false, workers: true, finish: true, phoneSee: 'ask', phoneAct: 'ask', files: 'ask', theme: true, makeTools: true },
+  persistent: false, checkinMin: 0, mcp: { on: false, port: 8765 }, customTheme: null, customTools: [],
   chatsAtOnce: 2, maxRounds: 30, goalRounds: 8,
   push: { local: true, ntfy: false, ntfyServer: 'https://ntfy.sh', ntfyTopic: '', telegram: false, telegramChat: '', includeContent: false },
 };
@@ -143,8 +146,17 @@ function toolList(chat) {
     if (p.phoneAct !== 'off') t.push('phone_tap {x, y} or {text} — tap a point (view coordinates, 720 px wide like the screenshot) or the element showing that text',
       'phone_long_press {x, y}', 'phone_swipe {x1, y1, x2, y2, ms?} — swipe/scroll', 'phone_type {text, append?: false, enter?: false} — type into the focused field',
       'phone_key {key: back|home|recents|notifications|quick_settings|enter}', 'phone_open_app {name} — open an app by name or package; "Chat Fusion" returns to this app',
-      'phone_wait {ms} — wait up to 10000 ms for the screen to settle');
+      'phone_wait {ms} — wait up to 10000 ms for the screen to settle',
+      'phone_double_tap {x, y}', 'phone_drag {x1, y1, x2, y2, hold_ms?: 600, ms?: 500} — press, hold, then move (drag and drop, sliders, rearranging)',
+      'phone_sequence {steps: [{tool:"phone_tap",...}, ...], delay_ms?: 300} — run up to 20 phone actions in a row, stopping at the first failure');
+    if (p.phoneSee !== 'off') t.push('phone_find {text, limit?: 10} — find on-screen elements by text, description or id; returns bounds and center',
+      'phone_wait_for {text, gone?: false, timeout_ms?: 8000} — wait until an element with that text appears (or disappears)',
+      'phone_state {} — foreground app, screen size, orientation, battery, network, free storage');
   }
+  if (p.files !== 'off' && sdOn()) t.push('phone_files {action: list|read|write|mkdir|move|search|info|delete, path, content?, to?, name?, text?} — the phone\'s shared storage (/sdcard: Download, Documents, DCIM…). search takes a glob name and/or regex text. delete always asks the user.');
+  if (p.theme) t.push('theme_set {vars: {"--accent": "#b0cbed", ...}, name?, merge?: true} — restyle this app: CSS variables --page --card --ink --soft --line --accent --send --r-md … with solid colours (#hex/rgb) or px radii; no gradients',
+    'theme_get {} — current theme variables', 'theme_reset {} — back to the default look');
+  if (typeof builderToolLines === 'function') t.push(...builderToolLines());
   if (p.finish) t.push('session_finish {summary} — say the task is complete');
   return t;
 }
@@ -194,7 +206,7 @@ function reminder(chat, shots) {
     (shots ? ' A screenshot of my screen is attached.' : '') +
     (phoneOn() ? ' To see my screen, call phone_observe — never say you cannot see it.' : '') + ']';
 }
-function cleanReply(t) { return String(t || '').replace(/```fusion-(tool|result)[\s\S]*?(```|$)/g, '').replace(/\n{3,}/g, '\n\n').trim(); }
+function cleanReply(t) { return stripToolText(String(t || '').replace(/```fusion-(tool|result)[\s\S]*?(```|$)/g, '')); }
 function parseTools(msg) {
   const calls = [];
   const tryAdd = (txt) => {
@@ -204,7 +216,34 @@ function parseTools(msg) {
   };
   for (const c of (msg.code || [])) if (!c.lang || /fusion|tool|json/i.test(c.lang)) tryAdd(c.text);
   if (!calls.length) { const re = /```fusion-tool\s*\n([\s\S]*?)```/g; let m; while ((m = re.exec(msg.text || ''))) tryAdd(m[1]); }
+  // Some ChatGPT layouts render code blocks without <pre>, so the reply arrives as plain text
+  // ("fusion-tool" then the JSON). Pull every top-level {"tool": …} object out of the text.
+  if (!calls.length) for (const span of jsonSpans(msg.text || '')) tryAdd(span.text);
   return calls;
+}
+// Balanced, string-aware scan for top-level JSON objects that contain a "tool" key.
+function jsonSpans(t) {
+  const out = [];
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] !== '{') continue;
+    let depth = 0, inStr = false, esc = false, j = i;
+    for (; j < t.length; j++) {
+      const ch = t[j];
+      if (inStr) { if (esc) esc = false; else if (ch === '\\') esc = true; else if (ch === '"') inStr = false; continue; }
+      if (ch === '"') inStr = true; else if (ch === '{') depth++; else if (ch === '}' && --depth === 0) break;
+    }
+    if (depth !== 0) break;
+    const text = t.slice(i, j + 1);
+    if (/"tool"\s*:/.test(text)) { out.push({ start: i, end: j + 1, text }); i = j; }
+  }
+  return out;
+}
+// Removes tool calls from displayed text, fenced or not.
+function stripToolText(t) {
+  let s = String(t || '');
+  const spans = jsonSpans(s).reverse();
+  for (const sp of spans) { let a = sp.start; const pre = s.slice(Math.max(0, a - 20), a); const m = pre.match(/fusion-tool\s*$/); if (m) a -= m[0].length; s = s.slice(0, a) + s.slice(sp.end); }
+  return s.replace(/```fusion-(tool|result)\s*```/g, '').replace(/\n{3,}/g, '\n\n').trim();
 }
 function clipText(s, n) { s = String(s == null ? '' : s); return s.length > n ? s.slice(0, n) + '\n…[' + (s.length - n) + ' more chars cut]' : s; }
 function inProject(chat, p) {
@@ -249,6 +288,8 @@ async function runTool(chat, call) {
   };
   const deny = (msg) => done({ ok: false, error: msg });
   try {
+    const ex = typeof extraTool === 'function' ? await extraTool(chat, card, call) : undefined;
+    if (ex !== undefined) return done(ex, ex && ex.ms != null ? { meta: ex.ms + ' ms' } : undefined);
     switch (t) {
       case 'read': case 'list': {
         if (!p.read) return deny('Read permission is off');
@@ -313,7 +354,7 @@ async function phoneTool(chat, card, call) {
   const p = S.settings.perm, t = call.tool;
   refreshPhone();
   if (!ui.phone.enabled) return [{ ok: false, error: 'Phone control is off. The user must turn on Chat Fusion in Android Settings → Accessibility.' }];
-  const see = t === 'phone_observe' || t === 'phone_list_apps' || t === 'phone_wait';
+  const see = ['phone_observe', 'phone_list_apps', 'phone_wait', 'phone_find', 'phone_wait_for', 'phone_state'].includes(t);
   const level = see ? p.phoneSee : p.phoneAct;
   if (level === 'off') return [{ ok: false, error: (see ? 'Seeing the screen' : 'Acting on the phone') + ' is turned off in Settings' }];
   const rt = rtOf(chat);
@@ -322,6 +363,10 @@ async function phoneTool(chat, card, call) {
     return [{ ok: false, error: 'The user denied this' }];
   card.state = 'run'; card.status = 'Running'; touch(chat);
   Native.phoneBar('Chat Fusion · ' + what);
+  return phoneExec(chat, call);
+}
+async function phoneExec(chat, call) {
+  const t = call.tool;
   switch (t) {
     case 'phone_observe': {
       const tree = await nativeAsync('phoneObserve', Math.min(600, call.max_nodes | 0 || 250));
@@ -344,6 +389,27 @@ async function phoneTool(chat, card, call) {
     case 'phone_type': return [await nativeAsync('phoneType', String(call.text || ''), !!call.append, !!call.enter)];
     case 'phone_key': return [await nativeAsync('phoneKey', String(call.key || ''))];
     case 'phone_open_app': return [await nativeAsync('phoneOpenApp', String(call.name || call.package || ''))];
+    case 'phone_double_tap': return [await nativeAsync('phoneDoubleTap', +call.x || 0, +call.y || 0)];
+    case 'phone_drag': return [await nativeAsync('phoneDrag', +call.x1 || 0, +call.y1 || 0, +call.x2 || 0, +call.y2 || 0, call.hold_ms | 0 || 600, call.ms | 0 || 500)];
+    case 'phone_find': { const r = await nativeAsync('phoneFind', String(call.text || call.query || ''), call.limit | 0 || 10); return [r, { meta: (r.count || 0) + ' matches' }]; }
+    case 'phone_wait_for': { const r = await nativeAsync('phoneWaitFor', String(call.text || ''), !!call.gone, call.timeout_ms | 0 || 8000); return [r, { meta: r.ms != null ? r.ms + ' ms' : '' }]; }
+    case 'phone_state': { const r = await nativeAsync('phoneState'); return [r, { meta: (r.app || '') + (r.battery ? ' · ' + r.battery.percent + '%' : '') }]; }
+    case 'phone_sequence': {
+      const steps = Array.isArray(call.steps) ? call.steps.slice(0, 20) : [];
+      const out = [], t0 = Date.now();
+      for (let i = 0; i < steps.length; i++) {
+        const st = steps[i] || {};
+        if (!String(st.tool || '').startsWith('phone_') || st.tool === 'phone_sequence') { out.push({ ok: false, error: 'step ' + i + ': only phone_* tools' }); break; }
+        if (rtOf(chat).abort) { out.push({ ok: false, error: 'Stopped' }); break; }
+        Native.phoneBar('Chat Fusion · ' + (i + 1) + '/' + steps.length + ' · ' + describePhone(st));
+        const [r] = await phoneExec(chat, st);
+        out.push(Object.assign({ step: i, tool: st.tool }, r));
+        if (r.ok === false) break;
+        if (i < steps.length - 1) await sleep(Math.max(0, Math.min(3000, call.delay_ms == null ? 300 : call.delay_ms | 0)));
+      }
+      const ok = out.length === steps.length && out.every((r) => r.ok !== false);
+      return [{ ok, ran: out.length, of: steps.length, results: out, ms: Date.now() - t0 }, { meta: out.length + '/' + steps.length + ' steps · ' + (Date.now() - t0) + ' ms' }];
+    }
     default: return [{ ok: false, error: 'Unknown phone tool ' + t }];
   }
 }
@@ -358,6 +424,12 @@ function describePhone(c) {
     case 'phone_type': return 'Type “' + clipText(c.text, 60) + '”' + (c.enter ? ' and press Enter' : '');
     case 'phone_key': return 'Press ' + c.key;
     case 'phone_open_app': return 'Open ' + (c.name || c.package);
+    case 'phone_double_tap': return 'Double-tap at ' + c.x + ', ' + c.y;
+    case 'phone_drag': return 'Drag ' + c.x1 + ',' + c.y1 + ' → ' + c.x2 + ',' + c.y2;
+    case 'phone_find': return 'Find “' + (c.text || c.query) + '” on screen';
+    case 'phone_wait_for': return 'Wait for “' + c.text + '”' + (c.gone ? ' to go away' : '');
+    case 'phone_state': return 'Check phone state';
+    case 'phone_sequence': return (Array.isArray(c.steps) ? c.steps.length : 0) + ' phone actions: ' + (c.steps || []).slice(0, 4).map((x) => describePhone(x || {})).join(', ');
     default: return c.tool;
   }
 }
@@ -512,6 +584,7 @@ async function runTurn(chat, text, images) {
 // Bubble replies, spoken replies and live voice.
 function afterTurn(chat, state) {
   const reply = cleanReply(lastAssistant(chat)) || chat.finished || '';
+  if (state === 'done' && typeof checkinReply === 'function' && checkinReply(chat, reply)) return;
   if (chat.fromBubble) { Native.bubbleReply(reply || 'Done.', state); if (state !== 'done' || !chat.bubbleLive) chat.fromBubble = false; }
   if (state === 'done' && chat.id === S.current && (ui.live || S.settings.speakReplies) && document.visibilityState === 'visible' && reply) {
     Native.speak(reply); // live voice continues on the 'spoke' event
@@ -533,7 +606,7 @@ async function pickOn(chat, m, effort) {
   return pollModel(chat);
 }
 async function pollModel(chat) {
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 30; i++) {
     await sleep(400);
     const st = await page.status(pageOf(chat));
     if (st.modelResult && st.modelResult.status !== 'running') return st.modelResult;
@@ -666,6 +739,8 @@ async function compactAndResume(chat) {
 function stopChat(chat) {
   const rt = rtOf(chat);
   rt.abort = true;
+  if (Native.phoneInterrupt) Native.phoneInterrupt();
+  if (typeof tbRunning !== 'undefined') tbRunning.forEach((x) => x.stop());
   for (const [k, fn] of Object.entries(rt.approvals)) { fn(false); delete rt.approvals[k]; }
   if (chat.mode !== 'zero') page.stop(pageOf(chat));
   const u = lastUser(chat); if (u && !u.ended) u.ended = Date.now();
@@ -718,16 +793,74 @@ function fmtTime(t) { return new Date(t).toLocaleTimeString([], { hour: '2-digit
 function fmtDur(ms) { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? s + 's' : Math.floor(s / 60) + 'm ' + (s % 60) + 's'; }
 function fmtAgo(t) { const s = (Date.now() - t) / 1000; return s < 60 ? Math.round(s) + 's' : s < 3600 ? Math.round(s / 60) + 'm' : Math.round(s / 3600) + 'h'; }
 function richText(text) {
-  // Fenced blocks become code; fusion-tool blocks are hidden (their activity rows show them).
-  // No HTML from the ChatGPT page is ever inserted.
-  const parts = String(text || '').split(/```([\w-]*)\n?([\s\S]*?)(?:```|$)/g);
+  // Fenced blocks become highlighted code; fusion-tool blocks are hidden (activity rows show
+  // them). No HTML from the ChatGPT page is ever inserted: everything is built as text nodes.
+  const parts = String(text || '').split(/```([\w+#.-]*)[ \t]*\n?([\s\S]*?)(?:```|$)/g);
   const out = [];
   for (let i = 0; i < parts.length; i += 3) {
     const plain = parts[i].replace(/\n{3,}/g, '\n\n').replace(/^\n+|\n+$/g, '');
     if (plain.trim()) out.push(h('div', {}, inlineCode(plain)));
-    if (i + 2 < parts.length && parts[i + 2] != null && !/fusion-(tool|result)/.test(parts[i + 1])) out.push(h('pre', {}, parts[i + 2].replace(/\n$/, '')));
+    if (i + 2 < parts.length && parts[i + 2] != null && !/fusion-(tool|result)/.test(parts[i + 1])) out.push(codeBlock(parts[i + 2].replace(/\n$/, ''), parts[i + 1]));
   }
   return out;
+}
+// ---- code blocks: language label, copy, horizontal scroll, lightweight highlighting
+const KW = {
+  js: 'await async break case catch class const continue default delete do else export extends false finally for from function if import in instanceof let new null of return static super switch this throw true try typeof undefined var void while yield',
+  py: 'and as assert async await break class continue def del elif else except False finally for from global if import in is lambda None nonlocal not or pass raise return True try while with yield self',
+  sh: 'if then else elif fi for in do done case esac while until function return export local echo cd ls mkdir rm cp mv cat grep sed awk sudo pkg apt git npm pip python node chmod chown find touch',
+  java: 'abstract boolean break byte case catch char class continue default do double else enum extends final finally float for if implements import instanceof int interface long new null package private protected public return short static super switch this throw throws true false try void while var val fun when object override',
+  c: 'auto break case char const continue default do double else enum extern float for goto if int long register return short signed sizeof static struct switch typedef union unsigned void volatile while include define bool true false nullptr class public private template namespace using',
+  css: 'important',
+  sql: 'select from where insert into values update set delete create table drop alter join left right inner outer on group by order having limit and or not null as distinct',
+};
+const LANG_ALIAS = { javascript: 'js', jsx: 'js', ts: 'js', typescript: 'js', tsx: 'js', mjs: 'js', json: 'json', python: 'py', py: 'py', bash: 'sh', sh: 'sh', shell: 'sh', zsh: 'sh', console: 'sh', terminal: 'sh',
+  java: 'java', kotlin: 'java', kt: 'java', swift: 'java', go: 'c', rust: 'c', rs: 'c', c: 'c', cpp: 'c', 'c++': 'c', cs: 'java', csharp: 'java', css: 'css', scss: 'css', sql: 'sql', html: 'html', xml: 'html', svg: 'html' };
+function detectLang(code, label) {
+  const l = (label || '').toLowerCase();
+  if (LANG_ALIAS[l]) return LANG_ALIAS[l];
+  const t = code.trimStart();
+  if (/^[{[]/.test(t) && /"\s*:/.test(t)) return 'json';
+  if (/^<[a-z!]/i.test(t)) return 'html';
+  if (/^(\$ |#!|sudo |pkg |apt |npm |pip |git |cd |ls |mkdir )/m.test(t)) return 'sh';
+  if (/^\s*(def |import \w+$|from \w+ import|print\()/m.test(t)) return 'py';
+  if (/\b(const|let|function|=>|console\.)\b/.test(t)) return 'js';
+  if (/\b(public|private|fun|val|class)\b/.test(t)) return 'java';
+  if (/^\s*(select|insert|update|create)\b/im.test(t)) return 'sql';
+  return '';
+}
+function highlight(code, lang) {
+  const frag = document.createDocumentFragment();
+  if (!lang || code.length > 60000) { frag.append(code); return frag; }
+  const kw = new Set((KW[lang] || '').split(' '));
+  const com = lang === 'py' || lang === 'sh' ? '#[^\n]*' : lang === 'html' ? '<!--[\\s\\S]*?(?:-->|$)' : lang === 'sql' ? '--[^\n]*' : lang === 'json' ? '(?!)' : '//[^\n]*|/\\*[\\s\\S]*?(?:\\*/|$)';
+  const re = new RegExp('(' + com + ')|("(?:\\\\.|[^"\\\\\n])*"?|\'(?:\\\\.|[^\'\\\\\n])*\'?|`(?:\\\\.|[^`\\\\])*`?)|(\\b\\d[\\d_.xXa-fA-F]*\\b)|(</?[A-Za-z][\\w:-]*|\\b[A-Za-z_$][\\w$]*\\b)', 'g');
+  let last = 0, m;
+  const span = (cls, txt) => { const e = document.createElement('span'); e.className = cls; e.textContent = txt; frag.append(e); };
+  while ((m = re.exec(code))) {
+    if (m.index > last) frag.append(code.slice(last, m.index));
+    if (m[1]) span('tk-c', m[1]);
+    else if (m[2]) span(lang === 'json' && /^\s*:/.test(code.slice(re.lastIndex)) ? 'tk-k' : 'tk-s', m[2]);
+    else if (m[3]) span('tk-n', m[3]);
+    else if (m[4] && (kw.has(m[4]) || (lang === 'html' && m[4][0] === '<'))) span(lang === 'html' ? 'tk-t' : 'tk-w', m[4]);
+    else if (m[4] && /^[A-Z]/.test(m[4]) && lang !== 'sh') span('tk-y', m[4]);
+    else if (m[4] && code[re.lastIndex] === '(') span('tk-f', m[4]);
+    else frag.append(m[0]);
+    last = re.lastIndex;
+  }
+  if (last < code.length) frag.append(code.slice(last));
+  return frag;
+}
+function codeBlock(code, label) {
+  const lang = detectLang(code, label);
+  const name = (label || '').toLowerCase() || { js: 'javascript', py: 'python', sh: 'shell', json: 'json', html: 'html', java: 'code', c: 'code', css: 'css', sql: 'sql' }[lang] || 'text';
+  const pre = h('pre', { class: 'cb-code' + (S.settings.lineNumbers ? ' ln' : '') });
+  const body = h('code', {});
+  if (S.settings.lineNumbers) code.split('\n').forEach((ln, i, a) => { body.append(h('span', { class: 'cb-ln' }, String(i + 1)), highlight(ln, lang), i < a.length - 1 ? '\n' : ''); });
+  else body.append(highlight(code, lang));
+  pre.append(body);
+  const copy = h('button', { class: 'cb-copy', onclick: () => { Native.copy(code); copy.textContent = 'Copied'; setTimeout(() => { copy.textContent = 'Copy'; }, 1400); } }, 'Copy');
+  return h('div', { class: 'cb' + (lang === 'sh' ? ' cb-shell' : '') }, h('div', { class: 'cb-head' }, h('span', { class: 'cb-lang' }, name), copy), pre);
 }
 function inlineCode(s) {
   const frag = document.createDocumentFragment();
@@ -811,17 +944,24 @@ function renderRecovery(c) {
 }
 
 const segCache = new Map();
+const seenKeys = new Set();
 let lastChatRendered = null;
 function renderTimeline(c) {
   const tl = $('#tl'), sc = $('#timeline');
   const atBottom = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 120;
   if (!c || !c.items.length) { segCache.clear(); tl.replaceChildren(emptyState()); lastChatRendered = null; return; }
-  if (lastChatRendered !== c.id) { segCache.clear(); tl.replaceChildren(); lastChatRendered = c.id; }
+  let fresh = false;
+  if (lastChatRendered !== c.id) { segCache.clear(); tl.replaceChildren(); lastChatRendered = c.id; seenKeys.clear(); fresh = true; }
   const segs = segments(c);
   const used = new Set();
   const nodes = segs.map((sg) => {
     let hit = segCache.get(sg.key);
-    if (!hit || hit.sig !== sg.sig) { hit = { sig: sg.sig, el: sg.build() }; segCache.set(sg.key, hit); }
+    if (!hit || hit.sig !== sg.sig) {
+      hit = { sig: sg.sig, el: sg.build() };
+      segCache.set(sg.key, hit);
+      // Animate a row only the first time it appears (streaming rebuilds must not replay it).
+      if (!seenKeys.has(sg.key)) { seenKeys.add(sg.key); if (!fresh) hit.el.classList.add('enter'); }
+    }
     used.add(sg.key);
     return hit.el;
   });
@@ -833,7 +973,8 @@ function renderTimeline(c) {
     while (tl.children.length > i) tl.removeChild(tl.lastChild);
     for (let j = i; j < nodes.length; j++) tl.appendChild(nodes[j]);
   }
-  if (atBottom || c.status === 'running') sc.scrollTop = sc.scrollHeight;
+  if (fresh) sc.scrollTop = sc.scrollHeight;
+  else if (atBottom || c.status === 'running') sc.scrollTo({ top: sc.scrollHeight, behavior: 'smooth' });
 }
 function segments(c) {
   const rt = rtOf(c), out = [], items = c.items;
@@ -932,12 +1073,12 @@ function buildActItem(it) {
     h('button', { class: 'act-row', style: 'width:100%;text-align:left', onclick: () => { open ? ui.openItems.delete(it.id) : ui.openItems.add(it.id); scheduleRender(); } },
       ic(TOOL_ICON[it.tool] || 'activity'), toolTag(it), h('span', { class: 'act-title' }, toolTitle(it)), it.meta ? h('span', { class: 'act-meta' }, it.meta) : null, toolStats(it)),
     h('div', { class: 'detail' }, it.shot ? h('img', { class: 'act-shot', src: it.shot, alt: 'Screenshot sent to ChatGPT' }) : null,
-      it.state === 'err' ? h('div', { class: 'note err', style: 'text-align:left' }, it.status) : null, it.result ? h('pre', {}, it.result) : null));
+      it.state === 'err' ? h('div', { class: 'note err', style: 'text-align:left' }, it.status) : null, h('pre', { class: 'tool-call' }, JSON.stringify(it.args)), it.result ? h('pre', {}, it.result) : null));
 }
 function buildItem(c, it) {
   switch (it.kind) {
     case 'user': return h('div', { class: 'msg user' }, it.images && it.images.length ? h('div', { class: 'msg-images' }, it.images.map((i) => i.thumb ? h('img', { src: i.thumb, alt: i.name || 'Screenshot' }) : h('div', { class: 'composer-file' }, ic('file'), h('span', {}, i.name || 'file')))) : null, it.text.replace(/\n\n\(Sent from the floating bubble[^)]*\)$/, ''));
-    case 'assistant': return h('div', { class: 'msg assistant' }, richText(it.text));
+    case 'assistant': return h('div', { class: 'msg assistant' }, richText(stripToolText(it.text)));
     case 'note': return h('div', { class: 'note' + (it.error ? ' err' : '') }, it.text);
     case 'worker': return buildAgentRow(chatById(it.workerId), it.task, () => openChat(it.workerId));
     case 'zero': return buildZero(c, it);
@@ -1212,7 +1353,7 @@ async function diagnose(c) {
   openSheet('Diagnose', [h('p', { class: 'lead' }, 'Reading the ChatGPT page…')]);
   await sleep(c.pageOpen ? 300 : 3000);
   const r = await page.call(c.pageOpen ? pageOf(c) : id, '__fusion.debug()');
-  const text = JSON.stringify(Object.assign({ session: hasSession(), app: 'v3.4' }, r), null, 1);
+  const text = JSON.stringify(Object.assign({ session: hasSession(), app: 'v3.5' }, r), null, 1);
   openSheet('Diagnose', [h('p', { class: 'lead' }, 'This shows what the app finds on the ChatGPT page. No messages or account details are included.'),
     h('div', { class: 'cmd-box' }, h('pre', {}, text)),
     h('div', { class: 'ureq-actions', style: 'margin-top:12px' }, h('button', { class: 'btn-pill', onclick: () => { Native.copy(text); toast('Copied'); } }, ic('copy'), 'Copy'),
@@ -1411,6 +1552,10 @@ function settingsSheet() {
   openSheet('Settings', [
     h('button', { class: 'menu-item', onclick: signInSheet }, ic('user-circle'), h('span', { class: 't' }, 'ChatGPT account', h('small', {}, S.setup.signedIn ? 'Signed in' : 'Not signed in')), ic('caret-right')),
     h('button', { class: 'menu-item', onclick: phoneSheet }, ic('device-mobile'), h('span', { class: 't' }, 'Phone control', h('small', {}, ui.phone.enabled ? 'On' : 'Off')), ic('caret-right')),
+    h('button', { class: 'menu-item', onclick: toolManager }, ic('wrench'), h('span', { class: 't' }, 'Tool Manager', h('small', {}, tbAll().length + ' custom tools · ' + tbLive().length + ' on')), ic('caret-right')),
+    h('button', { class: 'menu-item', onclick: phoneFilesSheet }, ic('folder-open'), h('span', { class: 't' }, 'Phone files', h('small', {}, sdOn() ? 'All files access on' : 'Off')), ic('caret-right')),
+    h('button', { class: 'menu-item', onclick: persistentSheet }, ic('infinity'), h('span', { class: 't' }, 'Persistent mode', h('small', {}, S.settings.persistent ? 'On' + (S.settings.checkinMin ? ' · check-ins every ' + S.settings.checkinMin + ' min' : '') : 'Off')), ic('caret-right')),
+    h('button', { class: 'menu-item', onclick: mcpSheet }, ic('plugs-connected'), h('span', { class: 't' }, 'MCP server', h('small', {}, J(Native.mcpStatus()).running ? 'Running' : 'Off')), ic('caret-right')),
     h('button', { class: 'menu-item', onclick: notifySheet }, ic('bell'), h('span', { class: 't' }, 'Phone notifications', h('small', {}, 'Android, ntfy, Telegram')), ic('caret-right')),
     h('button', { class: 'menu-item', onclick: setupSheet }, ic('list-checks'), h('span', { class: 't' }, 'Setup'), ic('caret-right')),
     h('div', { class: 'group-title' }, 'Access'),
@@ -1429,6 +1574,8 @@ function settingsSheet() {
     sw('Temporary chats', 'Not saved in ChatGPT history. A temporary chat cannot be reopened after its page closes.', () => S.settings.temporaryChats, (v) => { S.settings.temporaryChats = v; }),
     h('div', { class: 'group-title' }, 'Appearance'),
     seg('Theme', null, S.settings.theme, [['dark', 'Dark'], ['light', 'Light']], (v) => { S.settings.theme = v; render(); }, settingsSheet),
+    sw('Let ChatGPT restyle the app', 'theme_set: colours and corner radii only', () => !!p.theme, (v) => { p.theme = v; }),
+    S.settings.customTheme ? h('button', { class: 'btn-pill', onclick: () => { themeTool({ tool: 'theme_reset' }); settingsSheet(); toast('Theme reset'); } }, ic('arrow-counter-clockwise'), 'Reset theme “' + S.settings.customTheme.name + '”') : null,
     h('div', { class: 'group-title' }, 'About'),
     h('p', { class: 'lead' }, 'Chat Fusion merges Chat On Steroids and Codex ChatGPT Web (both MIT) into one Android app. Independent and unofficial; not affiliated with or endorsed by OpenAI. ChatGPT and Codex are OpenAI trademarks.'),
   ]);
@@ -1490,11 +1637,32 @@ function dockDone(id, res) {
 }
 
 // ================================================================ composer
+// Live transcript card: new words fade in one by one; earlier words never re-render.
+let vcWords = [];
+function voiceCard(text) {
+  let card = $('#voiceCard');
+  if (!card) {
+    card = h('div', { id: 'voiceCard', class: 'voice-card' }, h('div', { class: 'vc-label' }, h('span', { class: 'vc-bars' }, h('i'), h('i'), h('i'), h('i')), h('span', { class: 'vc-state' }, 'Listening')), h('div', { class: 'vc-text' }));
+    $('#app').append(card);
+  }
+  if (text == null) { card.classList.remove('show'); vcWords = []; return; }
+  const box = card.querySelector('.vc-text');
+  const words = text.split(/\s+/).filter(Boolean);
+  let same = 0;
+  while (same < vcWords.length && same < words.length && vcWords[same] === words[same]) same++;
+  while (box.childNodes.length > same) box.removeChild(box.lastChild);
+  for (let i = same; i < words.length; i++) box.append(h('span', { class: 'vc-word' }, (i ? ' ' : '') + words[i]));
+  vcWords = words;
+  card.querySelector('.vc-state').textContent = ui.live ? 'Live voice · listening' : 'Listening';
+  requestAnimationFrame(() => card.classList.add('show'));
+}
 async function voiceInput() {
-  if (ui.listening) { Native.stopListening(); ui.listening = false; updateSend(); return; }
+  if (ui.listening) { Native.stopListening(); ui.listening = false; updateSend(); voiceCard(null); return; }
   ui.listening = true; updateSend();
+  voiceCard('');
   const r = await nativeAsync('listen');
   ui.listening = false; updateSend();
+  setTimeout(() => voiceCard(null), r.ok && r.text ? 500 : 0);
   if (!r.ok) { if (ui.live && r.code !== 7 && r.code !== 6) toast(r.error); if (ui.live) liveNext(); return; }
   if (!r.text) { if (ui.live) liveNext(); return; }
   $('#input').value = r.text; autosize();
@@ -1578,4 +1746,4 @@ const crash = Native.lastCrash ? Native.lastCrash() : '';
 if (crash) openSheet('Chat Fusion closed unexpectedly', [h('p', { class: 'lead' }, 'This is what Android reported last time. Copy it and send it to whoever maintains this build.'),
   h('div', { class: 'err-box' }, clipText(crash, 4000)), h('div', { class: 'ureq-actions', style: 'margin-top:12px' }, h('button', { class: 'btn-pill', onclick: () => { Native.copy(crash); toast('Copied'); } }, ic('copy'), 'Copy report'))]);
 else if (!S.setup.signedIn && !S.chats.length) setTimeout(signInSheet, 300);
-window.FusionApp = { S, ui, render, openChat, newChat, push, touch, modelPopover, modePopover, plusPopover, settingsSheet, setupSheet, agentsSheet, filesSheet, notifySheet, phoneSheet, signInSheet, chatMenu, startTurn, rtOf };
+window.FusionApp = { S, ui, runTool, toolManager: () => toolManager(), mcpSheet: () => mcpSheet(), persistentSheet: () => persistentSheet(), phoneFilesSheet: () => phoneFilesSheet(), toolDetail: (n) => toolDetail(n), render, openChat, newChat, push, touch, modelPopover, modePopover, plusPopover, settingsSheet, setupSheet, agentsSheet, filesSheet, notifySheet, phoneSheet, signInSheet, chatMenu, startTurn, rtOf };

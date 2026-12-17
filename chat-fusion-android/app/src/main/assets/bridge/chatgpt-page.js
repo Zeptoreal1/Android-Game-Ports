@@ -115,10 +115,30 @@
     return chain;
   }
 
+  // Message text with code blocks put back inside ``` fences (innerText drops them).
+  function codeLang(pre) {
+    var c = pre.querySelector('code');
+    var m = String(c ? c.className : '').match(/language-([\w+#-]+)/);
+    if (m) return m[1];
+    var head = pre.querySelector('div');
+    var t = head ? (head.textContent || '').replace(/copy( code)?|edit/ig, '').trim() : '';
+    return /^[\w+#.-]{1,20}$/.test(t) ? t.toLowerCase() : '';
+  }
+  function mdText(el) {
+    if (el.tagName === 'PRE') {
+      var c = el.querySelector('code') || el;
+      return '```' + codeLang(el) + '\n' + (c.textContent || '').replace(/\n$/, '') + '\n```';
+    }
+    if (!el.querySelector('pre')) return el.innerText || el.textContent || '';
+    var parts = [];
+    for (var i = 0; i < el.children.length; i++) { var t = mdText(el.children[i]); if (t.trim()) parts.push(t.replace(/^\n+|\n+$/g, '')); }
+    return parts.join('\n\n');
+  }
+
   function readMessage(el) {
     if (!el) return null;
     var md = el.querySelector('[data-assistant-markdown-root], .markdown') || el;
-    var text = (md.innerText || md.textContent || '').replace(/^\s*ChatGPT said:?\s*/i, '');
+    var text = mdText(md).replace(/^\s*ChatGPT said:?\s*/i, '');
     var code = $all('pre', md).map(function (pre) {
       var c = pre.querySelector('code');
       var cls = c ? String(c.className || '') : '';
@@ -238,9 +258,11 @@
     }, 600);
   }
 
-  function pickModel(model, effort) {
+  function pickModel(model, effort, waited) {
     state.modelResult = { status: 'running', model: model, effort: effort };
     var btn = modelButton();
+    // The picker renders after the composer; wait up to ~6 s for it.
+    if (!btn && (waited || 0) < 20) { setTimeout(function () { pickModel(model, effort, (waited || 0) + 1); }, 300); return; }
     if (!btn) { state.modelResult = { status: 'skipped', reason: 'No model picker on this page' }; return; }
     var want = new RegExp(model.pattern, 'i');
     var firstLine = function (el) { return textOf(el).split('\n')[0].trim(); };

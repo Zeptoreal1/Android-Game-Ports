@@ -102,3 +102,13 @@
 .ph-waveform::before { content: '\e802'; }
 .ph-paperclip::before { content: '\e39a'; }
 .ph-file::before { content: '\e230'; }
+.ph-wrench:before { content: "\e5d4"; }
+.ph-folder-open:before { content: "\e256"; }
+.ph-infinity:before { content: "\e634"; }
+.ph-plugs-connected:before { content: "\eb5a"; }
+.ph-flow-arrow:before { content: "\e6ec"; }
+.ph-code:before { content: "\e1bc"; }
+.ph-key:before { content: "\e2d6"; }
+.ph-floppy-disk:before { content: "\e248"; }
+.ph-seal-check:before { content: "\e606"; }
+.ph-export:before { content: "\eaf0"; }

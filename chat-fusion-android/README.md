@@ -91,3 +91,17 @@ No Gradle download is needed. `build.gradle` is kept for Android Studio. CI:
 
 Browser preview: serve `app/src/main/assets/app/` and open `index.html`. `preview-bridge.js` swaps
 in an in-memory workspace and a scripted stand-in for ChatGPT. Inside the APK it does nothing.
+
+## v3.5: tool builder, MCP server, persistent mode, phone files
+
+- **AI Tool Builder** (`assets/app/tools.js`). ChatGPT can make its own tools with these management tools: `tool_create`, `tool_edit`, `tool_validate`, `tool_test`, `tool_register`, `tool_execute`, `tool_list`, `tool_inspect`, `tool_enable`, `tool_disable`, `tool_delete`, `tool_rollback`, `tool_export`, `tool_import` and `tool_logs`.
+  - **Tool types.** A tool is either a workflow (existing tool calls with `{{param}}` / `{{steps.N.result.x}}` / `{{prev.x}}` templates) or a script (JavaScript run in a blob Web Worker).
+  - **Sandbox.** The worker inherits the page CSP: `connect-src 'none'` blocks network access and `script-src 'self'` blocks `eval`. It cannot reach the native bridge. Its only way out is `call(tool, args)`, which goes through the normal permission settings and approvals. Limits: a 20 s timeout (up to 60 s), 40 calls per run and 20 KB of output.
+  - **Permissions.** Calls are limited to the tools a custom tool declares. `tool_*`, `agents`, `update_plan`, `session_finish` and theme changes can never be granted.
+  - **Lifecycle.** A tool must pass validation and a test of its current version before it can be registered, and the user approves registration. Test runs ask before any step with side effects. Edits keep up to 20 earlier versions for rollback and disable the tool until it is tested again.
+  - **Where tools appear.** Registered tools are listed in the prompt, the reminder and the MCP manifest. Settings → Tool Manager shows source, schema, permissions, versions and logs.
+- **MCP server** (`McpServer.java`). Streamable HTTP with JSON responses at `POST /mcp` on the local network: `initialize`, `ping`, `tools/list`, `tools/call` and batches. It requires a Bearer pairing token, refuses requests that carry an `Origin` header and has no TLS. Tool calls run through the app's executor, and screenshots are returned as image content.
+- **Persistent mode** (`KeepAliveService`). A specialUse foreground service with a Stop action. Optional check-ins ask ChatGPT on a timer whether it has anything useful to say; when it does, the answer is shown in a notification and the bubble, or spoken.
+- **Phone tools:** `phone_double_tap`, `phone_drag`, `phone_find`, `phone_wait_for`, `phone_state` and `phone_sequence`. Stop also cancels any gesture in progress.
+- **Phone files:** `phone_files` on `/sdcard` after the user grants "All files access". `Android/data` and `Android/obb` are refused, deletes always ask, and standard top-level folders can't be deleted.
+- **Themes:** `theme_set`, `theme_get` and `theme_reset`. Only colour and radius CSS variables can be set, with solid colours only (gradients are rejected). Reset is in Settings.

@@ -188,11 +188,228 @@ public class NativeBridge {
         }
         phoneAsync(cb, (p, d) -> d.done(p.openApp(name)));
     }
+    @JavascriptInterface public void phoneDoubleTap(double x, double y, String cb) { phoneAsync(cb, (p, d) -> p.doubleTap(x, y, d)); }
+    @JavascriptInterface public void phoneDrag(double x1, double y1, double x2, double y2, int hold, int move, String cb) { phoneAsync(cb, (p, d) -> p.drag(x1, y1, x2, y2, hold, move, d)); }
+    @JavascriptInterface public void phoneFind(String query, int limit, String cb) { phoneAsync(cb, (p, d) -> d.done(p.findElements(query, limit))); }
+    @JavascriptInterface public void phoneWaitFor(String text, boolean gone, int ms, String cb) { phoneAsync(cb, (p, d) -> p.waitFor(text, gone, ms, d)); }
+    @JavascriptInterface public void phoneState(String cb) { phoneAsync(cb, (p, d) -> d.done(p.state())); }
+    @JavascriptInterface public void phoneInterrupt() { PhoneControlService p = PhoneControlService.instance; if (p != null) p.interrupt(); }
     @JavascriptInterface public void phoneAsk(String question, String cb) { phoneAsync(cb, (p, d) -> p.ask(question, d)); }
     @JavascriptInterface public void phoneBar(String text) { PhoneControlService p = PhoneControlService.instance; if (p != null) p.showBar(text); }
     @JavascriptInterface public void phoneBarHide() { PhoneControlService p = PhoneControlService.instance; if (p != null) p.hideBar(); }
     @JavascriptInterface public void appToFront() { act.runOnMain(act::bringToFront); }
     @JavascriptInterface public void appToBack() { act.runOnMain(() -> act.moveTaskToBack(true)); }
+
+    // ---- persistent mode + MCP server ------------------------------------------------
+
+    @JavascriptInterface public void persistent(boolean on) { KeepAliveService.start(act, on); }
+    @JavascriptInterface public boolean persistentOn() { return KeepAliveService.running; }
+
+    @JavascriptInterface public String mcpStart(int port, String toolsJson) {
+        String token = prefs.getString("mcpToken", "");
+        if (token.isEmpty()) { token = McpServer.newToken(); prefs.edit().putString("mcpToken", token).apply(); }
+        return McpServer.start(act, port <= 0 ? 8765 : port, token, toolsJson);
+    }
+    /** A saved screenshot as base64 JPEG (for MCP image content). */
+    @JavascriptInterface public String shotBase64(String id) {
+        try {
+            if (id == null || !id.matches("shot-\\d+")) throw new IOException("bad screenshot id");
+            File f = new File(new File(act.getCacheDir(), "shots"), id + ".jpg");
+            return android.util.Base64.encodeToString(readBytes(f, 8 * 1024 * 1024), android.util.Base64.NO_WRAP);
+        } catch (Exception e) { return ""; }
+    }
+    @JavascriptInterface public void mcpStop() { McpServer.stop(); }
+    @JavascriptInterface public String mcpStatus() {
+        McpServer m = McpServer.get();
+        return m == null ? "{\"ok\":true,\"running\":false}" : m.status();
+    }
+    @JavascriptInterface public String mcpToken() { return prefs.getString("mcpToken", ""); }
+    @JavascriptInterface public String mcpNewToken() {
+        String t = McpServer.newToken();
+        prefs.edit().putString("mcpToken", t).apply();
+        return t;
+    }
+    @JavascriptInterface public void mcpTools(String json) { McpServer m = McpServer.get(); if (m != null) m.setTools(json); }
+    @JavascriptInterface public void mcpReply(String id, String resultJson) { McpServer m = McpServer.get(); if (m != null) m.finish(id, resultJson); }
+
+    // ---- phone storage (shared storage, opt-in "All files access") ------------------
+
+    private static File sdRoot() { return android.os.Environment.getExternalStorageDirectory(); }
+
+    private static boolean sdAllowed() {
+        return android.os.Build.VERSION.SDK_INT >= 30 && android.os.Environment.isExternalStorageManager();
+    }
+
+    /** Resolves a phone path ("/sdcard/...", "Download/x" or an absolute shared-storage path). */
+    private static File sd(String path) throws IOException {
+        if (!sdAllowed()) throw new IOException("Full file access is off. Turn it on in Chat Fusion → Settings → Phone files.");
+        String p = path == null ? "" : path.trim();
+        if (p.startsWith("/sdcard")) p = p.substring(7);
+        File root = sdRoot().getCanonicalFile();
+        File f = (p.startsWith("/storage/") ? new File(p) : new File(root, p)).getCanonicalFile();
+        if (!f.getPath().equals(root.getPath()) && !f.getPath().startsWith(root.getPath() + File.separator))
+            throw new IOException("Only shared storage (/sdcard) is reachable: " + path);
+        String low = f.getPath().toLowerCase(java.util.Locale.ROOT);
+        if (low.startsWith(new File(root, "Android/data").getPath().toLowerCase(java.util.Locale.ROOT))
+                || low.startsWith(new File(root, "Android/obb").getPath().toLowerCase(java.util.Locale.ROOT)))
+            throw new IOException("Android/data and Android/obb belong to other apps and are refused");
+        return f;
+    }
+
+    private static String sdRel(File f) throws IOException {
+        String root = sdRoot().getCanonicalPath();
+        String c = f.getCanonicalPath();
+        return "/sdcard" + (c.length() > root.length() ? c.substring(root.length()) : "");
+    }
+
+    @JavascriptInterface public String sdStatus() {
+        try {
+            return ok(new JSONObject().put("granted", sdAllowed()).put("supported", android.os.Build.VERSION.SDK_INT >= 30).put("root", "/sdcard"));
+        } catch (Exception e) { return err(e); }
+    }
+
+    @JavascriptInterface public void sdGrant() {
+        act.runOnMain(() -> {
+            try {
+                act.startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        android.net.Uri.parse("package:" + act.getPackageName())));
+            } catch (Exception e) {
+                act.startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+            }
+        });
+    }
+
+    @JavascriptInterface public String sdList(String path) {
+        try {
+            File d = sd(path);
+            if (!d.isDirectory()) throw new IOException("Not a folder: " + path);
+            File[] kids = d.listFiles();
+            JSONArray out = new JSONArray();
+            if (kids != null) {
+                java.util.Arrays.sort(kids, (a, b) -> a.isDirectory() != b.isDirectory() ? (a.isDirectory() ? -1 : 1) : a.getName().compareToIgnoreCase(b.getName()));
+                for (int i = 0; i < kids.length && i < 500; i++) {
+                    File k = kids[i];
+                    out.put(new JSONObject().put("name", k.getName()).put("dir", k.isDirectory()).put("size", k.isDirectory() ? 0 : k.length()).put("modified", k.lastModified()));
+                }
+            }
+            return ok(new JSONObject().put("path", sdRel(d)).put("count", kids == null ? 0 : kids.length).put("entries", out));
+        } catch (Exception e) { return err(e); }
+    }
+
+    @JavascriptInterface public String sdMkdir(String path) {
+        try {
+            File d = sd(path);
+            boolean existed = d.isDirectory();
+            if (!existed && !d.mkdirs()) throw new IOException("Could not create " + path);
+            return ok(new JSONObject().put("path", sdRel(d)).put("created", !existed));
+        } catch (Exception e) { return err(e); }
+    }
+
+    @JavascriptInterface public String sdRead(String path) {
+        try {
+            File f = sd(path);
+            if (f.isDirectory()) return sdList(path);
+            byte[] data = readBytes(f, MAX_READ + 1);
+            return ok(new JSONObject().put("path", sdRel(f)).put("text", new String(data, 0, Math.min(data.length, MAX_READ), StandardCharsets.UTF_8))
+                    .put("truncated", data.length > MAX_READ).put("bytes", f.length()));
+        } catch (Exception e) { return err(e); }
+    }
+
+    @JavascriptInterface public String sdWrite(String path, String text) {
+        try {
+            File f = sd(path);
+            File parent = f.getParentFile();
+            if (parent != null) parent.mkdirs();
+            boolean existed = f.exists();
+            try (OutputStream o = new FileOutputStream(f)) { o.write(text.getBytes(StandardCharsets.UTF_8)); }
+            return ok(new JSONObject().put("path", sdRel(f)).put("created", !existed).put("bytes", f.length()));
+        } catch (Exception e) { return err(e); }
+    }
+
+    @JavascriptInterface public String sdMove(String from, String to) {
+        try {
+            File a = sd(from), b = sd(to);
+            if (!a.exists()) throw new IOException("Not found: " + from);
+            if (b.exists()) throw new IOException("Already exists: " + to);
+            File parent = b.getParentFile();
+            if (parent != null) parent.mkdirs();
+            if (!a.renameTo(b)) throw new IOException("Could not move " + from);
+            return ok(new JSONObject().put("from", sdRel(a)).put("to", sdRel(b)));
+        } catch (Exception e) { return err(e); }
+    }
+
+    /** Counts what a delete would remove, so the user sees it before approving. */
+    @JavascriptInterface public String sdInfo(String path) {
+        try {
+            File f = sd(path);
+            if (!f.exists()) throw new IOException("Not found: " + path);
+            long[] n = new long[2];
+            count(f, n);
+            return ok(new JSONObject().put("path", sdRel(f)).put("dir", f.isDirectory()).put("files", n[0]).put("bytes", n[1]));
+        } catch (Exception e) { return err(e); }
+    }
+
+    private static void count(File f, long[] n) {
+        if (f.isDirectory()) { File[] k = f.listFiles(); if (k != null) for (File x : k) count(x, n); }
+        else { n[0]++; n[1] += f.length(); }
+    }
+
+    @JavascriptInterface public String sdDelete(String path) {
+        try {
+            File f = sd(path);
+            File root = sdRoot().getCanonicalFile();
+            if (f.getPath().equals(root.getPath())) throw new IOException("Refusing to delete the whole of shared storage");
+            for (String top : new String[]{"DCIM", "Download", "Documents", "Pictures", "Music", "Movies", "Android"})
+                if (f.getPath().equals(new File(root, top).getPath())) throw new IOException("Refusing to delete the standard folder " + top);
+            if (!f.exists()) throw new IOException("Not found: " + path);
+            long[] n = new long[2];
+            count(f, n);
+            deleteTree(f);
+            return ok(new JSONObject().put("path", sdRel(f)).put("deletedFiles", n[0]).put("bytes", n[1]));
+        } catch (Exception e) { return err(e); }
+    }
+
+    /** Searches shared storage by file name (glob) and, for small text files, content (regex). */
+    @JavascriptInterface public void sdSearch(String path, String namePattern, String textPattern, String cb) {
+        pool.execute(() -> {
+            try {
+                File root = sd(path == null || path.isEmpty() ? "/sdcard" : path);
+                Pattern name = namePattern == null || namePattern.isEmpty() ? null : globToRegex(namePattern.toLowerCase(java.util.Locale.ROOT));
+                Pattern text = textPattern == null || textPattern.isEmpty() ? null : Pattern.compile(textPattern, Pattern.CASE_INSENSITIVE);
+                JSONArray hits = new JSONArray();
+                List<File> stack = new ArrayList<>();
+                stack.add(root);
+                long seen = 0, until = System.currentTimeMillis() + 20000;
+                while (!stack.isEmpty() && hits.length() < 200 && System.currentTimeMillis() < until) {
+                    File cur = stack.remove(stack.size() - 1);
+                    File[] kids = cur.listFiles();
+                    if (kids == null) continue;
+                    for (File k : kids) {
+                        seen++;
+                        if (k.isDirectory()) {
+                            String n = k.getName();
+                            if (n.startsWith(".") || (cur.equals(sdRoot().getCanonicalFile()) && n.equals("Android"))) continue;
+                            if (name != null && text == null && name.matcher(n.toLowerCase(java.util.Locale.ROOT)).matches())
+                                hits.put(new JSONObject().put("path", sdRel(k)).put("dir", true));
+                            stack.add(k);
+                            continue;
+                        }
+                        if (name != null && !name.matcher(k.getName().toLowerCase(java.util.Locale.ROOT)).matches()) continue;
+                        if (text != null) {
+                            if (k.length() > 1024 * 1024) continue;
+                            String body = new String(readBytes(k, 1024 * 1024), StandardCharsets.UTF_8);
+                            java.util.regex.Matcher m = text.matcher(body);
+                            if (!m.find()) continue;
+                            int a = Math.max(0, m.start() - 60), b = Math.min(body.length(), m.end() + 60);
+                            hits.put(new JSONObject().put("path", sdRel(k)).put("size", k.length()).put("match", body.substring(a, b).replace('\n', ' ')));
+                        } else hits.put(new JSONObject().put("path", sdRel(k)).put("size", k.length()).put("modified", k.lastModified()));
+                        if (hits.length() >= 200) break;
+                    }
+                }
+                act.reply(cb, ok(new JSONObject().put("hits", hits).put("scanned", seen).put("complete", stack.isEmpty())));
+            } catch (Exception e) { act.reply(cb, err(e)); }
+        });
+    }
 
     // ---- files --------------------------------------------------------------------
 

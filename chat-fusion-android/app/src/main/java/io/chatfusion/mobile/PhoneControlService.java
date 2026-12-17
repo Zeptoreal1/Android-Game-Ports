@@ -199,6 +199,125 @@ public class PhoneControlService extends AccessibilityService {
         if (!sent) { if (hadBubble) bubble.setVisible(true); cb.done("{\"ok\":false,\"error\":\"gesture rejected\"}"); }
     }
 
+    void doubleTap(double x, double y, Callback cb) {
+        int sx = toScreen(x), sy = toScreen(y);
+        Path a = new Path(); a.moveTo(sx, sy);
+        Path b = new Path(); b.moveTo(sx, sy);
+        bubble.marker(sx, sy, sx, sy, 200);
+        GestureDescription g = new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(a, 0, 40))
+                .addStroke(new GestureDescription.StrokeDescription(b, 140, 40)).build();
+        run(g, cb);
+    }
+
+    /** Long-press at the start, then move to the end (drag and drop, rearranging icons, sliders). */
+    void drag(double x1, double y1, double x2, double y2, long holdMs, long moveMs, Callback cb) {
+        int ax = toScreen(x1), ay = toScreen(y1), bx = toScreen(x2), by = toScreen(y2);
+        long hold = Math.max(100, Math.min(holdMs, 3000)), move = Math.max(100, Math.min(moveMs, 5000));
+        bubble.marker(ax, ay, bx, by, hold + move);
+        if (Build.VERSION.SDK_INT >= 26) {
+            Path p1 = new Path(); p1.moveTo(ax, ay); p1.lineTo(ax + 1, ay);
+            GestureDescription.StrokeDescription s1 = new GestureDescription.StrokeDescription(p1, 0, hold, true);
+            Path p2 = new Path(); p2.moveTo(ax + 1, ay); p2.lineTo(bx, by);
+            GestureDescription.StrokeDescription s2 = s1.continueStroke(p2, 0, move, false);
+            run(new GestureDescription.Builder().addStroke(s1).build(), json -> {
+                if (!json.contains("\"ok\":true")) { cb.done(json); return; }
+                run(new GestureDescription.Builder().addStroke(s2).build(), cb);
+            });
+        } else {
+            Path p = new Path(); p.moveTo(ax, ay); p.lineTo(bx, by);
+            run(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, hold + move)).build(), cb);
+        }
+    }
+
+    /** Cancels any gesture in flight by dispatching a 1 ms touch off to the side. */
+    void interrupt() {
+        Path p = new Path(); p.moveTo(1, 1);
+        dispatchGesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 1)).build(), null, main);
+    }
+
+    private void run(GestureDescription g, Callback cb) {
+        final boolean hadBubble = bubble.isShown();
+        if (hadBubble) bubble.setVisible(false);
+        boolean sent = dispatchGesture(g, new GestureResultCallback() {
+            @Override public void onCompleted(GestureDescription d) { if (hadBubble) bubble.setVisible(true); cb.done("{\"ok\":true}"); }
+            @Override public void onCancelled(GestureDescription d) { if (hadBubble) bubble.setVisible(true); cb.done("{\"ok\":false,\"error\":\"gesture cancelled\"}"); }
+        }, main);
+        if (!sent) { if (hadBubble) bubble.setVisible(true); cb.done("{\"ok\":false,\"error\":\"gesture rejected\"}"); }
+    }
+
+    /** Finds on-screen elements whose text, description or view id contains the query. */
+    String findElements(String query, int limit) {
+        try {
+            String w = query == null ? "" : query.toLowerCase(Locale.ROOT);
+            JSONArray out = new JSONArray();
+            float s = scale();
+            for (AccessibilityWindowInfo win : getWindows()) collect(win.getRoot(), w, out, s, Math.max(1, Math.min(limit, 50)));
+            return new JSONObject().put("ok", true).put("query", query).put("count", out.length()).put("matches", out).toString();
+        } catch (Exception e) { return err(e); }
+    }
+
+    private void collect(AccessibilityNodeInfo n, String w, JSONArray out, float s, int max) throws Exception {
+        if (n == null || out.length() >= max || !n.isVisibleToUser()) return;
+        String l = label(n), id = n.getViewIdResourceName();
+        if ((!l.isEmpty() && l.toLowerCase(Locale.ROOT).contains(w)) || (id != null && id.toLowerCase(Locale.ROOT).contains(w))) {
+            Rect b = new Rect();
+            n.getBoundsInScreen(b);
+            AccessibilityNodeInfo c = n;
+            while (c != null && !c.isClickable()) c = c.getParent();
+            JSONObject o = new JSONObject().put("text", clip(l, 160))
+                    .put("b", new JSONArray().put(Math.round(b.left * s)).put(Math.round(b.top * s)).put(Math.round(b.right * s)).put(Math.round(b.bottom * s)))
+                    .put("center", new JSONArray().put(Math.round(b.centerX() * s)).put(Math.round(b.centerY() * s)))
+                    .put("clickable", c != null);
+            if (id != null) o.put("id", id.substring(id.indexOf('/') + 1));
+            if (n.isEditable()) o.put("edit", true);
+            out.put(o);
+        }
+        for (int i = 0; i < n.getChildCount(); i++) collect(n.getChild(i), w, out, s, max);
+    }
+
+    /** Polls the accessibility tree until an element matching the text appears (or disappears). */
+    void waitFor(String text, boolean gone, long timeoutMs, Callback cb) {
+        final long end = System.currentTimeMillis() + Math.max(200, Math.min(timeoutMs, 30000));
+        final String w = text.toLowerCase(Locale.ROOT);
+        final long start = System.currentTimeMillis();
+        Runnable[] tick = new Runnable[1];
+        tick[0] = () -> {
+            boolean present = false;
+            try { for (AccessibilityWindowInfo win : getWindows()) if (find(win.getRoot(), w) != null) { present = true; break; } } catch (Exception ignored) { }
+            if (present != gone) { cb.done("{\"ok\":true,\"ms\":" + (System.currentTimeMillis() - start) + "}"); return; }
+            if (System.currentTimeMillis() > end) { cb.done("{\"ok\":false,\"error\":\"Timed out waiting for " + (gone ? "it to disappear" : "it to appear") + "\"}"); return; }
+            main.postDelayed(tick[0], 250);
+        };
+        main.post(tick[0]);
+    }
+
+    /** Device facts: foreground app, screen, orientation, battery, network, storage. */
+    String state() {
+        try {
+            DisplayMetrics m = metrics();
+            float s = scale();
+            JSONObject o = new JSONObject().put("ok", true).put("app", foregroundPackage)
+                    .put("screen", new JSONObject().put("width", m.widthPixels).put("height", m.heightPixels).put("dpi", m.densityDpi))
+                    .put("view", new JSONObject().put("width", VIEW_WIDTH).put("height", Math.round(m.heightPixels * s)))
+                    .put("orientation", m.widthPixels > m.heightPixels ? "landscape" : "portrait")
+                    .put("android", Build.VERSION.RELEASE).put("sdk", Build.VERSION.SDK_INT).put("model", Build.MANUFACTURER + " " + Build.MODEL);
+            android.os.BatteryManager bm = (android.os.BatteryManager) getSystemService(BATTERY_SERVICE);
+            if (bm != null) o.put("battery", new JSONObject().put("percent", bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)).put("charging", bm.isCharging()));
+            try {
+                android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+                android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(cm.getActiveNetwork());
+                String net = nc == null ? "offline" : nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ? "wifi"
+                        : nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) ? "cellular" : "other";
+                o.put("network", net);
+            } catch (Exception ignored) { o.put("network", "unknown"); }
+            android.os.StatFs fs = new android.os.StatFs(android.os.Environment.getDataDirectory().getPath());
+            o.put("storage", new JSONObject().put("freeGB", Math.round(fs.getAvailableBytes() / 1e8) / 10.0).put("totalGB", Math.round(fs.getTotalBytes() / 1e8) / 10.0));
+            o.put("time", System.currentTimeMillis());
+            return o.toString();
+        } catch (Exception e) { return err(e); }
+    }
+
     String clickText(String want) {
         try {
             String w = want.toLowerCase(Locale.ROOT);

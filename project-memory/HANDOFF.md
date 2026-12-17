@@ -58,3 +58,11 @@ Checked against live chatgpt.com (logged out, phone viewport, 2026-12-17): the m
 ## Keeping this accurate
 
 Codex reads this file and CI.json at the start of repository work. The scheduled Codex refresh updates [CI.json](CI.json) when job status changes. The GitHub workflow keeps [RECENT-CI.json](RECENT-CI.json), a bounded timeline of the last eight runs. Neither copies raw logs or chat history. This handoff gets edited only for a meaningful verified project decision, with a run or commit link where possible. No personal information, secrets, raw logs, or chat history belong here.
+
+## Chat Fusion v3.5 (verified facts)
+- **New code:**
+  - `assets/app/tools.js`: tool builder, themes, phone files, check-ins and the MCP bridge. It loads after app.js and shares globals with it. Watch for global name clashes: `filesSheet` already existed and the new sheet was renamed to `phoneFilesSheet`.
+  - `McpServer.java` and `KeepAliveService.java`.
+- **Sandbox (tested in Chromium on a file:// page with the app CSP):** blob workers run with `worker-src blob:`. Inside them fetch and eval are blocked and FusionNative is undefined.
+- **MCP server (tested on a desktop JVM with a stubbed MainActivity):** without the token it returns 401, with an Origin header 403, and initialize, tools/list, tools/call and unknown methods work (unknown gives -32601). Not run on a device.
+- **Not verified on a real device:** gestures (drag via continueStroke), MANAGE_EXTERNAL_STORAGE flow, foreground service on Android 14+.

@@ -8,6 +8,7 @@
   const kv = {};
   const fs = { 'projects/scratch/README.md': '# Scratch\nA place to try things.\n' };
   const ok = (o) => JSON.stringify(Object.assign({ ok: true }, o));
+  const later = (cb, o) => setTimeout(() => window.Fusion.reply(cb, JSON.stringify(o)), 120);
   const reply = (cb, obj) => setTimeout(() => window.Fusion.reply(cb, typeof obj === 'string' ? obj : JSON.stringify(obj)), 60);
   const sim = {}; // per page id
 
@@ -141,5 +142,18 @@
     pickFiles: (cb) => phoneReply(cb, { files: [{ ok: true, id: 'file-1-0', name: 'budget-2026.pdf', type: 'application/pdf' }] }),
     listen: (cb) => phoneReply(cb, { text: 'What is on my screen right now?' }), stopListening() {}, speak() {}, stopSpeaking() {},
     bubble() {}, bubbleReply() {}, appToFront() {}, appToBack() {},
+    phoneDoubleTap: (x, y, cb) => later(cb, { ok: true }), phoneDrag: (a, b, c, d, e, f, cb) => later(cb, { ok: true }),
+    phoneFind: (q, l, cb) => later(cb, { ok: true, query: q, count: 1, matches: [{ text: q, b: [40, 300, 680, 360], center: [360, 330], clickable: true }] }),
+    phoneWaitFor: (t, g, ms, cb) => later(cb, { ok: true, ms: 420 }), phoneInterrupt() {},
+    phoneState: (cb) => later(cb, { ok: true, app: 'com.android.chrome', screen: { width: 1080, height: 2400, dpi: 420 }, orientation: 'portrait', battery: { percent: 81, charging: false }, network: 'wifi', storage: { freeGB: 41.2, totalGB: 128 } }),
+    persistent(on) { window.__persist = on; }, persistentOn: () => !!window.__persist,
+    mcpStart: (port) => { window.__mcp = true; return JSON.stringify({ ok: true, running: true, port, urls: ['http://192.168.1.42:' + port + '/mcp', 'http://127.0.0.1:' + port + '/mcp'], calls: 0 }); },
+    mcpStop() { window.__mcp = false; }, mcpStatus: () => JSON.stringify(window.__mcp ? { ok: true, running: true, port: 8765, urls: ['http://192.168.1.42:8765/mcp'], calls: 3 } : { ok: true, running: false }),
+    mcpToken: () => '3f9c0a5be1d24c7aa18e44f0b2c6d9e1a7f3', mcpNewToken: () => 'new-token', mcpTools() {}, mcpReply(id, r) { (window.__mcpReplies = window.__mcpReplies || []).push([id, r]); }, shotBase64: () => '',
+    sdStatus: () => JSON.stringify({ ok: true, granted: !!window.__sd, supported: true, root: '/sdcard' }), sdGrant() { window.__sd = true; },
+    sdList: (p) => ok({ path: p, count: 3, entries: [{ name: 'Download', dir: true }, { name: 'Documents', dir: true }, { name: 'notes.txt', dir: false, size: 120 }] }),
+    sdMkdir: (p) => ok({ path: p, created: true }), sdRead: (p) => ok({ path: p, text: 'hello', bytes: 5 }), sdWrite: (p, t) => ok({ path: p, created: true, bytes: t.length }),
+    sdMove: (a, b) => ok({ from: a, to: b }), sdInfo: (p) => ok({ path: p, dir: true, files: 4, bytes: 52000 }), sdDelete: (p) => ok({ path: p, deletedFiles: 4, bytes: 52000 }),
+    sdSearch: (p, n, t, cb) => later(cb, { ok: true, hits: [{ path: '/sdcard/Download/budget-2026.pdf', size: 88000 }], scanned: 1204, complete: true }),
   };
 })();

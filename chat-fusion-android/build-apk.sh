@@ -11,7 +11,7 @@ OUT=build; rm -rf "$OUT"; mkdir -p "$OUT/res" "$OUT/classes" "$OUT/dex"
 M=app/src/main
 "$BT/aapt2" compile --dir "$M/res" -o "$OUT/res/res.zip"
 "$BT/aapt2" link -o "$OUT/base.apk" -I "$JAR" --manifest "$M/AndroidManifest.xml" \
-  --min-sdk-version 26 --target-sdk-version 35 --version-code 1 --version-name 0.1.0 \
+  --min-sdk-version 26 --target-sdk-version 35 --version-code 35 --version-name 3.5.0 \
   --rename-manifest-package io.chatfusion.mobile -A "$M/assets" --java "$OUT/gen" "$OUT/res/res.zip"
 javac -source 17 -target 17 -encoding UTF-8 -nowarn -cp "$JAR" -d "$OUT/classes" \
   $(find "$M/java" "$OUT/gen" -name '*.java')
