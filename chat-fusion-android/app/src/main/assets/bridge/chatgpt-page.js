@@ -307,7 +307,7 @@
         var r2 = findRow();
         if (r2) { finish(r2, 'inside ' + label); return; }
         var now = menuItems();
-        if (wantsInstant) {
+        if (wantsInstant && !model.noFast) {
           var fast = now.filter(function (i) { return FAST.test(firstLine(i)) && before.indexOf(firstLine(i)) < 0; })[0];
           if (fast) { var fl = firstLine(fast); press(fast); state.modelResult = { status: 'selected', model: model.label, via: 'fastest effort "' + fl + '" in ' + label }; return; }
         }

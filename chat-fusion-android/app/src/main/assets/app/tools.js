@@ -379,36 +379,222 @@ async function tbRunRegistered(chat, card, x, args) {
 }
 
 // ---- themes
+// The AI gives one or two seed colours; the engine builds a complete, consistent palette for BOTH
+// dark and light mode from them (surfaces, text, lines, accent tints, send button), checks
+// contrast, and writes it as a <style> rule per mode so switching modes never mixes palettes.
 const THEME_VARS = ['--page', '--card', '--popover', '--ink', '--soft', '--faint', '--line', '--hover', '--sunk', '--track', '--edge', '--raise', '--accent', '--accent-wash', '--accent-edge',
   '--green', '--green-wash', '--red', '--red-wash', '--warn-ink', '--warn-wash', '--warn-line', '--send', '--send-ink', '--knob-off', '--knob-on', '--sidebar',
-  '--r-xs', '--r-sm', '--r-md', '--r-lg', '--r-xl'];
-const THEME_VALUE = /^(#[0-9a-f]{3,8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*(,\s*(0|1|0?\.\d+)\s*)?\)|\d{1,2}px)$/i;
-function applyTheme() {
+  '--r-xs', '--r-sm', '--r-md', '--r-lg', '--r-xl', '--bubble', '--bubble-ink', '--heading', '--link'];
+const THEME_VALUE = /^(#[0-9a-f]{3}|#[0-9a-f]{6}|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)|\d{1,2}px)$/i;
+const C = {
+  parse(v) {
+    v = String(v).trim();
+    let m = v.match(/^#([0-9a-f]{3})$/i); if (m) return m[1].split('').map((x) => parseInt(x + x, 16));
+    m = v.match(/^#([0-9a-f]{6})$/i); if (m) return [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16));
+    m = v.match(/^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/i); if (m) return [m[1], m[2], m[3]].map((x) => Math.min(255, +x));
+    return null;
+  },
+  hex(c) { return '#' + c.map((x) => Math.round(Math.max(0, Math.min(255, x))).toString(16).padStart(2, '0')).join('').toUpperCase(); },
+  hsl(c) {
+    const [r, g, b] = c.map((x) => x / 255), mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2;
+    if (mx === mn) return [0, 0, l * 100];
+    const d = mx - mn, s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+    const h = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return [h * 60, s * 100, l * 100];
+  },
+  rgb(h, s, l) {
+    s /= 100; l /= 100;
+    const k = (n) => (n + h / 30) % 12, a = s * Math.min(l, 1 - l);
+    return [0, 8, 4].map((n) => 255 * (l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1))));
+  },
+  mix(a, b, t) { return a.map((x, i) => x + (b[i] - x) * t); },
+  lum(c) { const f = (x) => { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); },
+  contrast(a, b) { const x = C.lum(a), y = C.lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); },
+};
+function makePalette(mode, accentHex, pageHex, style) {
+  style = style || {};
+  const ac = C.parse(accentHex), [h, s0] = C.hsl(ac), sat = Math.min(s0, 90);
+  const textSat = style.text === 'neutral' ? 3 : style.text === 'tinted' || style.text === 'accent' ? 30 : 12;
+  const tone = (l, sCap) => C.rgb(h, Math.min(sat, sCap), l);
+  const v = {};
+  let page = pageHex ? C.parse(pageHex) : null;
+  if (mode === 'dark') {
+    const pl = page ? C.hsl(page)[2] : 9;
+    page = page || tone(9, 22);
+    const up = (d, sc) => C.rgb(h, Math.min(sat, sc == null ? 16 : sc), Math.min(40, pl + d));
+    Object.assign(v, { '--page': page, '--sidebar': up(-1.5), '--sunk': up(2.5), '--card': up(6), '--raise': up(7), '--popover': up(8), '--hover': up(10), '--line': up(11, 10), '--edge': up(13, 10), '--track': up(17, 10),
+      '--ink': tone(94, textSat), '--soft': tone(76, textSat * 0.85), '--faint': tone(60, textSat * 0.7) });
+    // Accent: a light tone of the hue that stays readable on the page.
+    let acc = ac, L = C.hsl(ac)[2];
+    while (C.contrast(acc, page) < 6 && L < 92) { L += 3; acc = C.rgb(h, Math.max(35, Math.min(s0, 75)), L); }
+    Object.assign(v, { '--accent': acc, '--accent-wash': C.mix(page, acc, 0.16), '--accent-edge': C.mix(page, acc, 0.38), '--send': acc, '--send-ink': [12, 12, 14],
+      '--knob-off': C.mix(page, tone(94, 12), 0.45), '--knob-on': [12, 12, 14] });
+  } else {
+    page = page || tone(97, 20);
+    Object.assign(v, { '--page': page, '--card': [255, 255, 255], '--popover': [255, 255, 255], '--raise': [255, 255, 255], '--sidebar': tone(95, 18), '--sunk': tone(96.5, 18), '--hover': tone(94, 18),
+      '--line': tone(89, 12), '--edge': tone(86, 12), '--track': tone(83, 12), '--ink': tone(7, textSat + 6), '--soft': tone(34, textSat * 0.7), '--faint': tone(44, textSat * 0.5) });
+    let acc = ac, L = C.hsl(ac)[2];
+    while (C.contrast(acc, [255, 255, 255]) < 4.5 && L > 15) { L -= 3; acc = C.rgb(h, Math.max(35, Math.min(s0, 80)), L); }
+    Object.assign(v, { '--accent': acc, '--accent-wash': C.mix([255, 255, 255], acc, 0.09), '--accent-edge': C.mix([255, 255, 255], acc, 0.28), '--send': tone(7, 18), '--send-ink': [255, 255, 255],
+      '--knob-off': [255, 255, 255], '--knob-on': [255, 255, 255] });
+  }
+  // Foreground extras: user bubble, headings and links follow the accent when asked.
+  const acc = v['--accent'];
+  v['--link'] = acc;
+  v['--heading'] = style.text === 'accent' ? acc : v['--ink'];
+  if (style.bubble === 'solid') { v['--bubble'] = mode === 'dark' ? acc : C.mix(acc, [0, 0, 0], 0); v['--bubble-ink'] = C.contrast(acc, [12, 12, 14]) >= 4.5 ? [12, 12, 14] : [255, 255, 255]; }
+  else if (style.bubble === 'accent') { v['--bubble'] = C.mix(v['--page'], acc, mode === 'dark' ? 0.26 : 0.14); v['--bubble-ink'] = v['--ink']; }
+  else { v['--bubble'] = v['--card']; v['--bubble-ink'] = v['--ink']; }
+  if (style.text === 'accent' && C.contrast(acc, v['--page']) < 4.5) v['--heading'] = v['--ink'];
+  for (const k of Object.keys(v)) v[k] = C.hex(v[k]);
+  return v;
+}
+function checkPalette(v) {
+  const g = (k) => C.parse(v[k]), errs = [];
+  const need = [['--bubble-ink', '--bubble', 4.5], ['--heading', '--page', 4.5], ['--link', '--page', 3], ['--ink', '--page', 7], ['--ink', '--card', 7], ['--soft', '--card', 4.5], ['--faint', '--card', 3], ['--send-ink', '--send', 4.5], ['--accent', '--page', 3], ['--ink', '--popover', 7]];
+  for (const [a, b, min] of need) { const r = C.contrast(g(a), g(b)); if (r < min) errs.push(a + ' on ' + b + ' has contrast ' + r.toFixed(1) + ' (needs ' + min + ')'); }
+  return errs;
+}
+function buildTheme(spec) {
+  const accent = spec.accent, page = spec.page;
+  const pageDark = page ? C.lum(C.parse(page)) < 0.18 : null;
+  const out = {};
+  for (const mode of ['dark', 'light']) {
+    const usePage = page && (mode === 'dark') === pageDark ? page : null;
+    const v = makePalette(mode, accent, usePage, spec.style);
+    for (const [k, val] of Object.entries((spec.overrides || {})[mode] || {})) v[k] = val;
+    out[mode] = v;
+  }
+  return out;
+}
+function applyTheme(animate) {
   const r = document.documentElement;
-  for (const v of THEME_VARS) r.style.removeProperty(v);
-  const t = S.settings.customTheme;
-  if (t && t.vars) for (const [k, v] of Object.entries(t.vars)) if (THEME_VARS.includes(k) && THEME_VALUE.test(v)) r.style.setProperty(k, v);
+  for (const v of THEME_VARS) r.style.removeProperty(v); // older builds wrote inline styles
+  let t = S.settings.customTheme;
+  if (t && t.vars && !t.modes) { // migrate a v3.5/3.6 theme
+    t = S.settings.customTheme = { name: t.name, spec: { accent: t.vars['--accent'] || '#B0CBED', page: t.vars['--page'] }, t: t.t };
+  }
+  if (t && t.spec && !t.modes) t.modes = buildTheme(t.spec);
+  let el = document.getElementById('ai-theme');
+  if (!el) { el = document.createElement('style'); el.id = 'ai-theme'; document.head.append(el); }
+  if (animate) { r.classList.add('theme-anim'); clearTimeout(applyTheme.t); applyTheme.t = setTimeout(() => r.classList.remove('theme-anim'), 500); }
+  particlesRun(t && t.particles, t && t.modes ? t.modes[S.settings.theme] : null);
+  el.textContent = !t || !t.modes ? '' : ['dark', 'light'].map((m) => ":root[data-theme='" + m + "'] {" +
+    Object.entries(t.modes[m]).filter(([k, v]) => THEME_VARS.includes(k) && THEME_VALUE.test(v)).map(([k, v]) => k + ':' + v).join(';') + '}').join('\n');
 }
 function themeTool(call) {
+  const cur = S.settings.customTheme;
   if (call.tool === 'theme_get') {
     const cs = getComputedStyle(document.documentElement);
-    return { ok: true, name: S.settings.customTheme ? S.settings.customTheme.name : 'default', base: S.settings.theme,
-      vars: Object.fromEntries(THEME_VARS.map((v) => [v, cs.getPropertyValue(v).trim()])), allowed: 'solid colours (#hex or rgb/rgba) and radii in px; no gradients, images or glow' };
+    return { ok: true, name: cur ? cur.name : 'default', mode: S.settings.theme, seeds: cur ? cur.spec : null,
+      vars: Object.fromEntries(THEME_VARS.map((v) => [v, cs.getPropertyValue(v).trim()])),
+      style: cur ? cur.spec.style : {}, particles: cur ? cur.particles : null,
+      how: 'theme_set {accent:"#hex", page?:"#hex", text?: neutral|soft|tinted|accent, bubble?: card|accent|solid, particles?: {type, amount, speed} | "none", name?} builds the whole palette for dark and light mode. Optional vars:{…} fine-tunes the current mode and must keep contrast.' };
   }
-  if (call.tool === 'theme_reset') { S.settings.customTheme = null; save(); applyTheme(); return { ok: true, theme: 'default' }; }
-  const vars = call.vars || {}, bad = [], good = {};
+  if (call.tool === 'theme_reset') {
+    S.settings.previousTheme = cur || null; S.settings.customTheme = null; save(); applyTheme(true);
+    return { ok: true, theme: 'default' };
+  }
+  const vars = call.vars || {};
+  const accent = call.accent || vars['--accent'] || (cur && cur.spec.accent) || (S.settings.theme === 'dark' ? '#B0CBED' : '#486F9D');
+  const page = call.page || vars['--page'] || (call.accent && !call.page ? null : cur && cur.spec.page) || null;
+  const errors = [];
+  if (!C.parse(accent)) errors.push('accent must be a solid colour: #RGB, #RRGGBB or rgb(r,g,b)');
+  if (page && !C.parse(page)) errors.push('page must be a solid colour');
+  if (/gradient|url\(|glow|shadow/i.test(JSON.stringify(call))) errors.push('only solid colours: no gradients, images, glow or shadows');
+  const fine = {};
   for (const [k, v] of Object.entries(vars)) {
-    const val = String(v).trim();
-    if (!THEME_VARS.includes(k)) bad.push(k + ': not a theme variable');
-    else if (!THEME_VALUE.test(val)) bad.push(k + ': "' + val + '" is not a solid colour or px radius');
-    else good[k] = val;
+    if (k === '--accent' || k === '--page') continue;
+    if (!THEME_VARS.includes(k)) errors.push(k + ' is not a theme variable');
+    else if (!THEME_VALUE.test(String(v).trim())) errors.push(k + ': "' + v + '" is not a solid colour or px radius');
+    else fine[k] = /px$/.test(v) ? String(v).trim() : C.hex(C.parse(v));
   }
-  if (!Object.keys(good).length) return { ok: false, error: 'Nothing applied', rejected: bad };
-  const prev = S.settings.customTheme;
-  S.settings.customTheme = { name: String(call.name || 'Custom'), vars: Object.assign({}, call.merge === false ? {} : (prev && prev.vars) || {}, good), t: Date.now() };
-  S.settings.previousTheme = prev || null;
-  save(); applyTheme();
-  return { ok: true, applied: good, rejected: bad, note: 'Undo with theme_reset, or Settings → Appearance → Reset theme.' };
+  if (errors.length) return { ok: false, error: 'Nothing changed', problems: errors };
+  const style = Object.assign({}, (cur && cur.spec.style) || {});
+  if (call.text) { if (!['neutral', 'soft', 'tinted', 'accent'].includes(call.text)) return { ok: false, error: 'text must be neutral, soft, tinted or accent' }; style.text = call.text; }
+  if (call.bubble) { if (!['card', 'accent', 'solid'].includes(call.bubble)) return { ok: false, error: 'bubble must be card, accent or solid' }; style.bubble = call.bubble; }
+  let particles = cur && cur.particles || null;
+  if (call.particles !== undefined) {
+    const pc = typeof call.particles === 'string' ? { type: call.particles } : (call.particles || { type: 'none' });
+    if (!PARTICLE_TYPES.includes(pc.type)) return { ok: false, error: 'particles.type must be one of ' + PARTICLE_TYPES.join(', ') };
+    particles = pc.type === 'none' ? null : { type: pc.type, amount: ['low', 'medium', 'high'].includes(pc.amount) ? pc.amount : 'medium', speed: ['slow', 'normal', 'fast'].includes(pc.speed) ? pc.speed : 'normal' };
+  }
+  const spec = { style, accent: C.hex(C.parse(accent)), page: page ? C.hex(C.parse(page)) : null,
+    overrides: Object.keys(fine).length ? { [S.settings.theme]: fine } : (cur && cur.spec.overrides) || undefined };
+  const modes = buildTheme(spec);
+  const problems = ['dark', 'light'].flatMap((m) => checkPalette(modes[m]).map((e) => m + ': ' + e));
+  if (problems.length) return { ok: false, error: 'Nothing changed: the result would be hard to read', problems };
+  S.settings.previousTheme = cur || null;
+  S.settings.customTheme = { name: String(call.name || (cur && cur.name) || 'Custom').slice(0, 40), spec, modes, particles, t: Date.now() };
+  save(); applyTheme(true);
+  toast('Theme “' + S.settings.customTheme.name + '” applied', { label: 'Undo', fn: () => { S.settings.customTheme = S.settings.previousTheme || null; save(); applyTheme(true); } });
+  return { ok: true, name: S.settings.customTheme.name, mode: S.settings.theme, palette: modes[S.settings.theme], note: 'Both dark and light mode were updated. The user can undo from the toast or Settings → Appearance.' };
+}
+
+// ---- Settings → Appearance rows (the same engine the AI uses)
+function appearanceRows(rerender) {
+  const cur = S.settings.customTheme, st = (cur && cur.spec.style) || {};
+  const set = (o) => { const r = themeTool(Object.assign({ tool: 'theme_set' }, o)); if (!r.ok) toast(r.error + (r.problems ? ': ' + r.problems[0] : '')); rerender(); };
+  const accent = cur ? cur.spec.accent : '#B0CBED';
+  return [
+    h('div', { class: 'setting' }, h('span', { class: 't' }, 'Accent colour', h('small', {}, 'Builds matching text, cards, bubbles and buttons')),
+      h('input', { type: 'color', class: 'color-pick', value: /^#[0-9A-F]{6}$/i.test(accent) ? accent : '#B0CBED', onchange: (e) => set({ accent: e.target.value }) })),
+    seg('Text', null, st.text || 'soft', [['neutral', 'Neutral'], ['soft', 'Soft'], ['tinted', 'Tinted'], ['accent', 'Accent']], (v) => set({ text: v }), rerender),
+    seg('Your messages', null, st.bubble || 'card', [['card', 'Plain'], ['accent', 'Tinted'], ['solid', 'Accent']], (v) => set({ bubble: v }), rerender),
+    seg('Particles', null, (cur && cur.particles && cur.particles.type) || 'none', [['none', 'Off'], ['dots', 'Dots'], ['snow', 'Snow'], ['bubbles', 'Bubbles'], ['stars', 'Stars']], (v) => set({ particles: v }), rerender),
+    cur && cur.particles ? seg('Particle amount', null, cur.particles.amount, [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']], (v) => set({ particles: Object.assign({}, cur.particles, { amount: v }) }), rerender) : null,
+  ];
+}
+
+// ---- particles: a light canvas layer behind the chat (solid colours, no glow)
+const PARTICLE_TYPES = ['none', 'dots', 'snow', 'bubbles', 'stars', 'confetti', 'rain', 'fireflies'];
+const particleState = { raf: 0, canvas: null, list: [], cfg: null, last: 0 };
+function particlesRun(cfg, palette) {
+  const ps = particleState;
+  cancelAnimationFrame(ps.raf); ps.raf = 0;
+  const reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!cfg || reduce) { if (ps.canvas) ps.canvas.remove(); ps.canvas = null; return; }
+  if (!ps.canvas) { ps.canvas = document.createElement('canvas'); ps.canvas.id = 'particles'; ps.canvas.setAttribute('aria-hidden', 'true'); document.body.prepend(ps.canvas); }
+  const cv = ps.canvas, dpr = Math.min(2, window.devicePixelRatio || 1);
+  const size = () => { cv.width = innerWidth * dpr; cv.height = innerHeight * dpr; };
+  size(); window.onresize = size;
+  const cs = getComputedStyle(document.documentElement);
+  const acc = (palette && palette['--accent']) || cs.getPropertyValue('--accent').trim() || '#B0CBED';
+  const ink = (palette && palette['--ink']) || cs.getPropertyValue('--ink').trim() || '#ECEEEB';
+  const colors = cfg.type === 'confetti' ? [acc, ink, C.hex(C.mix(C.parse(acc), [255, 255, 255], 0.4)), C.hex(C.mix(C.parse(acc), [0, 0, 0], 0.25))] : cfg.type === 'snow' ? [ink] : [acc, ink];
+  const n = { low: 16, medium: 32, high: 56 }[cfg.amount] || 32, sp = { slow: 0.5, normal: 1, fast: 1.8 }[cfg.speed] || 1;
+  const W = () => cv.width, H = () => cv.height;
+  const spawn = (top) => {
+    const r = (cfg.type === 'bubbles' ? 3 + Math.random() * 7 : cfg.type === 'rain' ? 1 : cfg.type === 'confetti' ? 3 + Math.random() * 3 : 1 + Math.random() * 2.2) * dpr;
+    const fall = ['snow', 'confetti', 'rain'].includes(cfg.type), rise = cfg.type === 'bubbles';
+    return { x: Math.random() * W(), y: top ? (rise ? H() + r * 4 : -r * 4) : Math.random() * H(), r,
+      vx: (Math.random() - 0.5) * 0.25 * dpr * sp, vy: (fall ? (cfg.type === 'rain' ? 6 : 0.5 + Math.random() * 0.7) : rise ? -(0.3 + Math.random() * 0.5) : (Math.random() - 0.5) * 0.25) * dpr * sp,
+      a: 0.18 + Math.random() * 0.32, c: colors[(Math.random() * colors.length) | 0], rot: Math.random() * 6.28, vr: (Math.random() - 0.5) * 0.06, ph: Math.random() * 6.28 };
+  };
+  ps.list = Array.from({ length: n }, () => spawn(false));
+  const ctx = cv.getContext('2d');
+  const frame = (ts) => {
+    ps.raf = requestAnimationFrame(frame);
+    if (document.hidden || ts - ps.last < 33) return; // ~30 fps is plenty for a backdrop
+    ps.last = ts;
+    ctx.clearRect(0, 0, W(), H());
+    for (let i = 0; i < ps.list.length; i++) {
+      const p = ps.list[i];
+      p.x += p.vx + (cfg.type === 'snow' ? Math.sin(ts / 1400 + p.ph) * 0.25 * dpr : 0); p.y += p.vy; p.rot += p.vr;
+      if (p.y > H() + 20 || p.y < -40 || p.x < -20 || p.x > W() + 20) { if (['dots', 'stars', 'fireflies'].includes(cfg.type)) { p.x = (p.x + W()) % W(); p.y = (p.y + H()) % H(); } else ps.list[i] = spawn(true); continue; }
+      let alpha = p.a;
+      if (cfg.type === 'stars' || cfg.type === 'fireflies') alpha *= 0.55 + 0.45 * Math.sin(ts / (cfg.type === 'stars' ? 900 : 600) + p.ph);
+      ctx.globalAlpha = Math.max(0, alpha);
+      ctx.fillStyle = p.c; ctx.strokeStyle = p.c;
+      if (cfg.type === 'bubbles') { ctx.lineWidth = dpr; ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 6.283); ctx.stroke(); }
+      else if (cfg.type === 'rain') { ctx.fillRect(p.x, p.y, p.r, 9 * dpr); }
+      else if (cfg.type === 'confetti') { ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.fillRect(-p.r, -p.r / 2, p.r * 2, p.r); ctx.restore(); }
+      else if (cfg.type === 'stars') { const r = p.r; ctx.fillRect(p.x - r, p.y - r / 4, r * 2, r / 2); ctx.fillRect(p.x - r / 4, p.y - r, r / 2, r * 2); }
+      else { ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 6.283); ctx.fill(); }
+    }
+    ctx.globalAlpha = 1;
+  };
+  ps.raf = requestAnimationFrame(frame);
 }
 
 // ---- phone files (shared storage)

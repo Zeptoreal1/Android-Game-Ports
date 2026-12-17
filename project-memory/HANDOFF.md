@@ -84,3 +84,11 @@ Codex reads this file and CI.json at the start of repository work. The scheduled
   - stdin is now closed.
   - A wrapper writes the command's PID so Stop and timeouts kill the whole process tree. Tested on Linux sh: nothing is left running and nothing runs after the kill.
   - Cause of the user's stall: `sh largest-files.sh` stayed running until the 120 s timeout.
+
+## Chat Fusion v3.6.2 (verified facts)
+- **User report:** Instant only shows in their ChatGPT picker once usage is exhausted.
+  - The default model is now `current`. A migration (`setup.currentDefault`) moves `instant` settings and chats to `current`, except chats switched by a limit.
+  - Chats switched by a limit carry `chat.limitSwitched`. When such a chat reopens, the picker looks for a real Instant row only (`noFast`). If none is found, the chat reverts to `current` with a note. Tested against the mock picker only.
+- **Theme engine** (tools.js): seed-based palettes for both modes, contrast checks, text and bubble styles, canvas particles, and Undo.
+  - Fixed bugs, reproduced in the preview: a partial palette (purple page with grey cards), light mode with dark text, and low-contrast ink being accepted.
+  - Tested in the desktop preview only, not on a device.

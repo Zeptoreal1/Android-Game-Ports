@@ -120,3 +120,12 @@ in an in-memory workspace and a scripted stand-in for ChatGPT. Inside the APK it
   - Retries for up to about 40 s while the ChatGPT composer loads, reloading the page once.
   - If the message didn't go out (stuck Send, page reset), it gets up to 3 more tries; the last one reloads the page.
   - `__fusion.resend` never re-sends once a new user message has appeared, or once the driver has confirmed the send with an empty composer.
+
+## v3.6.2: themes and the model default
+
+- **Themes.**
+  - `theme_set` takes an accent colour (and optionally a page colour) and builds a complete palette for dark and light mode: page, cards, text, muted text, borders, buttons, your message bubble, headings and links.
+  - Settings → Appearance has the same controls: accent colour, text style (neutral, soft, tinted, accent), your message bubbles (plain, tinted, accent), and particles (off, dots, snow, bubbles, stars, confetti, rain, fireflies) with an amount.
+  - Colours that fail a contrast check, and gradients, are refused, and nothing changes. Every change shows Undo.
+  - Particles are a canvas behind the UI capped at 56 particles. They pause when the app is hidden and stay off with reduced motion.
+- **Model default.** Instant only appears in ChatGPT's picker after the usage limit is reached. Chats now start on ChatGPT's current model and switch to Instant when the limit shows up. A chat switched that way goes back to ChatGPT's model as soon as Instant has disappeared from the picker.

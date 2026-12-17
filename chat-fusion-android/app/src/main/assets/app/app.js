@@ -86,7 +86,7 @@ const CONTEXT_TOKENS = 196000;
 
 // ================================================================ state
 const DEFAULT_SETTINGS = {
-  mode: 'full', model: 'instant', effort: '', autoInstant: true, temporaryChats: false, theme: 'dark',
+  mode: 'full', model: 'current', effort: '', autoInstant: true, temporaryChats: false, theme: 'dark',
   perm: { read: true, write: 'ask', exec: 'ask', readOnly: false, workers: true, finish: true, phoneSee: 'ask', phoneAct: 'ask', files: 'ask', theme: true, makeTools: true },
   persistent: false, checkinMin: 0, mcp: { on: false, port: 8765 }, customTheme: null, customTools: [],
   chatsAtOnce: 2, maxRounds: 30, goalRounds: 8,
@@ -104,7 +104,14 @@ function load() {
   s.projects = s.projects || [{ id: 'scratch', name: 'Scratch', folder: 'projects/scratch', related: [] }];
   s.chats = s.chats || [];
   s.setup = s.setup || {};
-  if (!s.setup.instantDefault) { s.setup.instantDefault = true; s.settings.model = 'instant'; s.settings.effort = ''; }
+  // Instant only appears in ChatGPT's picker once the usage limit is reached, so the default is
+  // ChatGPT's current model; the app switches to Instant itself when it sees the limit.
+  if (!s.setup.currentDefault) {
+    s.setup.currentDefault = true;
+    if (s.settings.model === 'instant') s.settings.model = 'current';
+    s.settings.effort = '';
+    for (const c of s.chats || []) if (c.model === 'instant' && !c.limitSwitched) c.model = 'current';
+  }
   return s;
 }
 let saveTimer = null;
@@ -158,7 +165,7 @@ function toolList(chat) {
       'phone_state {} — foreground app, screen size, orientation, battery, network, free storage');
   }
   if (p.files !== 'off' && sdOn()) t.push('phone_files {action: list|read|write|mkdir|move|search|info|delete, path, content?, to?, name?, text?} — the phone\'s shared storage (/sdcard: Download, Documents, DCIM…). search takes a glob name and/or regex text. delete always asks the user.');
-  if (p.theme) t.push('theme_set {vars: {"--accent": "#b0cbed", ...}, name?, merge?: true} — restyle this app: CSS variables --page --card --ink --soft --line --accent --send --r-md … with solid colours (#hex/rgb) or px radii; no gradients',
+  if (p.theme) t.push('theme_set {accent: "#hex", page?: "#hex", text?: neutral|soft|tinted|accent, bubble?: card|accent|solid, particles?: {type: dots|snow|bubbles|stars|confetti|rain|fireflies|none, amount?: low|medium|high, speed?: slow|normal|fast}, name?, vars?: {"--r-md": "18px", …}} — restyle this app. Give ONE accent colour (optionally a background); the app builds a full matching palette (text, cards, bubbles, buttons) for dark and light mode and rejects anything hard to read. Solid colours only, no gradients or glow',
     'theme_get {} — current theme variables', 'theme_reset {} — back to the default look');
   if (typeof builderToolLines === 'function') t.push(...builderToolLines());
   if (p.finish) t.push('session_finish {summary} — say the task is complete');
@@ -537,9 +544,16 @@ async function runTurn(chat, text, images) {
     chat.started = true;
     const m = findModel(chat.model);
     if (m && m.id !== 'current') {
-      let res = await pickOn(chat, m, chat.effort);
-      if (res.status === 'skipped') { await sleep(2000); res = await pickOn(chat, m, chat.effort); }
-      if (res.status !== 'selected' && res.status !== 'partial') {
+      // A chat moved to Instant by an earlier limit only checks for a real Instant row: if it is
+      // gone, the usage is back (no fastest-effort stand-in).
+      const recheck = m.id === 'instant' && !!chat.limitSwitched;
+      let res = await pickOn(chat, m, chat.effort, recheck);
+      if (res.status === 'skipped') { await sleep(2000); res = await pickOn(chat, m, chat.effort, recheck); }
+      if (res.status !== 'selected' && res.status !== 'partial' && m.id === 'instant' && chat.limitSwitched) {
+        // Instant only shows while the limit lasts: if it's gone, the usage is back.
+        chat.model = 'current'; chat.limitSwitched = null;
+        push(chat, { kind: 'note', text: 'Your ChatGPT usage is back — using ChatGPT\'s model again.' });
+      } else if (res.status !== 'selected' && res.status !== 'partial') {
         if (S.settings.autoInstant && m.id !== 'instant') {
           const r2 = await pickOn(chat, findModel('instant'), '');
           push(chat, { kind: 'note', text: m.label + ' isn\'t available right now (' + (res.reason || res.status) + ')' + (r2.status === 'selected' ? ' — using Instant.' : '. Using ChatGPT\'s current model.') });
@@ -608,8 +622,8 @@ function onOverlaySend(d) {
   startTurn(c, d.text + (images.length ? '\n\n(Sent from the floating bubble with a screenshot of what I am looking at.)' : ''), images);
 }
 function phoneBarDone() { if (!S.chats.some((c) => c.status === 'running')) Native.phoneBarHide(); }
-async function pickOn(chat, m, effort) {
-  await page.selectModel(pageOf(chat), { label: m.label, pattern: m.pattern }, effort || '');
+async function pickOn(chat, m, effort, noFast) {
+  await page.selectModel(pageOf(chat), { label: m.label, pattern: m.pattern, noFast: !!noFast }, effort || '');
   return pollModel(chat);
 }
 async function pollModel(chat) {
@@ -631,7 +645,7 @@ async function sendAndWait(chat, text, images) {
     const pre = await page.status(id);
     if (pre.ok && pre.limit) {
       push(chat, { kind: 'note', text: 'ChatGPT shows a usage limit — using Instant for this message.' });
-      chat.model = 'instant'; chat.effort = '';
+      chat.model = 'instant'; chat.effort = ''; chat.limitSwitched = Date.now();
       await pickOn(chat, findModel('instant'), '');
     }
   }
@@ -656,7 +670,7 @@ async function sendAndWait(chat, text, images) {
     if (st.limit && !limitSwitched && S.settings.autoInstant && !(item && item.text && item.text.length > 200)) {
       limitSwitched = true;
       push(chat, { kind: 'note', text: 'ChatGPT says you hit a usage limit for this model. Switching to Instant and sending again.' });
-      chat.model = 'instant'; chat.effort = '';
+      chat.model = 'instant'; chat.effort = ''; chat.limitSwitched = Date.now();
       const r = await pickOn(chat, findModel('instant'), '');
       if (r.status !== 'selected') { push(chat, { kind: 'note', text: 'Could not switch to Instant (' + (r.reason || r.status) + ').', error: true }); }
       else {
@@ -921,7 +935,7 @@ function scheduleRender() { if (renderQueued) return; renderQueued = true; reque
 function scheduleDrawer() { if (drawerQueued) return; drawerQueued = true; requestAnimationFrame(() => { drawerQueued = false; if (ui.drawerOpen) renderDrawer(); }); }
 function render() {
   const c = current();
-  document.documentElement.dataset.theme = S.settings.theme;
+  if (document.documentElement.dataset.theme !== S.settings.theme) { document.documentElement.dataset.theme = S.settings.theme; if (typeof applyTheme === 'function') applyTheme(true); }
   $('#chatTitle').textContent = c ? c.title : 'New chat';
   const proj = projectById(c ? c.projectId : S.projects[0].id);
   $('#chatSub').textContent = proj.name + (c && STATUS_TEXT[c.status] ? ' · ' + STATUS_TEXT[c.status] : '') + (c && c.parent ? ' · worker' : '') + (ui.live ? ' · Live voice' : '');
@@ -1379,7 +1393,7 @@ async function diagnose(c) {
   openSheet('Diagnose', [h('p', { class: 'lead' }, 'Reading the ChatGPT page…')]);
   await sleep(c.pageOpen ? 300 : 3000);
   const r = await page.call(c.pageOpen ? pageOf(c) : id, '__fusion.debug()');
-  const text = JSON.stringify(Object.assign({ session: hasSession(), app: 'v3.6.1' }, r), null, 1);
+  const text = JSON.stringify(Object.assign({ session: hasSession(), app: 'v3.6.2' }, r), null, 1);
   openSheet('Diagnose', [h('p', { class: 'lead' }, 'This shows what the app finds on the ChatGPT page. No messages or account details are included.'),
     h('div', { class: 'cmd-box' }, h('pre', {}, text)),
     h('div', { class: 'ureq-actions', style: 'margin-top:12px' }, h('button', { class: 'btn-pill', onclick: () => { Native.copy(text); toast('Copied'); } }, ic('copy'), 'Copy'),
@@ -1602,7 +1616,8 @@ function settingsSheet() {
     sw('Temporary chats', 'Not saved in ChatGPT history. A temporary chat cannot be reopened after its page closes.', () => S.settings.temporaryChats, (v) => { S.settings.temporaryChats = v; }),
     h('div', { class: 'group-title' }, 'Appearance'),
     seg('Theme', null, S.settings.theme, [['dark', 'Dark'], ['light', 'Light']], (v) => { S.settings.theme = v; render(); }, settingsSheet),
-    sw('Let ChatGPT restyle the app', 'theme_set: colours and corner radii only', () => !!p.theme, (v) => { p.theme = v; }),
+    ...appearanceRows(settingsSheet),
+    sw('Let ChatGPT restyle the app', 'theme_set: colours, text, bubbles and particles', () => !!p.theme, (v) => { p.theme = v; }),
     S.settings.customTheme ? h('button', { class: 'btn-pill', onclick: () => { themeTool({ tool: 'theme_reset' }); settingsSheet(); toast('Theme reset'); } }, ic('arrow-counter-clockwise'), 'Reset theme “' + S.settings.customTheme.name + '”') : null,
     h('div', { class: 'group-title' }, 'About'),
     h('p', { class: 'lead' }, 'Chat Fusion merges Chat On Steroids and Codex ChatGPT Web (both MIT) into one Android app. Independent and unofficial; not affiliated with or endorsed by OpenAI. ChatGPT and Codex are OpenAI trademarks.'),

@@ -54,7 +54,7 @@ input, textarea, select { font: inherit; color: var(--ink); }
 .timeline { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .tl-inner { padding: 12px 18px 24px; display: flex; flex-direction: column; gap: 14px; }
 .msg { font-size: 15px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
-.msg.user { align-self: flex-end; max-width: 88%; padding: 12px 18px; border-radius: var(--r-xl); background: var(--card); }
+.msg.user { align-self: flex-end; max-width: 88%; padding: 12px 18px; border-radius: var(--r-xl); background: var(--bubble, var(--card)); color: var(--bubble-ink, var(--ink)); }
 .msg.user .msg-images { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
 .msg-images img, .act-shot { width: 96px; border-radius: var(--r-sm); border: 1px solid var(--line); display: block; }
 .msg.assistant { align-self: stretch; }
@@ -400,3 +400,11 @@ input, textarea, select { font: inherit; color: var(--ink); }
 .btn-pill.danger { color: var(--red); border-color: var(--red-wash); }
 .perm-row > .ph { font-size: 20px; color: var(--soft); margin-right: 12px; flex: none; }
 .perm-row .tag.ok { margin-left: 8px; }
+
+/* ---- theme engine: foreground roles, particles, smooth palette changes */
+.msg h1, .msg h2, .msg h3, .msg h4 { color: var(--heading, inherit); }
+.msg a { color: var(--link, var(--accent)); }
+#particles { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: -1; pointer-events: none; }
+:root.theme-anim, :root.theme-anim * { transition: background-color .45s var(--std, ease), color .45s var(--std, ease), border-color .45s var(--std, ease), fill .45s var(--std, ease) !important; }
+.color-pick { width: 44px; height: 32px; padding: 0; border: 1px solid var(--edge); border-radius: var(--r-sm); background: none; cursor: pointer; }
+.color-pick::-webkit-color-swatch-wrapper { padding: 3px; } .color-pick::-webkit-color-swatch { border: 0; border-radius: 6px; }
