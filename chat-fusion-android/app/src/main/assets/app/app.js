@@ -185,6 +185,7 @@ function preamble(chat) {
     '## Workspace',
     '- Project folder: ' + proj.folder + ' (paths are relative to the app workspace; stay inside this project).' + rel,
     '- Commands run in Android\'s /system/bin/sh with toybox as the app\'s sandbox user: no root, no python/node/git by default. For things only the user can run (e.g. in Termux), use ask_user_to_run.',
+    '- exec times out after 120 s unless you pass "timeout" (max 600) and has no stdin, so never run interactive commands. Never scan / or /proc: search the project, or /sdcard with phone_files {"action":"search"}. Use "find DIR -xdev -type f" with a narrow DIR, and print progress.',
     phone ? [
       '',
       '## Phone control',
@@ -325,6 +326,7 @@ async function runTool(chat, call) {
         const res = await new Promise((resolve) => { pending.set(cb, resolve); Native.exec(cwd, String(call.command), call.timeout | 0 || 120, cb); });
         dockDone(cb, res);
         if (res.output != null) res.output = clipText(res.output, 12000);
+        if (res.timedOut) res.note = 'Timed out after ' + (call.timeout | 0 || 120) + ' s and was stopped. Use a narrower path or a larger "timeout".';
         return done(res, { exit: res.exitCode });
       }
       case 'ask_user_to_run': {
@@ -543,6 +545,7 @@ async function runTurn(chat, text, images) {
           push(chat, { kind: 'note', text: m.label + ' isn\'t available right now (' + (res.reason || res.status) + ')' + (r2.status === 'selected' ? ' — using Instant.' : '. Using ChatGPT\'s current model.') });
         } else push(chat, { kind: 'note', text: m.label + ' not selected (' + (res.reason || res.status) + '). Using ChatGPT\'s current model.' });
       }
+      else if (res.via && /fastest effort/.test(res.via)) push(chat, { kind: 'note', text: 'No "Instant" option here, so using the ' + res.via.replace(/^fastest effort /, 'fastest setting ') + '.' });
     }
   }
   let payload = text;
@@ -610,7 +613,7 @@ async function pickOn(chat, m, effort) {
   return pollModel(chat);
 }
 async function pollModel(chat) {
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i < 50; i++) {
     await sleep(400);
     const st = await page.status(pageOf(chat));
     if (st.modelResult && st.modelResult.status !== 'running') return st.modelResult;
@@ -1376,7 +1379,7 @@ async function diagnose(c) {
   openSheet('Diagnose', [h('p', { class: 'lead' }, 'Reading the ChatGPT page…')]);
   await sleep(c.pageOpen ? 300 : 3000);
   const r = await page.call(c.pageOpen ? pageOf(c) : id, '__fusion.debug()');
-  const text = JSON.stringify(Object.assign({ session: hasSession(), app: 'v3.6' }, r), null, 1);
+  const text = JSON.stringify(Object.assign({ session: hasSession(), app: 'v3.6.1' }, r), null, 1);
   openSheet('Diagnose', [h('p', { class: 'lead' }, 'This shows what the app finds on the ChatGPT page. No messages or account details are included.'),
     h('div', { class: 'cmd-box' }, h('pre', {}, text)),
     h('div', { class: 'ureq-actions', style: 'margin-top:12px' }, h('button', { class: 'btn-pill', onclick: () => { Native.copy(text); toast('Copied'); } }, ic('copy'), 'Copy'),

@@ -275,19 +275,49 @@
     }, 600);
     setTimeout(function () {
       var row = findRow();
-      if (!row) {
-        // The wanted row may sit one level down (e.g. "6.2 Sol" ▸ Instant / Medium / High).
-        var subs = menuItems().filter(function (i) { return i.getAttribute('aria-haspopup') === 'menu' || i.hasAttribute('data-has-submenu') || /›|▸|>$/.test(firstLine(i)); });
-        if (subs.length) {
-          press(subs[0]);
-          subs[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-          return setTimeout(function () {
-            var r2 = findRow();
-            if (r2) { press(r2); state.modelResult = { status: 'selected', model: model.label, via: 'submenu' }; }
-            else { var seen2 = menuItems().map(firstLine).filter(Boolean).slice(0, 10); closeMenus(); state.modelResult = { status: 'missing', reason: 'picker shows: ' + seen2.join(', ') }; }
-          }, 600);
-        }
+      if (!row) return explore(0, []);
+      finish(row);
+    }, 600);
+    // The wanted row may sit one level down: in an effort row ("6.2 Sol · High" ▸ Instant / Low /
+    // Medium / High) or a submenu ("Older models" ▸). Open each candidate in turn; for Instant, the
+    // fastest effort on offer (Instant/None/Minimal/Light/Low) also counts.
+    var EFFORT_END = /(instant|none|minimal|low|medium|high|xhigh|extra high|light|standard|extended|heavy|thinking)$/i;
+    var FAST = /^(instant|none|minimal|no thinking|light|low)\b/i;
+    var wantsInstant = /instant/i.test(model.label || '') || /instant/i.test(model.pattern || '');
+    var candidates = function () {
+      var items = menuItems();
+      var eff = items.filter(function (i) { return EFFORT_END.test(firstLine(i).replace(/\s+/g, ' ')) && !want.test(firstLine(i)); });
+      var subs = items.filter(function (i) { return eff.indexOf(i) < 0 && (i.getAttribute('aria-haspopup') === 'menu' || i.hasAttribute('data-has-submenu') || /›|▸|>$|^(older|more|other) models?/i.test(firstLine(i))); });
+      return eff.concat(subs);
+    };
+    var tried = [];
+    function explore(k, seenAll) {
+      var list = candidates().filter(function (c) { return tried.indexOf(firstLine(c)) < 0; });
+      if (!list.length || k > 4) {
+        closeMenus();
+        state.modelResult = { status: 'missing', reason: 'picker shows: ' + seenAll.concat(menuItems().map(firstLine)).filter(function (x, i, a) { return x && a.indexOf(x) === i; }).slice(0, 18).join(', ') };
+        return;
       }
+      var c = list[0], label = firstLine(c);
+      tried.push(label);
+      var before = menuItems().map(firstLine);
+      press(c);
+      c.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      setTimeout(function () {
+        var r2 = findRow();
+        if (r2) { finish(r2, 'inside ' + label); return; }
+        var now = menuItems();
+        if (wantsInstant) {
+          var fast = now.filter(function (i) { return FAST.test(firstLine(i)) && before.indexOf(firstLine(i)) < 0; })[0];
+          if (fast) { var fl = firstLine(fast); press(fast); state.modelResult = { status: 'selected', model: model.label, via: 'fastest effort "' + fl + '" in ' + label }; return; }
+        }
+        var seen = seenAll.concat([label + ' ▸ ' + now.map(firstLine).filter(function (x) { return before.indexOf(x) < 0; }).slice(0, 8).join(' / ')]);
+        // Back to the top level for the next candidate.
+        closeMenus();
+        setTimeout(function () { press(modelButton() || btn); setTimeout(function () { explore(k + 1, seen); }, 650); }, 400);
+      }, 650);
+    }
+    function finish(row, via) {
       if (row && row.querySelector && !row.matches('button, [role="menuitemradio"], [role="menuitem"], [role="option"], [role="radio"]')) row = row.querySelector('button, [role="button"]') || row;
       if (!row) {
         var seen = menuItems().map(firstLine).filter(Boolean).slice(0, 8);
@@ -296,7 +326,7 @@
         return;
       }
       press(row);
-      if (!effort) { state.modelResult = { status: 'selected', model: model.label }; return; }
+      if (!effort) { state.modelResult = { status: 'selected', model: model.label, via: via || '' }; return; }
       setTimeout(function () {
         var eff = new RegExp('^' + effort + '$', 'i');
         var b2 = modelButton();
@@ -308,7 +338,7 @@
             reason: e ? '' : 'Effort "' + effort + '" not offered here' };
         }, 350);
       }, 350);
-    }, 600);
+    }
   }
 
   window.__fusion = {

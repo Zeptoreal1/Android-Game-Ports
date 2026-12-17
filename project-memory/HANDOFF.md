@@ -75,3 +75,12 @@ Codex reads this file and CI.json at the start of repository work. The scheduled
   - The 20th wrong token in a minute gets 429.
 - **cloudflared 2026.12.2:** its quick tunnel printed a `*.trycloudflare.com` URL that the app's grep extracts. The edge connection failed in the build sandbox (DNS for argotunnel blocked), so the public route has NOT been tested end to end.
 - **Send recovery, tested against a mock page** (late composer, Send ignores 6 presses): recovered with exactly 1 user message, and the second resend was skipped.
+
+## Chat Fusion v3.6.1 (verified facts)
+- **User's ChatGPT model picker** (from their screenshot): the top level is "6.2 Sol High" (an effort row), Default, GPT-6.3 Astra, GPT-6.2 Sol, GPT-6.1 Terra, GPT-6 Luna, and "Older models" ▸ (Back, GPT-6.2 Astra, GPT-6.2 Sol Work). There is no top-level "Instant".
+  - pickModel now opens the effort rows and submenus in turn. When Instant was asked for and isn't there, it takes the fastest effort (Instant/None/Minimal/Light/Low).
+  - Tested against a mock of that menu. The real effort list is still unknown.
+- **exec:**
+  - stdin is now closed.
+  - A wrapper writes the command's PID so Stop and timeouts kill the whole process tree. Tested on Linux sh: nothing is left running and nothing runs after the kill.
+  - Cause of the user's stall: `sh largest-files.sh` stayed running until the 120 s timeout.

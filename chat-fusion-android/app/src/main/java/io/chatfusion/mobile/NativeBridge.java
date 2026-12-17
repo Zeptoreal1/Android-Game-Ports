@@ -47,6 +47,7 @@ public class NativeBridge {
     private final SharedPreferences prefs;
     private final ExecutorService pool = Executors.newCachedThreadPool();
     private final Map<String, Process> running = new ConcurrentHashMap<>();
+    private final Map<String, File> pids = new ConcurrentHashMap<>();
 
     NativeBridge(MainActivity act) {
         this.act = act;
@@ -641,10 +642,18 @@ public class NativeBridge {
             try {
                 File cwd = resolve(cwdRel);
                 cwd.mkdirs();
-                ProcessBuilder pb = new ProcessBuilder("/system/bin/sh", "-c", command).directory(cwd).redirectErrorStream(true);
+                // The wrapper records its PID (kept by `exec`) so Stop and timeouts can kill the whole tree.
+                File pidFile = new File(act.getCacheDir(), "exec-" + cb + ".pid");
+                ProcessBuilder pb = new ProcessBuilder("/system/bin/sh", "-c", "echo $$ > \"$FUSION_PID\"; exec /system/bin/sh -c \"$FUSION_CMD\"")
+                        .directory(cwd).redirectErrorStream(true);
+                pb.environment().put("FUSION_CMD", command);
+                pb.environment().put("FUSION_PID", pidFile.getAbsolutePath());
+                pids.put(cb, pidFile);
                 pb.environment().put("HOME", workspace.getAbsolutePath());
                 pb.environment().put("TMPDIR", act.getCacheDir().getAbsolutePath());
                 p = pb.start();
+                // No one types into these commands: close stdin so `read`, `cat` or a pager can't wait forever.
+                try { p.getOutputStream().close(); } catch (Exception ignored) { }
                 running.put(cb, p);
                 final Process proc = p;
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -660,7 +669,7 @@ public class NativeBridge {
                 });
                 pump.start();
                 boolean done = p.waitFor(Math.max(1, Math.min(timeoutSec, 600)), TimeUnit.SECONDS);
-                if (!done) p.destroyForcibly();
+                if (!done) killTree(p, pidFile);
                 pump.join(2000);
                 String text;
                 synchronized (out) { text = out.toString(StandardCharsets.UTF_8.name()); }
@@ -671,13 +680,31 @@ public class NativeBridge {
                 act.reply(cb, err(e));
             } finally {
                 running.remove(cb);
+                File pf = pids.remove(cb);
+                if (pf != null) //noinspection ResultOfMethodCallIgnored
+                    pf.delete();
             }
         });
     }
 
     @JavascriptInterface public void stopExec(String cb) {
         Process p = running.remove(cb);
-        if (p != null) p.destroyForcibly();
+        if (p != null) killTree(p, pids.get(cb));
+    }
+
+    /** Kills the shell and everything it started (find, du, sort…), not just the outer sh. */
+    private static void killTree(Process p, File pidFile) {
+        int pid = -1;
+        try { if (pidFile != null) pid = Integer.parseInt(new String(readBytes(pidFile, 32), StandardCharsets.UTF_8).trim()); }
+        catch (Throwable ignored) { }
+        if (pid > 0) {
+            try {
+                Process k = new ProcessBuilder("/system/bin/sh", "-c",
+                        "kt(){ echo $1; for c in $(pgrep -P $1 2>/dev/null); do kt $c; done; }; kill -9 $(kt " + pid + ") 2>/dev/null").start();
+                k.waitFor(3, TimeUnit.SECONDS);
+            } catch (Throwable ignored) { }
+        }
+        p.destroyForcibly();
     }
 
     // ---- notifications ------------------------------------------------------------
