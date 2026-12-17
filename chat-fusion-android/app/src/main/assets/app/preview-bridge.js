@@ -153,7 +153,7 @@
     permStatus: () => ok({ mic: true, notifications: true, files: !!window.__sd, battery: false, termux: false }), permRequest() {},
     shizukuStatus: () => ok({ installed: true, running: true, granted: !!window.__shz, version: 13, uid: 2000, as: 'shell' }), shizukuRequest() { window.__shz = true; setTimeout(() => window.Fusion.event('shizukuPermission', '{"granted":true}'), 200); },
     shizukuExec: (c, t, cb) => later(cb, { ok: true, exitCode: 0, stdout: 'uid=2000(shell) gid=2000(shell)\n16', stderr: '', ms: 41 }), packageName: () => 'io.chatfusion.mobile',
-    termuxStatus: () => ok({ installed: true, permission: true }), termuxPermission() {}, termuxTunnel: () => ok({ started: true }),
+    termuxStatus: () => ok({ installed: true, permission: !!window.__txp }), termuxPermission: () => ok({ asked: true }), openPackage: (p) => ok({ opened: p }), termuxTunnel: () => ok({ started: true }),
     mcpCheckTunnel: (u, cb) => later(cb, { ok: true, status: 401, mine: true, ms: 182 }),
     sdStatus: () => JSON.stringify({ ok: true, granted: !!window.__sd, supported: true, root: '/sdcard' }), sdGrant() { window.__sd = true; },
     sdList: (p) => ok({ path: p, count: 3, entries: [{ name: 'Download', dir: true }, { name: 'Documents', dir: true }, { name: 'notes.txt', dir: false, size: 120 }] }),

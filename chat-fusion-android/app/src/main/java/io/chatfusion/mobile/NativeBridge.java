@@ -244,8 +244,33 @@ public class NativeBridge {
         } catch (Exception e) { return err(e); }
     }
 
-    @JavascriptInterface public void termuxPermission() {
-        act.runOnMain(() -> act.requestPermissions(new String[]{"com.termux.permission.RUN_COMMAND"}, 14));
+    /**
+     * Asks for Termux's RUN_COMMAND permission. Android shows no dialog when the permission isn't
+     * defined (old Play Store Termux) and sometimes when Chat Fusion was installed before Termux;
+     * a denied result then opens App info, where it is listed under "Additional permissions".
+     */
+    @JavascriptInterface public String termuxPermission() {
+        try {
+            try { act.getPackageManager().getPackageInfo("com.termux", 0); }
+            catch (Exception e) { return err(new IOException("Termux is not installed.")); }
+            try { act.getPackageManager().getPermissionInfo("com.termux.permission.RUN_COMMAND", 0); }
+            catch (Exception e) { return err(new IOException("This Termux doesn't let other apps run commands (old Play Store build). Install Termux from F-Droid or GitHub instead.")); }
+            if (act.checkSelfPermission("com.termux.permission.RUN_COMMAND") == android.content.pm.PackageManager.PERMISSION_GRANTED)
+                return ok(new JSONObject().put("granted", true));
+            act.runOnMain(() -> act.requestPermissions(new String[]{"com.termux.permission.RUN_COMMAND"}, 14));
+            return ok(new JSONObject().put("asked", true));
+        } catch (Exception e) { return err(e); }
+    }
+
+    /** Opens an installed app's launcher screen (e.g. com.termux). */
+    @JavascriptInterface public String openPackage(String pkg) {
+        try {
+            Intent i = act.getPackageManager().getLaunchIntentForPackage(pkg);
+            if (i == null) return err(new IOException(pkg + " is not installed"));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            act.runOnMain(() -> act.startActivity(i));
+            return ok(new JSONObject());
+        } catch (Exception e) { return err(e); }
     }
 
     /** Opens a Termux session that installs cloudflared if needed and starts a quick tunnel to the MCP port. */

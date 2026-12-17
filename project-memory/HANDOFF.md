@@ -98,3 +98,13 @@ Codex reads this file and CI.json at the start of repository work. The scheduled
   - Cause: `Process.waitFor(timeout)` polls `exitValue()`. Shizuku's remote process sends the "not exited" error over binder as an IllegalArgumentException, which the poll doesn't catch.
   - Fix: `ShizukuBridge.exec` now calls a plain `waitFor()` on a worker thread and bounds it with `join(timeout)`.
   - Tested with a fake desktop Process that throws the same error. Not yet confirmed on the device.
+
+## Chat Fusion v3.6.4 (verified facts)
+- **User report:** pressing the Termux row after installing Termux did nothing.
+  - Cause: requestPermissions for `com.termux.permission.RUN_COMMAND` can return without showing a dialog. This happens when the permission isn't defined (old Play Store Termux) or when the request is refused automatically.
+- **Changes:**
+  - `termuxPermission` now returns JSON. It reports when the permission is undefined.
+  - A denied result (request code 14) opens App info, with a toast pointing to Additional permissions.
+  - A new Termux sheet covers install, allow-external-apps (Copy and open Termux) and Allow.
+  - When Shizuku is connected, Allow uses `pm grant`. "Grant everything with Shizuku" includes it too.
+- **Tested:** the preview flows only (tx.js, tx2.js). Not tested on a device.

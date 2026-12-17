@@ -748,7 +748,7 @@ function publicSection(st, token) {
     h('div', { class: 'step' }, h('span', { class: 'step-mark' }, '1'), h('div', {}, h('h3', {}, 'Termux'),
       h('p', {}, tx.installed ? (tx.permission ? 'Installed and allowed.' : 'Installed. Allow Chat Fusion to run commands in it. In Termux, also run once:') : 'Install Termux from F-Droid or GitHub (not the old Play Store version), open it once, then run:'),
       !tx.permission ? codeBlock("mkdir -p ~/.termux && echo 'allow-external-apps=true' >> ~/.termux/termux.properties && termux-reload-settings", 'bash') : null,
-      tx.installed && !tx.permission ? h('div', { class: 'row' }, h('button', { class: 'btn-pill', onclick: () => { Native.termuxPermission(); setTimeout(mcpSheet, 1500); } }, 'Allow Termux commands')) : null)),
+      tx.installed && !tx.permission ? h('div', { class: 'row' }, h('button', { class: 'btn-pill', onclick: () => termuxSheet() }, 'Set up Termux')) : null)),
     h('div', { class: 'step' }, h('span', { class: 'step-mark' }, '2'), h('div', {}, h('h3', {}, 'Start the tunnel'),
       h('p', {}, 'Opens a Termux session that installs cloudflared (first time) and starts the tunnel. The address comes back to this screen automatically. Keep the Termux session running.'),
       h('div', { class: 'row' }, h('button', { class: 'btn-pill primary', disabled: !(st.running && tx.installed) || null, onclick: () => { const r = J(Native.termuxTunnel(S.settings.mcp.port | 0)); toast(r.ok ? 'Starting the tunnel in Termux…' : r.error); } }, ic('globe'), 'Start public tunnel')),
@@ -937,6 +937,43 @@ if (S.settings.persistent) Native.persistent(true);
 if (S.settings.mcp && S.settings.mcp.on) mcpStart(true);
 setInterval(checkinTick, 60000);
 
+// ---- Termux: RUN_COMMAND permission + allow-external-apps
+// Both are needed: Chat Fusion must hold Termux's RUN_COMMAND permission, and Termux itself must
+// have allow-external-apps=true or it ignores the request.
+async function termuxAllow() {
+  const pkg = Native.packageName ? Native.packageName() : 'io.chatfusion.mobile';
+  if (shizukuReady()) {
+    const r = await nativeAsync('shizukuExec', 'pm grant ' + pkg + ' com.termux.permission.RUN_COMMAND', 20);
+    if (r.ok) return { ok: true, via: 'Shizuku' };
+  }
+  const r = J(Native.termuxPermission());
+  return r.ok ? { ok: true, asked: r.asked, granted: r.granted } : r;
+}
+function termuxSheet() {
+  const tx = J(Native.termuxStatus ? Native.termuxStatus() : '{}');
+  const out = h('div');
+  const say = (ok, t) => out.replaceChildren(h('p', { class: ok ? 'fine lead' : 'warn' }, t));
+  openSheet('Termux', [
+    h('p', { class: 'lead' }, 'Termux runs the Cloudflare tunnel that gives ChatGPT a public address for the MCP server. Two switches are needed, one in each app.'),
+    h('div', { class: 'step' }, h('span', { class: 'step-mark' }, '1'), h('div', {}, h('h3', {}, 'Install Termux'),
+      h('p', {}, tx.installed ? 'Installed.' : 'Install Termux from F-Droid or its GitHub releases. The old Play Store build can\'t take commands from other apps.'))),
+    h('div', { class: 'step' }, h('span', { class: 'step-mark' }, '2'), h('div', {}, h('h3', {}, 'Let Termux accept commands'),
+      h('p', {}, 'Open Termux, paste this and press enter (once):'),
+      codeBlock("mkdir -p ~/.termux && echo 'allow-external-apps=true' >> ~/.termux/termux.properties && termux-reload-settings", 'bash'),
+      h('div', { class: 'row' }, h('button', { class: 'btn-pill', disabled: !tx.installed || null, onclick: () => { Native.copy("mkdir -p ~/.termux && echo 'allow-external-apps=true' >> ~/.termux/termux.properties && termux-reload-settings"); const r = J(Native.openPackage ? Native.openPackage('com.termux') : '{}'); toast(r.ok ? 'Copied — paste it in Termux' : (r.error || 'Could not open Termux')); } }, ic('terminal'), 'Copy and open Termux')))),
+    h('div', { class: 'step' }, h('span', { class: 'step-mark' }, '3'), h('div', {}, h('h3', {}, 'Allow Chat Fusion to use it'),
+      h('p', {}, tx.permission ? 'Allowed.' : shizukuReady() ? 'Shizuku is connected, so this is one tap.' : 'If no dialog appears, App info opens: Permissions → Additional permissions → Run commands in Termux environment → Allow.'),
+      tx.permission ? null : h('div', { class: 'row' }, h('button', { class: 'btn-pill primary', disabled: !tx.installed || null, onclick: async () => {
+        const r = await termuxAllow();
+        if (!r.ok) return say(false, r.error || 'Failed');
+        if (r.via || r.granted) { say(true, 'Allowed' + (r.via ? ' with Shizuku.' : '.')); setTimeout(termuxSheet, 700); }
+        else say(true, 'Asked Android…');
+      } }, ic('shield-check'), 'Allow')))),
+    out,
+    h('p', { class: 'fine lead' }, 'Then start the tunnel from Settings → MCP server.'),
+  ]);
+}
+
 // ---- one place for every permission
 function permissionsSheet() {
   refreshPhone();
@@ -954,7 +991,7 @@ function permissionsSheet() {
     row('folder-open', 'All files access', 'phone_files on /sdcard (special app access)', st.files, () => Native.sdGrant(), 'Open'),
     row('battery-charging', 'Unrestricted battery', 'Keeps persistent mode, MCP and check-ins alive', st.battery, () => Native.permRequest('battery')),
     row('terminal', 'Shizuku', z.granted ? 'Connected as ' + z.as : z.running ? 'Running — needs permission' : z.installed ? 'Installed, not running' : 'Not installed', z.granted, () => shizukuSheet(), 'Set up'),
-    row('globe', 'Termux commands', 'Starts the public tunnel for ChatGPT', st.termux, () => tx.installed ? Native.termuxPermission() : toast('Install Termux first'), tx.installed ? 'Allow' : 'Not installed'),
+    row('globe', 'Termux commands', 'Starts the public tunnel for ChatGPT', st.termux, () => termuxSheet(), tx.installed ? 'Set up' : 'Not installed'),
     h('p', { class: 'fine lead', style: 'margin-top:8px' }, 'Local network ("Nearby devices" on Samsung) is granted automatically — it lets MCP clients on your Wi-Fi reach the phone.'),
     z.granted ? h('div', { class: 'group-title' }, 'Shizuku is connected') : null,
     z.granted ? h('button', { class: 'btn-pill primary', onclick: async () => {
@@ -963,6 +1000,7 @@ function permissionsSheet() {
         'pm grant ' + pkg + ' android.permission.RECORD_AUDIO',
         'pm grant ' + pkg + ' android.permission.POST_NOTIFICATIONS 2>/dev/null',
         'appops set ' + pkg + ' MANAGE_EXTERNAL_STORAGE allow',
+        'pm grant ' + pkg + ' com.termux.permission.RUN_COMMAND 2>/dev/null',
         'appops set ' + pkg + ' RUN_ANY_IN_BACKGROUND allow',
         'dumpsys deviceidle whitelist +' + pkg + ' >/dev/null',
         "cur=$(settings get secure enabled_accessibility_services); case \"$cur\" in *" + a11y + "*) ;; null|'') settings put secure enabled_accessibility_services " + a11y + " ;; *) settings put secure enabled_accessibility_services \"$cur:" + a11y + "\" ;; esac",

@@ -563,6 +563,11 @@ public class MainActivity extends Activity {
             if (granted && r != null) r.run();
             else if (!granted) emit("micDenied", "{}");
         }
+        if (code == 14 && !granted) {
+            // No dialog was shown (or it was refused): App info lists it under Additional permissions.
+            try { startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + getPackageName()))); } catch (Exception ignored) { }
+            emit("toast", "{\"text\":\"Allow \\\"Run commands in Termux environment\\\" under Permissions → Additional permissions\"}");
+        }
         emit("permsChanged", "{}");
     }
 

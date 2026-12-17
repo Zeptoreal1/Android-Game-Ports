@@ -18,6 +18,7 @@ function nativeAsync(method, ...args) {
     try { Native[method](...args, cb); } catch (e) { pending.delete(cb); resolve({ ok: false, error: String(e.message || e) }); }
   });
 }
+function refreshPermSheets() { if (!ui.sheetOpen) return; const t = $('#sheetTitle').textContent; if (t === 'Permissions') permissionsSheet(); else if (t === 'Termux') termuxSheet(); }
 function J(s) { try { return JSON.parse(s); } catch (e) { return { ok: false, error: 'bad json' }; } }
 window.Fusion = {
   reply(cb, json) { const r = pending.get(cb); if (r) { pending.delete(cb); r(J(json)); } },
@@ -31,15 +32,16 @@ window.Fusion = {
     else if (type === 'partialSpeech') { $('#input').value = d.text; autosize(); voiceCard(d.text); }
     else if (type === 'listening') { if (d.state === 'ready') { ui.listening = true; voiceCard(''); } updateSend(); }
     else if (type === 'spoke') { if (ui.live) liveNext(); }
+    else if (type === 'toast') toast(d.text || '');
     else if (type === 'micDenied') toast('Microphone permission is needed for voice');
     else if (type === 'phoneStop') S.chats.filter((c) => c.status === 'running').forEach(stopChat);
     else if (type === 'lowMemory') reapPages(0);
     else if (type === 'mcpCall') onMcpCall(d);
     else if (type === 'tunnelUrl') onTunnelUrl(d);
-    else if (type === 'permsChanged') { if (ui.sheetOpen && $('#sheetTitle').textContent === 'Permissions') permissionsSheet(); }
+    else if (type === 'permsChanged') { refreshPermSheets(); }
     else if (type === 'shizukuPermission') { toast(d.granted ? 'Shizuku allowed' : (d.error || 'Shizuku permission denied')); shizukuState(); if (ui.sheetOpen) shizukuSheet(); }
     else if (type === 'persistentStopped') { S.settings.persistent = false; save(); }
-    else if (type === 'resume') { refreshPhone(); scheduleRender(); if (ui.sheetOpen && $('#sheetTitle').textContent === 'Permissions') permissionsSheet(); }
+    else if (type === 'resume') { refreshPhone(); scheduleRender(); refreshPermSheets(); }
   },
   back() {
     if (!$('#popover').classList.contains('hidden')) { closePopover(); return true; }
@@ -1393,7 +1395,7 @@ async function diagnose(c) {
   openSheet('Diagnose', [h('p', { class: 'lead' }, 'Reading the ChatGPT page…')]);
   await sleep(c.pageOpen ? 300 : 3000);
   const r = await page.call(c.pageOpen ? pageOf(c) : id, '__fusion.debug()');
-  const text = JSON.stringify(Object.assign({ session: hasSession(), app: 'v3.6.3' }, r), null, 1);
+  const text = JSON.stringify(Object.assign({ session: hasSession(), app: 'v3.6.4' }, r), null, 1);
   openSheet('Diagnose', [h('p', { class: 'lead' }, 'This shows what the app finds on the ChatGPT page. No messages or account details are included.'),
     h('div', { class: 'cmd-box' }, h('pre', {}, text)),
     h('div', { class: 'ureq-actions', style: 'margin-top:12px' }, h('button', { class: 'btn-pill', onclick: () => { Native.copy(text); toast('Copied'); } }, ic('copy'), 'Copy'),
