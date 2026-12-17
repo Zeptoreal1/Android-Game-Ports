@@ -256,6 +256,23 @@ public class MainActivity extends Activity {
             }
         });
         w.setWebChromeClient(new WebChromeClient() {
+            // Lets ChatGPT's own voice mode use the microphone (chatgpt.com only).
+            @Override
+            public void onPermissionRequest(android.webkit.PermissionRequest r) {
+                String host = r.getOrigin() == null ? "" : String.valueOf(r.getOrigin().getHost());
+                if (!host.equals("chatgpt.com") && !host.endsWith(".chatgpt.com")) { r.deny(); return; }
+                java.util.List<String> ok = new java.util.ArrayList<>();
+                for (String res : r.getResources())
+                    if (android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)) ok.add(res);
+                if (ok.isEmpty()) { r.deny(); return; }
+                if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    pendingWebMic = r;
+                    requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 9);
+                    return;
+                }
+                r.grant(ok.toArray(new String[0]));
+            }
+
             @Override
             public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
                 if (pendingChooser != null) pendingChooser.onReceiveValue(null);
@@ -395,6 +412,17 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
+        if (req == PICK_FILES) {
+            String cb = pendingPick; pendingPick = null;
+            if (cb == null) return;
+            java.util.List<Uri> uris = new java.util.ArrayList<>();
+            if (res == RESULT_OK && data != null) {
+                if (data.getClipData() != null) for (int i = 0; i < data.getClipData().getItemCount(); i++) uris.add(data.getClipData().getItemAt(i).getUri());
+                else if (data.getData() != null) uris.add(data.getData());
+            }
+            new Thread(() -> reply(cb, copyPicked(uris))).start();
+            return;
+        }
         if (req == FILE_CHOOSER && pendingChooser != null) {
             pendingChooser.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res, data));
             pendingChooser = null;
@@ -421,9 +449,164 @@ public class MainActivity extends Activity {
         if (level >= TRIM_MEMORY_RUNNING_LOW) emit("lowMemory", "{\"level\":" + level + "}");
     }
 
+    // ---- file picker: copies picked files into the app cache so they can go to ChatGPT ----
+    static final int PICK_FILES = 13;
+    private String pendingPick;
+
+    void pickFiles(String cb) {
+        runOnMain(() -> {
+            if (pendingPick != null) reply(pendingPick, "{\"ok\":true,\"files\":[]}");
+            pendingPick = cb;
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            try { startActivityForResult(i, PICK_FILES); }
+            catch (ActivityNotFoundException e) { pendingPick = null; reply(cb, "{\"ok\":false,\"error\":\"No file picker on this phone\"}"); }
+        });
+    }
+
+    private String copyPicked(java.util.List<Uri> uris) {
+        try {
+            java.io.File dir = new java.io.File(getCacheDir(), "attach");
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+            org.json.JSONArray out = new org.json.JSONArray();
+            long ts = System.currentTimeMillis();
+            int n = 0;
+            for (Uri u : uris) {
+                if (n >= 10) break;
+                String name = "file", mime = getContentResolver().getType(u);
+                long size = -1;
+                try (android.database.Cursor c = getContentResolver().query(u, null, null, null, null)) {
+                    if (c != null && c.moveToFirst()) {
+                        int ni = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME), si = c.getColumnIndex(android.provider.OpenableColumns.SIZE);
+                        if (ni >= 0) name = c.getString(ni);
+                        if (si >= 0) size = c.getLong(si);
+                    }
+                }
+                if (size > 25L * 1024 * 1024) { out.put(new JSONObject().put("ok", false).put("name", name).put("error", "larger than 25 MB")); continue; }
+                String id = "file-" + ts + "-" + n++;
+                java.io.File f = new java.io.File(dir, id + ".bin");
+                try (InputStream in = getContentResolver().openInputStream(u); java.io.FileOutputStream o = new java.io.FileOutputStream(f)) {
+                    byte[] buf = new byte[65536]; int r; long total = 0;
+                    while ((r = in.read(buf)) > 0) { total += r; if (total > 25L * 1024 * 1024) throw new IOException("larger than 25 MB"); o.write(buf, 0, r); }
+                }
+                JSONObject meta = new JSONObject().put("id", id).put("name", name).put("type", mime == null ? "application/octet-stream" : mime).put("size", f.length());
+                try (java.io.FileOutputStream o = new java.io.FileOutputStream(new java.io.File(dir, id + ".json"))) { o.write(meta.toString().getBytes(StandardCharsets.UTF_8)); }
+                if (mime != null && mime.startsWith("image/")) {
+                    android.graphics.BitmapFactory.Options op = new android.graphics.BitmapFactory.Options();
+                    op.inSampleSize = 8;
+                    android.graphics.Bitmap bm = android.graphics.BitmapFactory.decodeFile(f.getPath(), op);
+                    if (bm != null) {
+                        ByteArrayOutputStream tb = new ByteArrayOutputStream();
+                        android.graphics.Bitmap t = android.graphics.Bitmap.createScaledBitmap(bm, 160, Math.max(1, Math.round(bm.getHeight() * 160f / bm.getWidth())), true);
+                        t.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, tb);
+                        meta.put("thumb", "data:image/jpeg;base64," + android.util.Base64.encodeToString(tb.toByteArray(), android.util.Base64.NO_WRAP));
+                    }
+                }
+                out.put(meta.put("ok", true));
+            }
+            return new JSONObject().put("ok", true).put("files", out).toString();
+        } catch (Exception e) {
+            try { return new JSONObject().put("ok", false).put("error", String.valueOf(e.getMessage())).toString(); } catch (Exception x) { return "{\"ok\":false}"; }
+        }
+    }
+
+    // ---- voice: speech-to-text for the composer, text-to-speech for replies ----------
+    private android.webkit.PermissionRequest pendingWebMic;
+    private Runnable afterMicGrant;
+    private android.speech.tts.TextToSpeech tts;
+    private boolean ttsReady;
+    private android.speech.SpeechRecognizer recognizer;
+
+    boolean ensureMic(Runnable then) {
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) return true;
+        afterMicGrant = then;
+        requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 8);
+        return false;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(code, perms, res);
+        boolean granted = res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED;
+        if (code == 9 && pendingWebMic != null) {
+            if (granted) pendingWebMic.grant(new String[]{android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE}); else pendingWebMic.deny();
+            pendingWebMic = null;
+        }
+        if (code == 8) {
+            Runnable r = afterMicGrant; afterMicGrant = null;
+            if (granted && r != null) r.run();
+            else if (!granted) emit("micDenied", "{}");
+        }
+    }
+
+    /** One utterance; the result goes to the app UI as callback {ok, text}. */
+    void listen(String cb) {
+        runOnMain(() -> {
+            if (!ensureMic(() -> listen(cb))) return;
+            if (!android.speech.SpeechRecognizer.isRecognitionAvailable(this)) { reply(cb, "{\"ok\":false,\"error\":\"No speech recognition on this phone\"}"); return; }
+            if (recognizer != null) recognizer.destroy();
+            recognizer = android.speech.SpeechRecognizer.createSpeechRecognizer(this);
+            recognizer.setRecognitionListener(new android.speech.RecognitionListener() {
+                boolean done;
+                private void finish(String json) { if (done) return; done = true; reply(cb, json); }
+                @Override public void onReadyForSpeech(Bundle b) { emit("listening", "{\"state\":\"ready\"}"); }
+                @Override public void onBeginningOfSpeech() { }
+                @Override public void onRmsChanged(float v) { }
+                @Override public void onBufferReceived(byte[] b) { }
+                @Override public void onEndOfSpeech() { emit("listening", "{\"state\":\"end\"}"); }
+                @Override public void onError(int e) {
+                    finish("{\"ok\":false,\"error\":\"" + (e == android.speech.SpeechRecognizer.ERROR_NO_MATCH || e == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT ? "Didn't catch that" : "Mic error " + e) + "\",\"code\":" + e + "}");
+                }
+                @Override public void onResults(Bundle b) {
+                    java.util.ArrayList<String> r = b.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+                    try { finish(new JSONObject().put("ok", true).put("text", r == null || r.isEmpty() ? "" : r.get(0)).toString()); } catch (Exception ignored) { }
+                }
+                @Override public void onPartialResults(Bundle b) {
+                    java.util.ArrayList<String> r = b.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+                    if (r != null && !r.isEmpty()) emit("partialSpeech", "{\"text\":" + JSONObject.quote(r.get(0)) + "}");
+                }
+                @Override public void onEvent(int t, Bundle b) { }
+            });
+            Intent i = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            i.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            i.putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+            recognizer.startListening(i);
+        });
+    }
+
+    void stopListening() { runOnMain(() -> { if (recognizer != null) { recognizer.destroy(); recognizer = null; } }); }
+
+    /** Speaks text; then runs onDone (on the main thread). */
+    void speak(String text, Runnable onDone) {
+        runOnMain(() -> {
+            Runnable go = () -> {
+                String id = "u" + System.nanoTime();
+                tts.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
+                    @Override public void onStart(String u) { }
+                    @Override public void onDone(String u) { if (id.equals(u)) { emit("spoke", "{}"); if (onDone != null) runOnMain(onDone); } }
+                    @Override public void onError(String u) { if (id.equals(u)) { emit("spoke", "{}"); if (onDone != null) runOnMain(onDone); } }
+                });
+                String t = text.length() > 3800 ? text.substring(0, 3800) : text;
+                tts.speak(t, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, id);
+            };
+            if (tts != null && ttsReady) { go.run(); return; }
+            tts = new android.speech.tts.TextToSpeech(this, st -> {
+                ttsReady = st == android.speech.tts.TextToSpeech.SUCCESS;
+                if (ttsReady) runOnMain(go); else if (onDone != null) runOnMain(onDone);
+            });
+        });
+    }
+
+    void stopSpeaking() { runOnMain(() -> { if (tts != null) tts.stop(); }); }
+
     @Override
     protected void onDestroy() {
         if (current == this) current = null;
+        if (tts != null) tts.shutdown();
+        if (recognizer != null) recognizer.destroy();
         super.onDestroy();
     }
 

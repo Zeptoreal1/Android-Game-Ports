@@ -33,6 +33,16 @@ also has a Stop button. The **+** menu can screenshot another app and attach it 
 Screenshots need Android 11+. Apps that block screenshots stay black. ChatGPT is told never to enter
 passwords, payment details or one-time codes.
 
+### Floating bubble, tap ring and voice
+
+- **Floating bubble** (+ → Share screen): stays over every app. Messages typed or spoken there go
+  to the current chat with a screenshot of the app underneath; replies appear in the bubble.
+- **Tap ring**: every tap or swipe ChatGPT makes shows a ring on screen.
+- **Voice**: the send button becomes a mic when the box is empty (Android speech recognition).
+  *Live voice* (+ menu) listens, sends, reads the reply aloud with text-to-speech, and listens again.
+  The ChatGPT page may also use the microphone for its own voice mode.
+- **Attach files** (+ menu): up to 10 files, 25 MB each, uploaded to ChatGPT with the next message.
+
 ## Sign-in
 
 - **Sign in**: opens ChatGPT's login page in the app and returns as soon as you are signed in.

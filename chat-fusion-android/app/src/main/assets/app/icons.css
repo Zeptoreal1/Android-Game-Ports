@@ -99,3 +99,6 @@
 .ph-cursor-click::before { content: '\e7c8'; }
 .ph-textbox::before { content: '\eb0a'; }
 .ph-scan::before { content: '\ebb6'; }
+.ph-waveform::before { content: '\e802'; }
+.ph-paperclip::before { content: '\e39a'; }
+.ph-file::before { content: '\e230'; }

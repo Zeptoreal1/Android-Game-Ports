@@ -57,9 +57,14 @@ public class PhoneControlService extends AccessibilityService {
 
     interface Callback { void done(String json); }
 
+    final OverlayBubble bubble = new OverlayBubble(this);
+
     @Override protected void onServiceConnected() { instance = this; }
+    @Override public boolean onUnbind(Intent i) { bubble.hide(); hideBar(); instance = null; return super.onUnbind(i); }
+
+    void runOnMain(Runnable r) { main.post(r); }
+    void runOnMainDelayed(Runnable r, long ms) { main.postDelayed(r, ms); }
     @Override public void onInterrupt() { }
-    @Override public boolean onUnbind(Intent i) { hideBar(); instance = null; return super.onUnbind(i); }
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent e) {
@@ -131,9 +136,11 @@ public class PhoneControlService extends AccessibilityService {
         if (Build.VERSION.SDK_INT < 30) { cb.done("{\"ok\":false,\"error\":\"Screenshots need Android 11 or newer\"}"); return; }
         final boolean hadBar = bar != null && bar.getVisibility() == View.VISIBLE;
         if (hadBar) bar.setVisibility(View.INVISIBLE);
+        final boolean hadBubble = bubble.isShown();
+        if (hadBubble) bubble.setVisible(false);
         main.postDelayed(() -> takeScreenshot(Display.DEFAULT_DISPLAY, Executors.newSingleThreadExecutor(), new TakeScreenshotCallback() {
             @Override public void onSuccess(ScreenshotResult r) {
-                main.post(() -> { if (hadBar && bar != null) bar.setVisibility(View.VISIBLE); });
+                main.post(() -> { if (hadBar && bar != null) bar.setVisibility(View.VISIBLE); if (hadBubble) bubble.setVisible(true); });
                 try {
                     Bitmap hw = Bitmap.wrapHardwareBuffer(r.getHardwareBuffer(), r.getColorSpace());
                     Bitmap sw = hw.copy(Bitmap.Config.ARGB_8888, false);
@@ -158,10 +165,10 @@ public class PhoneControlService extends AccessibilityService {
                 } catch (Exception e) { cb.done(err(e)); }
             }
             @Override public void onFailure(int code) {
-                main.post(() -> { if (hadBar && bar != null) bar.setVisibility(View.VISIBLE); });
+                main.post(() -> { if (hadBar && bar != null) bar.setVisibility(View.VISIBLE); if (hadBubble) bubble.setVisible(true); });
                 cb.done("{\"ok\":false,\"error\":\"Screenshot failed (code " + code + "). Some apps block screenshots.\"}");
             }
-        }), hadBar ? 120 : 0);
+        }), (hadBar || hadBubble) ? 150 : 0);
     }
 
     // ---- actions ------------------------------------------------------------------
@@ -169,6 +176,7 @@ public class PhoneControlService extends AccessibilityService {
     void tap(double x, double y, long ms, Callback cb) {
         Path p = new Path();
         p.moveTo(toScreen(x), toScreen(y));
+        bubble.marker(toScreen(x), toScreen(y), toScreen(x), toScreen(y), ms);
         gesture(new GestureDescription.StrokeDescription(p, 0, Math.max(1, ms)), cb);
     }
 
@@ -176,16 +184,19 @@ public class PhoneControlService extends AccessibilityService {
         Path p = new Path();
         p.moveTo(toScreen(x1), toScreen(y1));
         p.lineTo(toScreen(x2), toScreen(y2));
+        bubble.marker(toScreen(x1), toScreen(y1), toScreen(x2), toScreen(y2), ms);
         gesture(new GestureDescription.StrokeDescription(p, 0, Math.max(50, Math.min(ms, 5000))), cb);
     }
 
     private void gesture(GestureDescription.StrokeDescription s, Callback cb) {
         GestureDescription g = new GestureDescription.Builder().addStroke(s).build();
+        final boolean hadBubble = bubble.isShown();
+        if (hadBubble) bubble.setVisible(false); // never tap our own bubble
         boolean sent = dispatchGesture(g, new GestureResultCallback() {
-            @Override public void onCompleted(GestureDescription d) { cb.done("{\"ok\":true}"); }
-            @Override public void onCancelled(GestureDescription d) { cb.done("{\"ok\":false,\"error\":\"gesture cancelled\"}"); }
+            @Override public void onCompleted(GestureDescription d) { if (hadBubble) bubble.setVisible(true); cb.done("{\"ok\":true}"); }
+            @Override public void onCancelled(GestureDescription d) { if (hadBubble) bubble.setVisible(true); cb.done("{\"ok\":false,\"error\":\"gesture cancelled\"}"); }
         }, main);
-        if (!sent) cb.done("{\"ok\":false,\"error\":\"gesture rejected\"}");
+        if (!sent) { if (hadBubble) bubble.setVisible(true); cb.done("{\"ok\":false,\"error\":\"gesture rejected\"}"); }
     }
 
     String clickText(String want) {

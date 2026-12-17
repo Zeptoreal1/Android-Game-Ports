@@ -27,6 +27,11 @@ window.Fusion = {
     else if (type === 'pageHidden') { if (d.id === 'setup') { ui.signWatch = false; checkSignIn(); } scheduleRender(); }
     else if (type === 'pageGone') onPageGone(d);
     else if (type === 'signedIn') onSignedIn();
+    else if (type === 'overlaySend') onOverlaySend(d);
+    else if (type === 'partialSpeech') { $('#input').value = d.text; autosize(); }
+    else if (type === 'listening') { ui.listening = d.state === 'ready'; updateSend(); }
+    else if (type === 'spoke') { if (ui.live) liveNext(); }
+    else if (type === 'micDenied') toast('Microphone permission is needed for voice');
     else if (type === 'phoneStop') S.chats.filter((c) => c.status === 'running').forEach(stopChat);
     else if (type === 'lowMemory') reapPages(0);
     else if (type === 'resume') { refreshPhone(); scheduleRender(); }
@@ -146,18 +151,50 @@ function toolList(chat) {
 function preamble(chat) {
   const proj = projectById(chat.projectId);
   const rel = (proj.related || []).length ? '\nRelated folders (context only, read-only): ' + proj.related.join(', ') : '';
+  const phone = phoneOn();
   return [
-    'You are working through Chat Fusion, a tool harness running on the user\'s Android phone.',
-    'Project folder: ' + proj.folder + ' (paths are relative to the phone workspace; stay inside this project).' + rel,
-    chat.parent ? 'You are worker "' + chat.workerName + '". Do your task, then call session_finish with a concise result.' : '',
-    'To call tools, reply with one or more fenced code blocks tagged fusion-tool, each holding one JSON object, e.g.',
+    '# Chat Fusion — operating instructions',
+    'You are connected to the user\'s Android phone through Chat Fusion, an app that runs real tools for you. You are NOT limited to text: you can read and write files, run shell commands' + (phone ? ', SEE the phone screen (screenshots + a list of on-screen elements) and CONTROL the phone (tap, swipe, type, press keys, open apps)' : '') + '. Never say you cannot see the screen or cannot act — use the tools.',
+    '',
+    '## How to call tools',
+    '- Reply with one or more fenced code blocks tagged `fusion-tool`, each holding exactly ONE JSON object with a "tool" field. Example:',
     '```fusion-tool\n{"tool":"read","path":"' + proj.folder + '/README.md"}\n```',
-    'Then stop and wait. Results arrive in the next message as fusion-result blocks (screenshots as attached images). Tools:',
+    '- After the tool blocks, STOP and wait. The app runs them in order and replies with `fusion-result` blocks (and screenshots as attached images).',
+    '- Up to 8 calls per message. Use plain JSON: double quotes, no comments, no trailing commas.',
+    '- When you need no tool, just answer normally.',
+    '',
+    '## Tools',
     ...toolList(chat).map((s) => '- ' + s),
-    phoneOn() ? 'For phone tasks: observe first, act, then observe again to check the result. Never enter passwords, payment details or one-time codes; hand those to the user with ask_user_to_run.' : '',
-    'The user approves actions when their settings ask for it. A denied call is final — do not retry it another way.',
-  ].filter(Boolean).join('\n');
+    '',
+    '## Workspace',
+    '- Project folder: ' + proj.folder + ' (paths are relative to the app workspace; stay inside this project).' + rel,
+    '- Commands run in Android\'s /system/bin/sh with toybox as the app\'s sandbox user: no root, no python/node/git by default. For things only the user can run (e.g. in Termux), use ask_user_to_run.',
+    phone ? [
+      '',
+      '## Phone control',
+      '- Coordinates are in "view space": the screen scaled to 720 px wide, the same size as the screenshots. Element bounds are [left, top, right, bottom]; tap the CENTER of an element.',
+      '- Loop: phone_observe → decide → act (phone_tap / phone_type / phone_swipe / phone_key / phone_open_app) → phone_observe again to confirm. Prefer phone_tap {"text": "..."} when the element has visible text.',
+      '- To scroll down, swipe up (e.g. {"tool":"phone_swipe","x1":360,"y1":1100,"x2":360,"y2":400}). Use phone_wait after opening apps or loading pages.',
+      '- Each tap shows a ring on the user\'s screen so they can follow along. Keep actions purposeful and explain briefly what you are doing.',
+      '- NEVER type passwords, payment details or one-time codes, and never confirm purchases, payments, deletions or messages to other people without the user asking for that exact action. Hand sensitive steps to the user with ask_user_to_run.',
+      '- Messages may arrive from a floating bubble with a screenshot of what the user is looking at: answer about that screen, and act on it when asked.',
+    ].join('\n') : '',
+    '',
+    '## Working style',
+    '- For multi-step work, call update_plan first and keep it updated (pending / in_progress / completed).',
+    chat.parent ? '- You are worker "' + chat.workerName + '". Do only your task, then call session_finish with a concise result.' : '- When the whole task is done, call session_finish with a short summary.',
+    '- The user approves actions when their settings ask for it. A denied call is final — do not retry it another way.',
+    '- Be concise in chat; put the work in the tools.',
+  ].filter((x) => x != null).join('\n').replace(/\n{3,}/g, '\n\n');
 }
+// Sent with every later message so ChatGPT keeps using the tools instead of saying it can't.
+function reminder(chat, shots) {
+  const names = toolList(chat).map((t) => t.split(' ')[0]).join(', ');
+  return '[Chat Fusion: you are connected to my Android phone and project through this app. Call tools with ```fusion-tool``` JSON blocks as in the first message. Tools: ' + names + '.' +
+    (shots ? ' A screenshot of my screen is attached.' : '') +
+    (phoneOn() ? ' To see my screen, call phone_observe — never say you cannot see it.' : '') + ']';
+}
+function cleanReply(t) { return String(t || '').replace(/```fusion-(tool|result)[\s\S]*?(```|$)/g, '').replace(/\n{3,}/g, '\n\n').trim(); }
 function parseTools(msg) {
   const calls = [];
   const tryAdd = (txt) => {
@@ -393,6 +430,7 @@ function failChat(chat, e) {
   push(chat, { kind: 'note', text: String(e && e.message || e), error: true });
   notifyAll(chat, 'failed', String(e && e.message || e));
   phoneBarDone();
+  if (chat.fromBubble) { Native.bubbleReply(String(e && e.message || e), 'error'); chat.fromBubble = false; }
 }
 function lastUser(chat) { for (let i = chat.items.length - 1; i >= 0; i--) if (chat.items[i].kind === 'user') return chat.items[i]; return null; }
 
@@ -411,7 +449,7 @@ async function runTurn(chat, text, images) {
   const rt = rtOf(chat);
   rt.abort = false;
   if (chat.mode === 'zero') return zeroRiskPrepare(chat, text);
-  const u = push(chat, { kind: 'user', text, images: images.map((i) => ({ id: i.id, thumb: i.thumb })), started: Date.now() });
+  const u = push(chat, { kind: 'user', text, images: images.map((i) => ({ id: i.id, thumb: i.thumb, name: i.name })), started: Date.now() });
   if (chat.title === 'New chat') chat.title = text.split('\n')[0].slice(0, 48) || 'Screenshot';
   await waitSlot(chat);
   chat.status = 'running'; chat.finished = null; chat.rounds = 0; touch(chat);
@@ -433,6 +471,8 @@ async function runTurn(chat, text, images) {
   }
   let payload = text;
   if (chat.mode === 'full' && !chat.primed) { payload = preamble(chat) + '\n\n---\nTask:\n' + text; chat.primed = true; }
+  else if (chat.mode === 'full') payload = text + '\n\n' + reminder(chat, images.length);
+  else if (images.length) payload = text;
   let outImages = images.map((i) => i.id);
   let goalLeft = chat.goal ? S.settings.goalRounds : 0;
   for (;;) {
@@ -467,6 +507,25 @@ async function runTurn(chat, text, images) {
   touch(chat);
   phoneBarDone();
   if (!rt.abort) notifyAll(chat, 'finished', chat.finished || lastAssistant(chat));
+  afterTurn(chat, rt.abort ? 'stopped' : 'done');
+}
+// Bubble replies, spoken replies and live voice.
+function afterTurn(chat, state) {
+  const reply = cleanReply(lastAssistant(chat)) || chat.finished || '';
+  if (chat.fromBubble) { Native.bubbleReply(reply || 'Done.', state); if (state !== 'done' || !chat.bubbleLive) chat.fromBubble = false; }
+  if (state === 'done' && chat.id === S.current && (ui.live || S.settings.speakReplies) && document.visibilityState === 'visible' && reply) {
+    Native.speak(reply); // live voice continues on the 'spoke' event
+  } else if (ui.live && chat.id === S.current) liveNext();
+}
+let speakWait = null;
+function onOverlaySend(d) {
+  let c = current();
+  if (!c || c.parent || c.mode === 'zero') { c = newChat(); S.current = c.id; }
+  const images = d.shot && d.shot.ok ? [{ id: d.shot.image, thumb: d.shot.thumb }] : [];
+  if (d.shot && !d.shot.ok) push(c, { kind: 'note', text: 'Screenshot failed: ' + d.shot.error, error: true });
+  if (c.status === 'running' || c.status === 'queued') { rtOf(c).steer.push(d.text); Native.bubbleReply(null, 'Added as a correction to the running task'); return; }
+  c.fromBubble = true; c.bubbleLive = !!d.live;
+  startTurn(c, d.text + (images.length ? '\n\n(Sent from the floating bubble with a screenshot of what I am looking at.)' : ''), images);
 }
 function phoneBarDone() { if (!S.chats.some((c) => c.status === 'running')) Native.phoneBarHide(); }
 async function pickOn(chat, m, effort) {
@@ -706,7 +765,7 @@ function render() {
   document.documentElement.dataset.theme = S.settings.theme;
   $('#chatTitle').textContent = c ? c.title : 'New chat';
   const proj = projectById(c ? c.projectId : S.projects[0].id);
-  $('#chatSub').textContent = proj.name + (c && STATUS_TEXT[c.status] ? ' · ' + STATUS_TEXT[c.status] : '') + (c && c.parent ? ' · worker' : '');
+  $('#chatSub').textContent = proj.name + (c && STATUS_TEXT[c.status] ? ' · ' + STATUS_TEXT[c.status] : '') + (c && c.parent ? ' · worker' : '') + (ui.live ? ' · Live voice' : '');
   $('#modelLabel').textContent = modelLabel(c);
   const mode = mode0(c);
   $('#modeLabel').textContent = MODES[mode].label;
@@ -734,8 +793,11 @@ function updateSend() {
   const running = c && (c.status === 'running' || c.status === 'queued');
   const empty = !$('#input').value.trim() && !ui.images.length;
   const btn = $('#btnSend');
-  btn.firstElementChild.className = 'ph ' + (running && empty ? 'ph-square' : 'ph-arrow-up');
-  btn.disabled = !running && empty;
+  const mic = !running && empty;
+  btn.firstElementChild.className = 'ph ' + (running && empty ? 'ph-square' : mic ? (ui.listening ? 'ph-waveform' : 'ph-microphone') : 'ph-arrow-up');
+  btn.disabled = false;
+  btn.classList.toggle('mic', mic);
+  btn.classList.toggle('listening', mic && !!ui.listening);
   $('#input').placeholder = running ? 'Send a correction while it works…' : mode0(c) === 'zero' && c && c.status === 'waiting' ? 'Paste ChatGPT\'s reply here…' : 'Ask anything...';
 }
 function renderRecovery(c) {
@@ -874,7 +936,7 @@ function buildActItem(it) {
 }
 function buildItem(c, it) {
   switch (it.kind) {
-    case 'user': return h('div', { class: 'msg user' }, it.images && it.images.length ? h('div', { class: 'msg-images' }, it.images.map((i) => h('img', { src: i.thumb, alt: 'Screenshot' }))) : null, it.text);
+    case 'user': return h('div', { class: 'msg user' }, it.images && it.images.length ? h('div', { class: 'msg-images' }, it.images.map((i) => i.thumb ? h('img', { src: i.thumb, alt: i.name || 'Screenshot' }) : h('div', { class: 'composer-file' }, ic('file'), h('span', {}, i.name || 'file')))) : null, it.text.replace(/\n\n\(Sent from the floating bubble[^)]*\)$/, ''));
     case 'assistant': return h('div', { class: 'msg assistant' }, richText(it.text));
     case 'note': return h('div', { class: 'note' + (it.error ? ' err' : '') }, it.text);
     case 'worker': return buildAgentRow(chatById(it.workerId), it.task, () => openChat(it.workerId));
@@ -951,7 +1013,7 @@ function renderPlan(c) {
 function renderComposerImages() {
   const box = $('#composerImages');
   box.classList.toggle('hidden', !ui.images.length);
-  box.replaceChildren(...ui.images.map((im, i) => h('div', { class: 'composer-image' }, h('img', { src: im.thumb, alt: 'Screenshot' }),
+  box.replaceChildren(...ui.images.map((im, i) => h('div', { class: 'composer-image' }, im.file ? h('div', { class: 'composer-file' }, ic('file'), h('span', {}, im.name)) : h('img', { src: im.thumb, alt: im.name || 'Screenshot' }),
     h('button', { 'aria-label': 'Remove', onclick: () => { ui.images.splice(i, 1); renderComposerImages(); updateSend(); } }, ic('x')))));
 }
 function groupLabel(t) {
@@ -1078,11 +1140,32 @@ function modePopover() {
 }
 function plusPopover() {
   openPopover([
+    h('button', { class: 'menu-item', onclick: () => { closePopover(); attachFiles(); } }, ic('paperclip'), h('span', { class: 't' }, 'Attach files', h('small', {}, 'Photos, PDFs, documents, code — sent to ChatGPT with your next message'))),
+    h('button', { class: 'menu-item', onclick: () => { closePopover(); setLive(!ui.live); } }, ic('microphone'), h('span', { class: 't' }, ui.live ? 'End live voice' : 'Live voice', h('small', {}, 'Talk hands-free: it listens, ChatGPT answers out loud, repeat'))),
+    h('button', { class: 'menu-item', onclick: () => { closePopover(); toggleBubble(!S.settings.bubble); } }, ic('cursor-click'), h('span', { class: 't' }, S.settings.bubble ? 'Hide the floating bubble' : 'Share screen (floating bubble)', h('small', {}, 'A bubble over every app: ask about what you see, ChatGPT gets a screenshot and can tap for you'))),
     h('button', { class: 'menu-item', onclick: () => { closePopover(); captureOtherApp(); } }, ic('camera'), h('span', { class: 't' }, 'Screenshot another app', h('small', {}, 'Switch to it; Chat Fusion captures it after 4 seconds and comes back'))),
     h('button', { class: 'menu-item', onclick: () => { closePopover(); phoneSheet(); } }, ic('device-mobile'), h('span', { class: 't' }, 'Phone control', h('small', {}, ui.phone.enabled ? 'On — ChatGPT can see and use your screen' : 'Off — turn on to let ChatGPT use your phone'))),
     h('button', { class: 'menu-item', onclick: () => { closePopover(); filesSheet(); } }, ic('folder-simple'), h('span', { class: 't' }, 'Project files')),
     h('button', { class: 'menu-item', onclick: () => { closePopover(); const c = current(); if (c && c.url) { c.pageOpen = true; page.load(pageOf(c), c.url); } page.show(c && c.pageOpen ? pageOf(c) : 'setup', c ? c.title : 'ChatGPT'); } }, ic('globe-hemisphere-west'), h('span', { class: 't' }, 'Open the ChatGPT page', h('small', {}, 'Attach files there, or check the live conversation'))),
   ], $('#btnPlus'));
+}
+async function attachFiles() {
+  const r = await nativeAsync('pickFiles');
+  if (!r.ok) return toast(r.error || 'Could not open files');
+  let n = 0;
+  for (const f of r.files || []) {
+    if (!f.ok) { toast(f.name + ': ' + f.error); continue; }
+    ui.images.push({ id: f.id, thumb: f.thumb || '', name: f.name, file: !f.thumb }); n++;
+  }
+  renderComposerImages(); updateSend();
+  if (n) toast(n + (n === 1 ? ' file' : ' files') + ' attached');
+}
+function toggleBubble(on) {
+  refreshPhone();
+  if (on && !ui.phone.enabled) { phoneSheet(); return toast('Turn on phone control first'); }
+  S.settings.bubble = on; save();
+  Native.bubble(on);
+  toast(on ? 'Bubble on — switch to any app and tap it' : 'Bubble hidden');
 }
 async function captureOtherApp() {
   refreshPhone();
@@ -1129,7 +1212,7 @@ async function diagnose(c) {
   openSheet('Diagnose', [h('p', { class: 'lead' }, 'Reading the ChatGPT page…')]);
   await sleep(c.pageOpen ? 300 : 3000);
   const r = await page.call(c.pageOpen ? pageOf(c) : id, '__fusion.debug()');
-  const text = JSON.stringify(Object.assign({ session: hasSession(), app: 'v3.1' }, r), null, 1);
+  const text = JSON.stringify(Object.assign({ session: hasSession(), app: 'v3.4' }, r), null, 1);
   openSheet('Diagnose', [h('p', { class: 'lead' }, 'This shows what the app finds on the ChatGPT page. No messages or account details are included.'),
     h('div', { class: 'cmd-box' }, h('pre', {}, text)),
     h('div', { class: 'ureq-actions', style: 'margin-top:12px' }, h('button', { class: 'btn-pill', onclick: () => { Native.copy(text); toast('Copied'); } }, ic('copy'), 'Copy'),
@@ -1311,6 +1394,8 @@ function phoneSheet() {
     h('div', { class: 'group-title' }, 'Permissions'),
     seg('See the screen', 'Read the screen and take screenshots', p.phoneSee, [['ask', 'Ask'], ['auto', 'Allow'], ['off', 'Off']], (v) => { p.phoneSee = v; }, phoneSheet),
     seg('Act on the phone', 'Tap, swipe, type, keys and open apps', p.phoneAct, [['ask', 'Ask'], ['auto', 'Allow'], ['off', 'Off']], (v) => { p.phoneAct = v; }, phoneSheet),
+    on ? sw('Floating bubble (share screen)', 'Chat over any app; each message can include a screenshot. A ring shows every tap ChatGPT makes.', () => !!S.settings.bubble, (v) => toggleBubble(v)) : null,
+    sw('Read replies aloud', 'Uses Android text-to-speech', () => !!S.settings.speakReplies, (v) => { S.settings.speakReplies = v; }),
     h('p', { class: 'fine lead', style: 'margin-top:8px' }, 'It never types passwords, payment details or one-time codes: those come to you as a step. Apps that block screenshots (banking, protected video) stay black.'),
     on ? h('div', { class: 'group-title' }, 'Try it') : null,
     on ? h('div', { class: 'ureq-actions' },
@@ -1405,10 +1490,34 @@ function dockDone(id, res) {
 }
 
 // ================================================================ composer
+async function voiceInput() {
+  if (ui.listening) { Native.stopListening(); ui.listening = false; updateSend(); return; }
+  ui.listening = true; updateSend();
+  const r = await nativeAsync('listen');
+  ui.listening = false; updateSend();
+  if (!r.ok) { if (ui.live && r.code !== 7 && r.code !== 6) toast(r.error); if (ui.live) liveNext(); return; }
+  if (!r.text) { if (ui.live) liveNext(); return; }
+  $('#input').value = r.text; autosize();
+  onSend();
+}
+// Live voice: listen → send → ChatGPT answers (spoken) → listen again.
+function liveNext() {
+  if (!ui.live) return;
+  const c = current();
+  if (c && (c.status === 'running' || c.status === 'queued')) { clearTimeout(speakWait); speakWait = setTimeout(liveNext, 1200); return; }
+  clearTimeout(speakWait); speakWait = setTimeout(voiceInput, 400);
+}
+function setLive(on) {
+  ui.live = on;
+  if (on) { toast('Live voice on — speak; it answers out loud and listens again'); liveNext(); }
+  else { Native.stopListening(); Native.stopSpeaking(); ui.listening = false; toast('Live voice off'); }
+  scheduleRender();
+}
 function onSend() {
   const inp = $('#input');
   const text = inp.value.trim();
   let c = current();
+  if (!text && !ui.images.length && !(c && (c.status === 'running' || c.status === 'queued'))) { voiceInput(); return; }
   if (!text && !ui.images.length) { if (c && (c.status === 'running' || c.status === 'queued')) stopChat(c); return; }
   if (!S.setup.signedIn && mode0(c) !== 'zero') { signInSheet(); return toast('Sign in to ChatGPT first'); }
   if (!c) { c = newChat(); S.current = c.id; }
@@ -1420,7 +1529,7 @@ function onSend() {
     push(c, { kind: 'note', text: 'Correction queued — it goes with the next message to ChatGPT.' });
     return;
   }
-  const body = text || 'Here is a screenshot of my screen.';
+  const body = text || (images.some((i) => i.file || /^file-/.test(i.id)) ? 'Here are the files I attached.' : 'Here is a screenshot of my screen.');
   const full = c.checkpoint ? 'Checkpoint from the previous chat:\n' + c.checkpoint + '\n\n' + body : body;
   c.checkpoint = null;
   startTurn(c, full, images);
@@ -1462,6 +1571,7 @@ for (const c of S.chats) {
   }
 }
 refreshPhone();
+if (S.settings.bubble && ui.phone.enabled) Native.bubble(true);
 if (hasSession()) S.setup.signedIn = true;
 render();
 const crash = Native.lastCrash ? Native.lastCrash() : '';

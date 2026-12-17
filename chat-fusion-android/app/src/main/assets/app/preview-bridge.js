@@ -137,6 +137,9 @@
     phoneClickText: (t, cb) => phoneReply(cb, { clicked: t }), phoneType: (t, a, e, cb) => phoneReply(cb, {}),
     phoneKey: (k, cb) => phoneReply(cb, {}), phoneListApps: (cb) => phoneReply(cb, { apps: [{ name: 'Settings', package: 'com.android.settings' }] }),
     phoneOpenApp: (n, cb) => phoneReply(cb, { opened: 'com.android.settings' }), phoneAsk: (q, cb) => phoneReply(cb, { allowed: true }),
-    phoneBar() {}, phoneBarHide() {}, appToFront() {}, appToBack() {},
+    phoneBar() {}, phoneBarHide() {},
+    pickFiles: (cb) => phoneReply(cb, { files: [{ ok: true, id: 'file-1-0', name: 'budget-2026.pdf', type: 'application/pdf' }] }),
+    listen: (cb) => phoneReply(cb, { text: 'What is on my screen right now?' }), stopListening() {}, speak() {}, stopSpeaking() {},
+    bubble() {}, bubbleReply() {}, appToFront() {}, appToBack() {},
   };
 })();

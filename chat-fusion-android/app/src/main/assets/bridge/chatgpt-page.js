@@ -66,10 +66,32 @@
     if (a.length) return a;
     // Fallbacks for layouts without role attributes: turns announced as "ChatGPT said",
     // then rendered markdown blocks (user messages are plain text, not markdown).
-    var said = $all('h1, h2, h3, h4, h5, h6, [class*="sr-only"]').filter(function (x) { return /^ChatGPT said/i.test(textOf(x)); })
-      .map(function (x) { return x.closest('article, [data-testid^="conversation-turn-"]') || x.parentElement; });
+    var said = saidTurns(/^ChatGPT said/i);
     if (said.length) return said;
     return $all('.markdown').filter(function (el) { return !el.parentElement.closest('.markdown') && !el.closest('form') && !el.closest(USER); });
+  }
+  // Screen-reader headings ("ChatGPT said:", "You said:") mark turns in some layouts. Climb to
+  // the turn: the largest ancestor that still holds only this one heading.
+  function saidHeads(re) {
+    return $all('h1, h2, h3, h4, h5, h6, [class*="sr-only"]').filter(function (x) { return re.test((x.textContent || '').trim()) && (x.textContent || '').trim().length < 20; });
+  }
+  function saidTurns(re) {
+    var all = saidHeads(/^(ChatGPT|You) said/i);
+    return saidHeads(re).map(function (h) {
+      var turn = h.closest('article, [data-testid^="conversation-turn-"]');
+      if (turn) return turn;
+      var el = h.parentElement;
+      while (el && el.parentElement && el.parentElement !== document.body) {
+        var n = all.filter(function (o) { return el.parentElement.contains(o); }).length;
+        if (n > 1) break;
+        el = el.parentElement;
+      }
+      return el;
+    }).filter(function (el, i, arr) { return el && arr.indexOf(el) === i; });
+  }
+  function userMessages() {
+    var u = $all(USER);
+    return u.length ? u : saidTurns(/^You said/i);
   }
   var LIMIT_RE = /(you('|’)ve|you have) (hit|reached) (your|the) .{0,40}limit|usage (cap|limit)|limit (resets|will reset)|until your limit resets|upgrade to (plus|go|pro) to keep using|responses will use another model/i;
   function limitText() {
@@ -96,13 +118,14 @@
   function readMessage(el) {
     if (!el) return null;
     var md = el.querySelector('[data-assistant-markdown-root], .markdown') || el;
+    var text = (md.innerText || md.textContent || '').replace(/^\s*ChatGPT said:?\s*/i, '');
     var code = $all('pre', md).map(function (pre) {
       var c = pre.querySelector('code');
       var cls = c ? String(c.className || '') : '';
       var lang = (cls.match(/language-([\w-]+)/) || [])[1] || '';
       return { lang: lang, text: (c || pre).textContent };
     });
-    return { text: md.innerText, code: code, id: el.getAttribute('data-message-id') || '' };
+    return { text: text, code: code, id: el.getAttribute('data-message-id') || '' };
   }
 
   function busy() {
@@ -161,11 +184,11 @@
       state.lastSend.sentAt = Date.now();
       state.lastSend.clicks = (state.lastSend.clicks || 0) + 1;
       // Check that it really went: the box empties or a new message appears. Otherwise retry.
-      var users = $all(USER).length, asst = assistantMessages().length;
+      var users = userMessages().length, asst = assistantMessages().length;
       setTimeout(function () {
         if (state.lastSend.seq !== seq) return;
         var e2 = composerEl();
-        var gone = !e2 || !textOf(e2) || $all(USER).length > users || assistantMessages().length > asst || busy();
+        var gone = !e2 || !textOf(e2) || userMessages().length > users || assistantMessages().length > asst || busy();
         if (!gone && state.lastSend.clicks < 4) { state.lastSend.status = 'retrying'; clickSend(seq, 0); }
       }, 1800);
       return;
@@ -229,6 +252,19 @@
     }, 600);
     setTimeout(function () {
       var row = findRow();
+      if (!row) {
+        // The wanted row may sit one level down (e.g. "6.2 Sol" ▸ Instant / Medium / High).
+        var subs = menuItems().filter(function (i) { return i.getAttribute('aria-haspopup') === 'menu' || i.hasAttribute('data-has-submenu') || /›|▸|>$/.test(firstLine(i)); });
+        if (subs.length) {
+          press(subs[0]);
+          subs[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+          return setTimeout(function () {
+            var r2 = findRow();
+            if (r2) { press(r2); state.modelResult = { status: 'selected', model: model.label, via: 'submenu' }; }
+            else { var seen2 = menuItems().map(firstLine).filter(Boolean).slice(0, 10); closeMenus(); state.modelResult = { status: 'missing', reason: 'picker shows: ' + seen2.join(', ') }; }
+          }, 600);
+        }
+      }
       if (row && row.querySelector && !row.matches('button, [role="menuitemradio"], [role="menuitem"], [role="option"], [role="radio"]')) row = row.querySelector('button, [role="button"]') || row;
       if (!row) {
         var seen = menuItems().map(firstLine).filter(Boolean).slice(0, 8);
@@ -262,7 +298,7 @@
       return {
         ok: true, url: location.href, title: document.title,
         composer: !!composer, signedIn: !!composer && !loginBtn,
-        busy: busy(), assistantCount: msgs.length, userCount: $all(USER).length,
+        busy: busy(), assistantCount: msgs.length, userCount: userMessages().length,
         lastComplete: !!(last && ((last.hasAttribute('data-message-complete') && last.getAttribute('data-message-complete') !== 'false') || (last.closest(TURN) && last.closest(TURN).querySelector(COMPLETE)) || (last.parentElement && last.parentElement.parentElement && last.parentElement.parentElement.querySelector(COMPLETE)))),
         limit: limitText(),
         last: readMessage(last), model: modelBtn ? (modelBtn.innerText || '').trim() : '',
@@ -277,7 +313,7 @@
         size: [innerWidth, innerHeight], composer: ed ? (ed.tagName + (ed.id ? '#' + ed.id : '') + ' "' + textOf(ed).slice(0, 40) + '"') : 'none',
         composerHits: COMPOSER_LIST.map(function (q) { return q + ' → ' + $all(q).length + '/' + $all(q).filter(visible).length; }),
         sendButtons: sends.map(function (b) { return (b.getAttribute('data-testid') || b.id || b.getAttribute('aria-label') || 'button') + (b.disabled ? ' disabled' : '') + (visible(b) ? '' : ' hidden'); }),
-        stop: busy(), limit: limitText().slice(0, 80), probe: probe(), markdown: $all('.markdown').length, roleAssistant: $all('[data-message-author-role="assistant"]').length, articles: $all('article').length, assistant: assistantMessages().length, user: $all(USER).length, turns: $all(TURN).length,
+        stop: busy(), limit: limitText().slice(0, 80), probe: probe(), markdown: $all('.markdown').length, roleAssistant: $all('[data-message-author-role="assistant"]').length, articles: $all('article').length, assistant: assistantMessages().length, user: userMessages().length, turns: $all(TURN).length,
         modelButton: (function (b) { return b ? textOf(b) || b.getAttribute('aria-label') : 'none'; })(modelButton()),
         lastSend: state.lastSend, setVia: state.lastSetVia || '' };
     },

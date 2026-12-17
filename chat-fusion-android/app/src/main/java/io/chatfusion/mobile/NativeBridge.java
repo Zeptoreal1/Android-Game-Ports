@@ -80,6 +80,15 @@ public class NativeBridge {
                 JSONArray ids = new JSONArray(imageIdsJson), files = new JSONArray();
                 for (int i = 0; i < ids.length(); i++) {
                     String img = ids.getString(i);
+                    if (img.matches("file-\\d+-\\d+")) {
+                        File dir = new File(act.getCacheDir(), "attach");
+                        File bin = new File(dir, img + ".bin"), meta = new File(dir, img + ".json");
+                        if (!bin.exists() || !meta.exists()) continue;
+                        JSONObject m = new JSONObject(new String(readBytes(meta, 65536), java.nio.charset.StandardCharsets.UTF_8));
+                        files.put(new JSONObject().put("name", m.optString("name", img)).put("type", m.optString("type", "application/octet-stream"))
+                                .put("data", android.util.Base64.encodeToString(readBytes(bin, 25 * 1024 * 1024), android.util.Base64.NO_WRAP)));
+                        continue;
+                    }
                     if (!img.matches("shot-\\d+")) continue;
                     File f = new File(new File(act.getCacheDir(), "shots"), img + ".jpg");
                     if (!f.exists()) continue;
@@ -121,6 +130,23 @@ public class NativeBridge {
 
     @JavascriptInterface public boolean hasSession() { return MainActivity.hasSession(); }
     @JavascriptInterface public void signInWatch() { act.runOnMain(act::watchSignIn); }
+
+    @JavascriptInterface public void pickFiles(String cb) { act.pickFiles(cb); }
+
+    // ---- voice and the floating bubble
+    @JavascriptInterface public void listen(String cb) { act.listen(cb); }
+    @JavascriptInterface public void stopListening() { act.stopListening(); }
+    @JavascriptInterface public void speak(String text) { act.speak(text, null); }
+    @JavascriptInterface public void stopSpeaking() { act.stopSpeaking(); }
+    @JavascriptInterface public void bubble(boolean on) {
+        PhoneControlService p = PhoneControlService.instance;
+        if (p == null) return;
+        act.runOnMain(() -> { if (on) p.bubble.show(); else p.bubble.hide(); });
+    }
+    @JavascriptInterface public void bubbleReply(String text, String state) {
+        PhoneControlService p = PhoneControlService.instance;
+        if (p != null) p.bubble.setReply(text, state);
+    }
 
     @JavascriptInterface public String lastCrash() { return CrashLog.takeLast(act); }
 
