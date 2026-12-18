@@ -255,7 +255,8 @@ function jsonSpans(t) {
 }
 // Removes tool calls from displayed text, fenced or not.
 function stripToolText(t) {
-  let s = String(t || '');
+  // Whole fenced tool blocks first, so no empty ``` fence is left behind; then unfenced calls.
+  let s = String(t || '').replace(/```fusion-(tool|result)[^\n]*\n[\s\S]*?(```|$)/g, '');
   const spans = jsonSpans(s).reverse();
   for (const sp of spans) { let a = sp.start; const pre = s.slice(Math.max(0, a - 20), a); const m = pre.match(/fusion-tool\s*$/); if (m) a -= m[0].length; s = s.slice(0, a) + s.slice(sp.end); }
   return s.replace(/```fusion-(tool|result)\s*```/g, '').replace(/\n{3,}/g, '\n\n').trim();
@@ -1405,7 +1406,7 @@ async function diagnose(c) {
   openSheet('Diagnose', [h('p', { class: 'lead' }, 'Reading the ChatGPT page…')]);
   await sleep(c.pageOpen ? 300 : 3000);
   const r = await page.call(c.pageOpen ? pageOf(c) : id, '__fusion.debug()');
-  const text = JSON.stringify(Object.assign({ session: hasSession(), app: 'v3.6.6' }, r), null, 1);
+  const text = JSON.stringify(Object.assign({ session: hasSession(), app: 'v3.7' }, r), null, 1);
   openSheet('Diagnose', [h('p', { class: 'lead' }, 'This shows what the app finds on the ChatGPT page. No messages or account details are included.'),
     h('div', { class: 'cmd-box' }, h('pre', {}, text)),
     h('div', { class: 'ureq-actions', style: 'margin-top:12px' }, h('button', { class: 'btn-pill', onclick: () => { Native.copy(text); toast('Copied'); } }, ic('copy'), 'Copy'),
@@ -1802,3 +1803,21 @@ if (crash) openSheet('Chat Fusion closed unexpectedly', [h('p', { class: 'lead' 
   h('div', { class: 'err-box' }, clipText(crash, 4000)), h('div', { class: 'ureq-actions', style: 'margin-top:12px' }, h('button', { class: 'btn-pill', onclick: () => { Native.copy(crash); toast('Copied'); } }, ic('copy'), 'Copy report'))]);
 else if (!S.setup.signedIn && !S.chats.length) setTimeout(signInSheet, 300);
 window.FusionApp = { S, ui, runTool, permissionsSheet: () => permissionsSheet(), shizukuSheet: () => shizukuSheet(), onTunnelUrl: (d) => onTunnelUrl(d), toolManager: () => toolManager(), mcpSheet: () => mcpSheet(), persistentSheet: () => persistentSheet(), phoneFilesSheet: () => phoneFilesSheet(), toolDetail: (n) => toolDetail(n), render, openChat, newChat, push, touch, modelPopover, modePopover, plusPopover, settingsSheet, setupSheet, agentsSheet, filesSheet, notifySheet, phoneSheet, signInSheet, chatMenu, startTurn, rtOf };
+
+// ---- Material 3 touch feedback: a ripple from the touch point, and a tinted top bar on scroll.
+(function m3Touch() {
+  const SEL = '.tb-btn, .btn-pill, .btn-quiet, .menu-item, .side-item, .side-chat, .cz, .model-chip, .send, .seg button, .suggest button';
+  document.addEventListener('pointerdown', (e) => {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const el = e.target.closest && e.target.closest(SEL);
+    if (!el || el.disabled) return;
+    const r = el.getBoundingClientRect(), d = Math.hypot(r.width, r.height) * 2;
+    const s = document.createElement('span');
+    s.className = 'm3-ripple';
+    s.style.cssText = 'width:' + d + 'px;height:' + d + 'px;left:' + (e.clientX - r.left - d / 2) + 'px;top:' + (e.clientY - r.top - d / 2) + 'px';
+    el.appendChild(s);
+    setTimeout(() => s.remove(), 600);
+  }, { passive: true });
+  const tl = document.querySelector('.timeline'), bar = document.querySelector('.app-topbar');
+  if (tl && bar) tl.addEventListener('scroll', () => bar.classList.toggle('scrolled', tl.scrollTop > 4), { passive: true });
+})();

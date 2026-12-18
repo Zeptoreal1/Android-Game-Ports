@@ -125,10 +125,15 @@ function workerSource(code) {
     '    catch (err) { postMessage({ type: "done", error: String(err && err.message || err) }); } } };\n' +
     'postMessage({ type: "ready" });\n';
 }
+// Blob workers can be refused for file:// pages in some WebViews; a data: URL worker is the fallback.
+function makeWorker(src) {
+  try { return new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' }))); }
+  catch (e) { return new Worker('data:text/javascript;charset=utf-8,' + encodeURIComponent(src)); }
+}
 function workerSyntax(code) {
   return new Promise((resolve) => {
     let w;
-    try { w = new Worker(URL.createObjectURL(new Blob([workerSource(code)], { type: 'text/javascript' }))); }
+    try { w = makeWorker(workerSource(code)); }
     catch (e) { resolve('sandbox unavailable: ' + e.message); return; }
     const end = (v) => { clearTimeout(timer); w.terminate(); resolve(v); };
     const timer = setTimeout(() => end(null), 3000);
@@ -139,7 +144,7 @@ function workerSyntax(code) {
 function runScript(t, args, inner, logs) {
   return new Promise((resolve) => {
     let w, calls = 0;
-    try { w = new Worker(URL.createObjectURL(new Blob([workerSource(t.impl)], { type: 'text/javascript' }))); }
+    try { w = makeWorker(workerSource(t.impl)); }
     catch (e) { resolve({ ok: false, error: 'Sandbox unavailable: ' + e.message }); return; }
     const handle = { stop: () => end({ ok: false, error: 'Stopped' }) };
     tbRunning.add(handle);
@@ -880,6 +885,25 @@ function toolManager() {
       h('button', { class: 'btn-pill', onclick: async () => { const t = Native.paste(); const r = await tbTool(current() || mcpChat(), { id: 'x', byUser: true }, { tool: 'tool_import', json: t }); toast(r.ok ? 'Imported ' + r.imported : r.error); toolManager(); } }, ic('download-simple'), 'Import from clipboard')),
   ], true);
 }
+// Why a tool-builder call failed, in one line.
+function tbWhy(r) {
+  const v = r.validation || r;
+  if (v && Array.isArray(v.errors) && v.errors.length) return v.errors[0] + (v.errors.length > 1 ? ' (+' + (v.errors.length - 1) + ' more)' : '');
+  if (r.result && r.result.error) return r.result.error;
+  return r.error || 'no reason given';
+}
+// A readable result card: what happened, every error and warning, then the raw JSON.
+function tbResultView(label, r) {
+  const v = r.validation || (Array.isArray(r.errors) ? r : null);
+  const ok = r.ok !== false;
+  return h('div', { class: 'tb-result ' + (ok ? 'ok' : 'bad') },
+    h('div', { class: 'tb-result-head' }, ic(ok ? 'check-circle' : 'warning'), h('b', {}, label[0].toUpperCase() + label.slice(1) + (ok ? ' passed' : ' failed'))),
+    !ok && !(v && v.errors && v.errors.length) ? h('p', {}, tbWhy(r)) : null,
+    v && v.errors && v.errors.length ? h('ul', { class: 'tb-errs' }, ...v.errors.map((e) => h('li', {}, e))) : null,
+    v && v.warnings && v.warnings.length ? h('ul', { class: 'tb-warns' }, ...v.warnings.map((e) => h('li', {}, e))) : null,
+    r.next ? h('p', { class: 'fine' }, 'Next: ' + r.next) : null,
+    h('details', {}, h('summary', {}, 'Details'), codeBlock(JSON.stringify(r, null, 2), 'json')));
+}
 function toolDetail(name) {
   const x = tbGet(name);
   if (!x) return toolManager();
@@ -887,11 +911,25 @@ function toolDetail(name) {
   const chat = current() || mcpChat();
   const src = h('textarea', { class: 'code-edit', spellcheck: 'false', rows: 12 }, x.kind === 'workflow' ? JSON.stringify(x.impl, null, 2) : x.impl);
   const schema = h('textarea', { class: 'code-edit', spellcheck: 'false', rows: 6 }, JSON.stringify(x.input, null, 2));
-  const testArgs = h('input', { value: JSON.stringify((x.test && x.test.args) || {}), placeholder: '{"query": "…"}' });
+  const sample = () => Object.fromEntries(Object.entries((x.input && x.input.properties) || {}).map(([k, v]) => [k, ({ number: 0, integer: 0, boolean: false, array: [], object: {} })[v && v.type] ?? '']));
+  const testArgs = h('input', { value: JSON.stringify((x.test && x.test.args) || sample()), placeholder: '{"query": "…"}' });
   const out = h('div');
   const builtin = [...builtinNames()].filter((n) => !TB_NEVER.has(n) && n !== x.name).concat(tbAll().filter((y) => y.name !== x.name).map((y) => y.name));
   const logs = ((S.toolLogs || {})[x.name] || []).slice(0, 15);
-  const act = async (call) => { const r = await tbTool(chat, { id: 'mgr-' + Date.now(), byUser: true }, Object.assign({ name: x.name }, call)); out.replaceChildren(codeBlock(JSON.stringify(r, null, 2), 'json')); if (r.ok === false) toast(r.error || 'Failed'); return r; };
+  // The sheet re-renders after most actions, so the last result is kept per tool and shown again.
+  const show = () => { const last = (ui.tbLast || {})[x.name]; out.replaceChildren(last ? tbResultView(last.label, last.r) : ''); };
+  const act = async (call, label) => {
+    const k = String(call.tool || '').replace(/^tool_/, '');
+    label = label || ({ validate: 'Validation', test: 'Test', register: 'Registration', edit: 'Save', enable: 'Enable', disable: 'Disable', export: 'Export', rollback: 'Restore', delete: 'Delete' })[k] || k;
+    out.replaceChildren(h('p', { class: 'fine lead' }, label + '…'));
+    let r;
+    try { r = await tbTool(chat, { id: 'mgr-' + Date.now(), byUser: true }, Object.assign({ name: x.name }, call)); }
+    catch (e) { r = { ok: false, error: String(e && e.message || e) }; }
+    (ui.tbLast = ui.tbLast || {})[x.name] = { label, r };
+    show();
+    if (r.ok === false) toast(label + ' failed: ' + tbWhy(r));
+    return r;
+  };
   openSheet(x.name, [
     h('p', { class: 'lead' }, x.description),
     h('div', { class: 'row tags' }, h('span', { class: 'tag' }, x.kind), h('span', { class: 'tag' }, 'v' + x.version), h('span', { class: 'tag' }, x.status),
@@ -915,10 +953,10 @@ function toolDetail(name) {
     h('div', { class: 'group-title' }, 'Test'),
     h('label', { class: 'field' }, 'Arguments (JSON)', testArgs),
     h('div', { class: 'ureq-actions' },
-      h('button', { class: 'btn-pill', onclick: async () => { const a = J(testArgs.value); if (a.ok === false && a.error === 'bad json') return toast('Arguments are not valid JSON'); if (x.perms.some((p) => !TB_READONLY.has(p))) { closeSheet(); S.current = chat.id; render(); toast('Testing ' + x.name + ' — approve its steps in this chat'); const r = await act({ tool: 'tool_test', args: a }); toast(r.ok ? 'Test passed' : 'Test failed: ' + (r.error || '')); return; } await act({ tool: 'tool_test', args: a }); } }, ic('play'), 'Run test'),
+      h('button', { class: 'btn-pill', onclick: async () => { const a = J(testArgs.value); if (a.ok === false && a.error === 'bad json') return toast('Arguments are not valid JSON'); if (x.perms.some((p) => !TB_READONLY.has(p))) { closeSheet(); S.current = chat.id; render(); toast('Testing ' + x.name + ' — approve its steps in this chat'); const r = await act({ tool: 'tool_test', args: a }); toast(r.ok ? 'Test passed' : 'Test failed: ' + tbWhy(r)); return; } await act({ tool: 'tool_test', args: a }); } }, ic('play'), 'Run test'),
       h('button', { class: 'btn-pill', onclick: () => act({ tool: 'tool_register' }).then(() => toolDetail(name)) }, ic('seal-check'), 'Register'),
       h('button', { class: 'btn-pill', onclick: async () => { const r = await act({ tool: 'tool_export' }); if (r.ok) { Native.copy(JSON.stringify(r.json, null, 2)); toast('Exported and copied'); } } }, ic('export'), 'Export')),
-    out,
+    (show(), out),
     (x.versions || []).length ? h('div', { class: 'group-title' }, 'Versions') : null,
     ...(x.versions || []).map((v) => h('div', { class: 'setting' }, h('span', { class: 't' }, 'v' + v.version + ' · ' + v.status, h('small', {}, (v.note || '') + ' · ' + new Date(v.updated || 0).toLocaleString())),
       h('button', { class: 'btn-pill', onclick: () => act({ tool: 'tool_rollback', version: v.version }).then(() => toolDetail(name)) }, 'Restore'))),

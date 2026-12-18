@@ -119,3 +119,13 @@ Codex reads this file and CI.json at the start of repository work. The scheduled
   - The preview mock has a `window.__slowReplyMs` hook.
 - Tested in the preview: a reply delayed 95 s was read and the task continued; before this change it failed at 45 s. Not tested on a device.
 - v3.6.6: a possible endless wait after v3.6.5 is fixed (not reproduced on a device). busy() now only counts a bare thinking line under 60 chars with no markdown root, and a reply with no text change for 45 s ends the turn even if busy stays on.
+
+## Chat Fusion v3.7 (verified facts)
+- **User report:** in the Tool Manager, "Validate" (and every other button) showed only "Failed".
+  - Cause: `act()` rendered the result, then `.then(() => toolDetail(name))` re-rendered the sheet and wiped it. Validate results carry `errors[]` but no `error`, so the toast said "Failed".
+  - Fix: the last result per tool is kept (`ui.tbLast`) and shown as a readable card (`tbResultView`) with every error and warning. Toasts give the first reason (`tbWhy`). Test arguments are pre-filled from the input schema.
+  - The sandbox falls back to a data: URL worker if the blob Worker can't be constructed. This was never confirmed as the cause on the device.
+- **Rendering bug:** `stripToolText` removed tool JSON but left an empty ``` fence, which showed as empty "text" code boxes. It now removes whole fenced tool blocks first.
+- **UI:** a Material 3 layer, `assets/app/m3.css`, loaded after app.css. It covers shapes, type, top app bar, bottom sheets with a handle, M3 switch, segmented buttons, outlined fields, menus, navigation drawer, snackbar, a touch ripple (app.js `m3Touch`) and motion.
+  - Colours still come from the theme tokens, so themes and theme_set are unchanged.
+- **Tested:** the preview only (shoot2 errors [], tm.js, tb.js, tcf.js). Not tested on a device.

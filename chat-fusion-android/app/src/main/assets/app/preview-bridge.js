@@ -13,6 +13,7 @@
   const sim = {}; // per page id
 
   function script(text) {
+    if (window.__replies && window.__replies.length) return window.__replies.shift();
     // Scripted phone-control demo.
     if (/Task:/.test(text) && /dark mode/i.test(text)) {
       return 'I\'ll open Settings and find the display options.\n\n```fusion-tool\n{"tool":"update_plan","steps":[{"text":"Open Settings","status":"in_progress"},{"text":"Find Display","status":"pending"},{"text":"Turn on Dark theme","status":"pending"}]}\n```\n```fusion-tool\n{"tool":"phone_open_app","name":"Settings"}\n```';
