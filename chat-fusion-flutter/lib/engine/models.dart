@@ -49,8 +49,8 @@ class PlanStep {
 }
 
 /// Execution modes (Chat On Steroids' Normal / Goal / Steer / Workers / Plan, adapted).
-const modes = ['normal', 'always', 'steer', 'parallel', 'plan'];
-const modeLabels = {'normal': 'Normal', 'always': 'Persistent', 'steer': 'Steer', 'parallel': 'Parallel', 'plan': 'Plan'};
+const modes = ['normal', 'live', 'always', 'steer', 'parallel', 'plan'];
+const modeLabels = {'normal': 'Normal', 'live': 'Live Assist', 'always': 'Persistent', 'steer': 'Steer', 'parallel': 'Parallel', 'plan': 'Plan'};
 
 class Chat {
   Chat({required this.id, this.title = 'New chat', this.model = 'current', this.effort = '', this.projectId = 'scratch', this.parent, this.workerName});
@@ -199,6 +199,14 @@ class Settings {
   int taskMinutes = 0;
   String githubUser = '';
   List<Map<String, dynamic>> customTools = [];
+  /// The AI provider: 'chatgpt' (the ChatGPT web page) or 'api' (an OpenAI-compatible endpoint).
+  String provider = 'chatgpt';
+  String apiBase = '';
+  String apiModel = '';
+  bool apiVision = true;
+  /// Live Assist: listen and speak, and an optional session limit in minutes (0 = none).
+  bool liveVoice = true;
+  int liveMinutes = 0;
 
   Map<String, dynamic> toJson() => {
         'write': write, 'exec': exec, 'phoneSee': phoneSee, 'phoneAct': phoneAct, 'files': files, 'shizuku': shizuku, 'read': read,
@@ -207,6 +215,7 @@ class Settings {
         'mcpOn': mcpOn, 'mcpPort': mcpPort, 'mcpAskAll': mcpAskAll, 'tunnelUrl': tunnelUrl, 'persistent': persistent, 'returnToApp': returnToApp,
         'checkinMin': checkinMin, 'speakReplies': speakReplies, 'bubble': bubble, 'defaultMode': defaultMode,
         'alwaysBudget': alwaysBudget, 'retryLimit': retryLimit, 'taskMinutes': taskMinutes, 'githubUser': githubUser, 'customTools': customTools,
+        'provider': provider, 'apiBase': apiBase, 'apiModel': apiModel, 'apiVision': apiVision, 'liveVoice': liveVoice, 'liveMinutes': liveMinutes,
       };
   void load(Map<String, dynamic> j) {
     T v<T>(String k, T d) => j[k] is T ? j[k] as T : d;
@@ -219,6 +228,8 @@ class Settings {
     tunnelUrl = v('tunnelUrl', tunnelUrl); persistent = v('persistent', persistent); returnToApp = v('returnToApp', returnToApp); checkinMin = v('checkinMin', checkinMin);
     speakReplies = v('speakReplies', speakReplies); bubble = v('bubble', bubble); defaultMode = v('defaultMode', defaultMode);
     alwaysBudget = v('alwaysBudget', alwaysBudget); retryLimit = v('retryLimit', retryLimit); taskMinutes = v('taskMinutes', taskMinutes); githubUser = v('githubUser', githubUser);
+    provider = v('provider', provider); apiBase = v('apiBase', apiBase); apiModel = v('apiModel', apiModel); apiVision = v('apiVision', apiVision);
+    liveVoice = v('liveVoice', liveVoice); liveMinutes = v('liveMinutes', liveMinutes);
     customTools = [for (final t in (j['customTools'] as List? ?? [])) if (t is Map) Map<String, dynamic>.from(t)];
   }
 }

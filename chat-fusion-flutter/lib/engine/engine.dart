@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
@@ -15,6 +16,8 @@ part 'tools_phone.dart';
 part 'builder.dart';
 part 'mcp.dart';
 part 'github.dart';
+part 'live.dart';
+part 'api.dart';
 
 /// ChatGPT models as the picker names them (same catalogue and patterns as the web-view app).
 class ModelInfo {
@@ -64,6 +67,7 @@ class _Run {
   final sigs = <String>[];
   final started = DateTime.now();
   final execs = <String>{}; // native exec callback ids, killed on Stop
+  HttpClient? http; // the API provider's open request, closed on Stop or redirect
 }
 
 class Engine extends ChangeNotifier {
@@ -207,6 +211,8 @@ class Engine extends ChangeNotifier {
     if (c.status == 'paused') c.status = 'running';
     for (final a in approvals.values.where((a) => c.items.contains(a.item)).toList()) { a.resolve(false); }
     pages[c.id]?.stop();
+    rt.http?.close(force: true);
+    if (live.on && live.chatId == c.id) { Native.raw('liveStopSpeaking'); Native.raw('liveStatusText', ['Stopped']); }
     for (final id in rt.execs) { Native.raw('stopExec', [id]); }
     _builderStop(c);
     for (final w in workersOf(c)) { if (w.running) stop(w); }
@@ -246,6 +252,7 @@ class Engine extends ChangeNotifier {
     if (now) {
       _rt(c).interrupt = true;
       pages[c.id]?.stop();
+      _rt(c).http?.close(force: true);
     }
     if (c.status == 'paused') resume(c);
   }
@@ -282,6 +289,7 @@ class Engine extends ChangeNotifier {
         if (settings.workers && c.parent == null)
           'agents {action: spawn|send|read|list|wait, name?, task?, message?, timeout_s?} — helper chats (subagents), each its own ChatGPT chat working in parallel; wait blocks until the named (or all) helpers finish',
         ...phoneToolLines(),
+        ...liveToolLines(c),
         ...builderToolLines(),
         if (settings.githubUser.isNotEmpty && projectOf(c).repo != null)
           'github_pr {title, body?, branch?} — open a pull request on ${projectOf(c).repo} with every change in this project since it was imported (the user sees the diff and approves)',
@@ -296,6 +304,7 @@ class Engine extends ChangeNotifier {
         'plan' => c.planApproved
             ? '- Mode: PLAN (approved). Execute the approved plan.'
             : '- Mode: PLAN. First call update_plan with a complete plan and explain it briefly. Do NOT run any other tool until the user approves the plan.',
+        'live' => liveText(c),
         _ => '',
       };
 
@@ -501,7 +510,7 @@ class Engine extends ChangeNotifier {
     final rt = _rt(c);
     c.status = 'running';
     touch(c);
-    await _waitSlot(c);
+    if (!useApi) await _waitSlot(c);
     await _lockPage(c);
     var payload = firstPayload;
     var rounds = 0, retries = 0;
@@ -514,11 +523,19 @@ class Engine extends ChangeNotifier {
     try {
       while (!rt.abort) {
         try {
-          await _openPage(c);
-          await _pickModel(c);
-          await _attachPending(c);
+          if (c.mode == 'live') payload = await liveContext(c, payload);
+          if (!useApi) {
+            await _openPage(c);
+            await _pickModel(c);
+            await _attachPending(c);
+          }
           sent = false;
-          final reply = await _sendAndWait(c, payload, onSent: () => sent = true);
+          final reply = useApi ? await apiSendAndWait(c, payload, onSent: () => sent = true) : await _sendAndWait(c, payload, onSent: () => sent = true);
+          if (c.mode == 'live' && live.on && live.chatId == c.id && !rt.abort) {
+            final say = speakable('${reply['text'] ?? ''}');
+            if (say.isNotEmpty && !live.muted) Native.raw('liveSay', [say]);
+            Native.raw('liveStatusText', [parseTools('${reply['text'] ?? ''}', (reply['code'] as List?) ?? []).isEmpty ? 'Listening' : 'Working']);
+          }
           retries = 0;
           if (rt.abort) break;
           await _boundary(c);
@@ -544,8 +561,12 @@ class Engine extends ChangeNotifier {
               push(c, Item(kind: 'note', text: 'Milestone: ${c.finished}. Working on — ${_left(c)} left of the session.', status: 'continue'));
               c.finished = null;
             } else if (c.finished != null) {
-              await _attachPending(c);
-              await pages[c.id]?.send(payload);
+              if (useApi) {
+                _apiHist[c.id]?.user(payload, const []);
+              } else {
+                await _attachPending(c);
+                await pages[c.id]?.send(payload);
+              }
               break;
             }
             continue;
@@ -606,7 +627,7 @@ class Engine extends ChangeNotifier {
           push(c, Item(kind: 'note', text: 'Connection problem (${'$e'.replaceFirst('Exception: ', '')}). Recovering — try $retries of $limit.'));
           await Future.delayed(Duration(seconds: (5 * retries).clamp(3, 60)));
           _applied.remove(c.id);
-          await pages[c.id]?.load(c.url ?? 'https://chatgpt.com/');
+          if (!useApi) await pages[c.id]?.load(c.url ?? 'https://chatgpt.com/');
           if (sent) payload = '$continueText\n${_checkpoint(c)}';
         }
       }
@@ -813,7 +834,7 @@ class Engine extends ChangeNotifier {
           item.streaming = false;
           item.text = t;
           touch(c);
-          if (settings.speakReplies && c.parent == null) Native.raw('speak', [stripTools(t)]);
+          if (settings.speakReplies && c.parent == null && c.mode != 'live') Native.raw('speak', [stripTools(t)]);
           return last;
         }
       } else if (busy) {
@@ -914,6 +935,7 @@ class Engine extends ChangeNotifier {
   }
 
   Future<Map<String, dynamic>> _tool(Chat c, Item card, String t, Map<String, dynamic> a) async {
+    if (t.startsWith('live_')) return liveTool(c, card, t, a);
     if (t.startsWith('phone_') || t == 'shizuku_exec') return phoneTool(c, card, t, a);
     if (t.startsWith('tool_')) return builderTool(c, card, t, a);
     if (t == 'github_pr') return githubTool(c, card, a);

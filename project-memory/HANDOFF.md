@@ -192,3 +192,12 @@ Codex reads this file and CI.json at the start of repository work. The scheduled
 - **Space** tree and file editor (`lib/ui/space.dart`): edits are written to the workspace file 600 ms after typing stops.
 - **Tested here:** `flutter analyze` with no errors or warnings, 14 tests, 18 screen goldens, release APK arm64 versionName 4.4.0 (code 105). Not run on a device.
 
+
+## Chat Fusion 4.5.0 Flutter (verified facts)
+
+- Branch `claude/loving-maxwell-n2onz4`; version 4.5.0+106; release arm64 APK builds (21.0 MB, test keystore). `aapt2 dump badging` lists RECORD_AUDIO and FOREGROUND_SERVICE_MICROPHONE.
+- Live Assist native code: `android/app/src/main/java/io/chatfusion/flutter/live/`. Joyride (MIT) files are ported with headers; licence in `assets/licenses/joyride.txt`; Joyride's `cursor.png` is kept at the user's request.
+- Decision: Joyride's ChatLogin / SkydiveSignaling / SkydivePeer / SkydiveVideo / JS runtime are not used. They use the Codex CLI OAuth client id and the undocumented `chatgpt.com/realtime/sd` as a macOS client. Live Assist runs on the chat's provider: the ChatGPT web page, or an OpenAI-compatible API or local model (Settings → AI provider).
+- Unit tests: `cd android && ./gradlew :app:testDebugUnitTest` (AGP 9 has no release unit-test task). 26 pass. Dart: composer, engine, diff and live tests, 23 pass. Goldens: 22 screens.
+- Not verified on a device: capture cadence, speech-recognition restarts, barge-in thresholds on real speakers, gesture timing, the foreground-service start from the accessibility service, battery. `TYPE_TOUCH_INTERACTION_START` may only fire with touch exploration on; user priority also uses click, long-click and text-change events that no Live action caused.
+- Known limitations: MCP transport does not list the live_* tools (fusion-tool blocks do). The API provider has no tool-call API integration; it uses the same fenced blocks. The API path was tested only through its SSE parser, not against a live server.

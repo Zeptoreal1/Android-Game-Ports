@@ -9,11 +9,12 @@ import 'expressive.dart';
 import 'steps.dart';
 
 const modeIcons = {
-  'normal': Icons.chat_bubble_outline_rounded, 'always': Icons.all_inclusive_rounded, 'steer': Icons.alt_route_rounded,
+  'normal': Icons.chat_bubble_outline_rounded, 'live': Icons.screen_share_outlined, 'always': Icons.all_inclusive_rounded, 'steer': Icons.alt_route_rounded,
   'parallel': Icons.account_tree_outlined, 'plan': Icons.map_outlined,
 };
 const modeBlurbs = {
   'normal': 'Answers and runs tools until the reply ends',
+  'live': 'Sees your screen, talks with you, points and acts while you use the phone',
   'always': 'Works for hours: until the task is done, or for as long as you set (up to 24 h)',
   'steer': 'Keeps working; what you send redirects it at the next step',
   'parallel': 'Splits independent work across helper chats',

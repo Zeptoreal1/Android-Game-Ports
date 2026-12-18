@@ -7,6 +7,7 @@ import '../engine/engine.dart';
 import '../engine/models.dart';
 import '../main.dart';
 import 'expressive.dart';
+import 'live.dart';
 import 'genui.dart';
 import 'markdown.dart';
 import 'sheets.dart';
@@ -535,6 +536,7 @@ class _Composer extends StatelessWidget {
     return Padding(
       padding: EdgeInsets.fromLTRB(12, 4, 12, keyboard ? 8 : 88),
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (c != null && c.mode == 'live') LiveBar(chat: c),
         if (running && c != null) RunControls(chat: c, redirect: redirect, onRedirect: onRedirect),
         if (files.isNotEmpty)
           SizedBox(
@@ -614,7 +616,7 @@ class RunControls extends StatelessWidget {
     if (chat.timed && chat.workUntil != null) {
       final left = chat.workUntil!.difference(DateTime.now()).inMinutes;
       status = left <= 0 ? 'Finishing' : '${left >= 60 ? '${left ~/ 60}h ${left % 60}m' : '${left}m'} left';
-    } else if (chat.mode != 'normal') {
+    } else if (chat.mode != 'normal' && chat.mode != 'live') {
       status = '${chat.continuations}/${engine.settings.alwaysBudget}';
     }
     return Padding(

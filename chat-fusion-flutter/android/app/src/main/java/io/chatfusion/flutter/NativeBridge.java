@@ -881,6 +881,13 @@ public class NativeBridge {
 
     @JavascriptInterface public void setTelegramToken(String token) { Secrets.put(prefs, "telegramToken", token.trim()); }
     /** The user's GitHub token (they paste it in Tools → GitHub), sealed with the Keystore key. */
+    /** The key for the person's own AI provider (Settings → AI provider), encrypted at rest. */
+    @JavascriptInterface public String apiKey() { return Secrets.get(prefs, "apiKey"); }
+    @JavascriptInterface public void setApiKey(String key) {
+        String k = key == null ? "" : key.trim();
+        if (k.isEmpty()) prefs.edit().remove("sec.apiKey").remove("apiKey").apply();
+        else Secrets.put(prefs, "apiKey", k);
+    }
     @JavascriptInterface public String githubToken() { return Secrets.get(prefs, "githubToken"); }
     @JavascriptInterface public void setGithubToken(String token) {
         String t = token == null ? "" : token.trim();

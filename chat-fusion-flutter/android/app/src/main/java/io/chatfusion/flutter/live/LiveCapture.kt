@@ -201,12 +201,34 @@ internal object Fingerprint {
     const val THRESHOLD = 8
 
     fun of(b: Bitmap): IntArray {
-        val rows = maxOf(1, Math.round(COLUMNS * b.height / b.width.toFloat()))
-        val small = Bitmap.createScaledBitmap(b, COLUMNS, rows, true)
-        val px = IntArray(COLUMNS * rows)
-        small.getPixels(px, 0, COLUMNS, 0, 0, COLUMNS, rows)
-        small.recycle()
-        return IntArray(px.size) { grey(px[it]) }
+        val px = IntArray(b.width * b.height)
+        b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
+        return of(px, b.width, b.height)
+    }
+
+    /**
+     * The mean grey level of each cell of a [COLUMNS]-wide grid (cells are square), sampling
+     * every second pixel. Averaging every cell, unlike a filtered downscale, cannot skip a
+     * small change such as one typed letter or a new badge.
+     */
+    fun of(px: IntArray, width: Int, height: Int): IntArray {
+        val cell = maxOf(1, width / COLUMNS)
+        val rows = maxOf(1, (height + cell - 1) / cell)
+        val sum = LongArray(COLUMNS * rows)
+        val count = IntArray(COLUMNS * rows)
+        var y = 0
+        while (y < height) {
+            val row = minOf(rows - 1, y / cell) * COLUMNS
+            var x = 0
+            while (x < width) {
+                val i = row + minOf(COLUMNS - 1, x / cell)
+                sum[i] += grey(px[y * width + x]).toLong()
+                count[i]++
+                x += 2
+            }
+            y += 2
+        }
+        return IntArray(sum.size) { if (count[it] == 0) 0 else (sum[it] / count[it]).toInt() }
     }
 
     fun grey(c: Int) = (((c shr 16) and 255) * 299 + ((c shr 8) and 255) * 587 + (c and 255) * 114) / 1000

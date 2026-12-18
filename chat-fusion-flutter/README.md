@@ -1,8 +1,40 @@
-# Chat Fusion 4.4.0 (Flutter, Material 3 Expressive)
+# Chat Fusion 4.5.0 (Flutter, Material 3 Expressive)
 
 A native Flutter rewrite of Chat Fusion. It sits next to the web-view app in `chat-fusion-android/`, which keeps working. It uses its own package name, `io.chatfusion.flutter`, so both can be installed side by side.
 
 ![Chat Fusion 4.2](../docs/flutter/promo-4.2.png)
+
+## 4.5.0: Live Assist (with parts of Joyride)
+
+Live Assist is a mode in the mode selector. The AI watches the screen, talks and listens continuously, points at things, draws temporary highlights, arrows and labels, and taps, swipes, types and navigates while you keep using the phone. It runs on the chat's AI provider (your ChatGPT account in the built-in page, or any OpenAI-compatible API or local model), so it is free in Chat Fusion. The provider may charge for what it processes.
+
+- **Screen:** screenshots come from the accessibility service only while a session runs. Accessibility events mark the screen dirty. Capture is adaptive: every 0.5 s while things change, then 1.2 s, then 2.5 s when idle, and never without a change. Each frame is reduced to a 24-column grey fingerprint; a repeat is dropped instead of sent. Kept frames are 720 px wide JPEG q65. The AI gets a screenshot only when the screen changed since it last looked, plus a compact element tree.
+- **Voice:** Android speech recognition restarts after every phrase, so there is no mic button to press. Replies are spoken. While a reply plays, an echo-cancelled microphone stream (VOICE_COMMUNICATION, AEC, noise suppression) watches for you talking over it: speech 12 dB above the reply's residual and above -42 dBFS for 300 ms stops playback. What you say then redirects the AI at once. Joyride's VoiceSpectrum and VoiceBars drive the level bars.
+- **Overlays** (accessibility overlays; no "draw over apps" permission): Joyride's pointer with its cursor art, ink (strokes and captions that expire), and announcement banner, all untouchable. A small draggable pill shows the status dot, what it is doing, the voice bars, and buttons for pause watching / actions off / mute / end.
+- **You come first:** touching the screen cancels a held gesture, and the AI is refused for 1.5 s after your last touch. Actions marked by words like send, post or call pause 4 s for review. Pay, buy, delete and the like wait for an explicit Allow, by button or by saying yes or no. Password and PIN fields are refused.
+- **Ending:** the pill's end button, the notification's End action, the chat's Live bar, screen off, turning off phone control, or the optional time limit. Capture stops first: the watcher is cancelled, pending frames fail, and every capture checks the session.
+- **AI provider** (Settings): ChatGPT (web page) or "API or local", meaning any `/chat/completions` endpoint with streaming, such as Ollama `http://127.0.0.1:11434/v1` or LM Studio `http://127.0.0.1:1234/v1`. The key is stored encrypted. Older screenshots are dropped from the API history.
+
+### What comes from Joyride
+
+[Joyride](https://github.com/fundotinc/joyride) is MIT (Copyright (c) 2026 Thomas Dimson and contributors); its licence ships in `assets/licenses/joyride.txt`, and each ported file says what changed.
+
+| Joyride | In Chat Fusion | How |
+|---|---|---|
+| CursorIdle, InkMarks, VoiceBars, VoiceSpectrum, cursor.png | live/ same names | as is (package only) |
+| SkydivePointer, SkydiveInk, SkydiveAnnouncement, SkydiveBubble | LivePointer, LiveInk, LiveAnnouncement, LiveBubble | renamed, Chat Fusion strings |
+| SkydiveGesture, SkydiveEditor, SkydiveOverlays | LiveGesture, LiveEditor, LiveOverlays | adapted: hosted by our accessibility service, node-only editor |
+| InkMarksTest, CursorIdleTest, VoiceBarsTest, VoiceSpectrumTest | android/app/src/test | ported, all pass |
+| ChatLogin, SkydiveSignaling, SkydivePeer, SkydiveVideo, kernel/runtime | not used | they sign in with OpenAI's Codex CLI client id and call the undocumented `chatgpt.com/realtime/sd` endpoint as a macOS client, which gets around Skydive's account and platform limits |
+
+Chat Fusion's own: LiveSession (state, events, user priority, confirmations), LiveCapture (adaptive capture and fingerprint dedupe), LiveVoice (continuous recognition, TTS, barge-in), LiveControls, LiveService (microphone foreground service and notification), and the Dart side (`lib/engine/live.dart`, `lib/engine/api.dart`, `lib/ui/live.dart`).
+
+### Tests and measurements (build machine, no phone)
+
+- Kotlin (`./gradlew :app:testDebugUnitTest`): 26 pass. That is Joyride's 11, plus 13 for the fingerprint, barge-in and password fields, plus 2 benchmarks.
+- Dart: 23 pass, including 9 for the SSE parser, API history, confirmation words, the element under a tap, the stroke shapes and the spoken text.
+- JVM cost per 720×1600 frame fingerprint: 0.9 ms; compare 1.1 µs; barge-in check per 20 ms audio frame: 0.9 µs. This is the build machine's JVM, not a phone.
+- On a phone, `liveStats` (bridge) reports screenshots, kept, duplicates, average capture / encode ms, average KB and gesture ms. Those numbers are not measured yet.
 
 ## 4.4.0
 - **Writing blocks:** ChatGPT can answer with a ```` ```writing ```` block (first line `# Title`, Markdown inside). It shows as a document card with copy and share; tap it for a full-screen editor with undo, redo, copy, share, version history (ChatGPT's versions and your edits, with restore) and an "Ask ChatGPT" bar that sends the current text with your request. A revised block with the same title becomes the next version. Edits save on their own.

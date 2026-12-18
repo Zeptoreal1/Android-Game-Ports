@@ -144,6 +144,32 @@ void main() {
       showModeSheet(t.element(find.byType(ChatScreen)), c);
       await t.pump(const Duration(milliseconds: 800));
     });
+    // Live Assist: a Live chat before starting, and while a session runs (app UI only; the
+    // on-screen pointer, ink and pill are native overlays and only render on a phone).
+    final lv = Chat(id: 'lv', title: 'Turn on dark mode', model: 'sol62')
+      ..mode = 'live'
+      ..items = [
+        Item(kind: 'note', text: 'Live Assist started · sharing the screen and microphone. End it from the pill or the notification.', status: 'live'),
+        Item(kind: 'user', text: 'How do I turn on dark mode?'),
+        Item(kind: 'tool', tool: 'live_highlight', args: {'tool': 'live_highlight', 'bounds': [40, 610, 680, 700], 'label': 'Display'}, status: 'Done')..ok = true..meta = '38 ms',
+        Item(kind: 'assistant', text: "Open Display. I've outlined it for you, it's the fourth item."),
+      ];
+    engine.chats.add(lv);
+    engine.currentId = lv.id;
+    await shot(t, '14-live-start', act: (t) async {});
+    live
+      ..on = true
+      ..chatId = lv.id
+      ..status = 'Listening'
+      ..heard = 'and make the text bigger too';
+    await shot(t, '14b-live-on');
+    live.heard = '';
+    live.observing = false;
+    await shot(t, '14c-live-paused', dark: false);
+    live
+      ..on = false
+      ..observing = true;
+    engine.currentId = c.id;
     await shot(t, '7-menu', act: (t) async {
       showChatMenu(t.element(find.byType(ChatScreen)), c);
       await t.pump(const Duration(milliseconds: 800));
@@ -189,6 +215,14 @@ void main() {
     await shot(t, '12-tools');
     tab.value = 5;
     await shot(t, '13-settings', dark: false);
+    engine.settings.provider = 'api';
+    engine.settings.apiBase = 'http://127.0.0.1:11434/v1';
+    engine.settings.apiModel = 'qwen2.5vl';
+    await shot(t, '13b-settings-provider', dark: false, act: (t) async {
+      await t.drag(find.byType(CustomScrollView).last, const Offset(0, -300));
+      await t.pump(const Duration(milliseconds: 400));
+    });
+    engine.settings.provider = 'chatgpt';
     tab.value = 0;
     c.status = 'idle';
   });

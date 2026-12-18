@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../engine/models.dart';
+import '../engine/native.dart';
 import '../main.dart';
 import 'chat.dart' show modeIcons, modeBlurbs;
 import 'expressive.dart';
@@ -39,6 +40,44 @@ class SettingsScreen extends StatelessWidget {
                 ),
                 SwitchListTile(title: const Text('Switch to Instant at the usage limit'), subtitle: const Text('And back when your usage returns'),
                     value: s.autoInstant, onChanged: (v) => engine.update((x) => x.autoInstant = v)),
+              ]),
+              Group(title: 'AI provider', icon: Icons.hub_outlined, children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                  child: SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(value: 'chatgpt', label: Text('ChatGPT'), icon: Icon(Icons.public_rounded)),
+                      ButtonSegment(value: 'api', label: Text('API or local'), icon: Icon(Icons.dns_outlined)),
+                    ],
+                    selected: {s.provider},
+                    onSelectionChanged: (v) => engine.update((x) => x.provider = v.first),
+                  ),
+                ),
+                if (s.provider == 'api') const _ApiFields(),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                  child: Text(
+                    s.provider == 'chatgpt'
+                        ? 'Uses your own ChatGPT account in the built-in page, within what your plan allows.'
+                        : 'Any OpenAI-compatible endpoint: a provider you have a key for, or a model on this phone such as Ollama (http://127.0.0.1:11434/v1) or LM Studio (http://127.0.0.1:1234/v1). For Live Assist, pick a model that accepts images.',
+                    style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                  ),
+                ),
+              ]),
+              Group(title: 'Live Assist', icon: Icons.screen_share_outlined, children: [
+                SwitchListTile(title: const Text('Talk and listen'), subtitle: const Text('Continuous voice; you can interrupt it at any time'),
+                    value: s.liveVoice, onChanged: (v) => engine.update((x) => x.liveVoice = v)),
+                slider('End a session automatically after', s.liveMinutes == 0 ? 'Never' : '${s.liveMinutes} min', s.liveMinutes.toDouble(), 0, 120, 24,
+                    (v) => engine.update((x) => x.liveMinutes = v.round())),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                  child: Text(
+                    'Live Assist is free in Chat Fusion, with no subscription. The AI provider you choose above may charge for what it processes. '
+                    'Screenshots are taken only while a session runs and only when the screen changed; they stay on this phone except the ones sent to your provider. '
+                    'It never types passwords or codes, and asks before sending, buying or deleting.',
+                    style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                  ),
+                ),
               ]),
               Group(title: 'How tasks run', icon: Icons.all_inclusive_rounded, children: [
                 Padding(
@@ -105,8 +144,8 @@ class SettingsScreen extends StatelessWidget {
               ]),
               const Group(title: 'About', icon: Icons.info_outline_rounded, children: [
                 ListTile(
-                  title: Text('Chat Fusion 4.1'),
-                  subtitle: Text("Merges Chat On Steroids and Codex ChatGPT Web (both MIT). Independent and unofficial; not affiliated with OpenAI. Use it within your ChatGPT plan's terms and limits."),
+                  title: Text('Chat Fusion 4.5'),
+                  subtitle: Text("Merges Chat On Steroids and Codex ChatGPT Web (both MIT). Independent and unofficial; not affiliated with OpenAI. Use it within your ChatGPT plan's terms and limits. Live Assist reuses parts of Joyride (MIT, Thomas Dimson and contributors)."),
                 ),
               ]),
               const SizedBox(height: 120),
@@ -135,6 +174,67 @@ class _Swatch extends StatelessWidget {
         decoration: ShapeDecoration(color: cs.primary, shape: MaterialShapeBorder(shape: selected ? MaterialShapes.cookie9Sided : MaterialShapes.circle)),
         child: selected ? Icon(Icons.check_rounded, color: cs.onPrimary) : null,
       ),
+    );
+  }
+}
+
+/// The API provider's address, model and key (the key is stored encrypted, never shown again).
+class _ApiFields extends StatefulWidget {
+  const _ApiFields();
+  @override
+  State<_ApiFields> createState() => _ApiFieldsState();
+}
+
+class _ApiFieldsState extends State<_ApiFields> {
+  late final _base = TextEditingController(text: engine.settings.apiBase);
+  late final _model = TextEditingController(text: engine.settings.apiModel);
+  final _key = TextEditingController();
+  bool _hasKey = false;
+
+  @override
+  void initState() {
+    super.initState();
+    Native.raw('apiKey').then((k) { if (mounted) setState(() => _hasKey = '${k ?? ''}'.isNotEmpty); });
+  }
+
+  Future<void> _saveKey(String v) async {
+    if (v.trim().isEmpty) return;
+    await Native.raw('setApiKey', [v.trim()]);
+    _key.clear();
+    if (mounted) setState(() => _hasKey = true);
+    engine.toast('API key saved');
+  }
+
+  @override
+  void dispose() { _base.dispose(); _model.dispose(); _key.dispose(); super.dispose(); }
+
+  @override
+  Widget build(BuildContext context) {
+    InputDecoration d(String label, [String? hint]) => InputDecoration(labelText: label, hintText: hint, border: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(16))));
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: Column(children: [
+        TextField(controller: _base, keyboardType: TextInputType.url, decoration: d('API address', 'https://api.openai.com/v1'),
+            onChanged: (v) => engine.update((x) => x.apiBase = v.trim())),
+        const SizedBox(height: 10),
+        TextField(controller: _model, decoration: d('Model', 'e.g. gpt-4.1-mini, llava, qwen2.5vl'),
+            onChanged: (v) => engine.update((x) => x.apiModel = v.trim())),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _key,
+          obscureText: true,
+          decoration: d(_hasKey ? 'API key (saved — type to replace)' : 'API key (leave empty for a local model)'),
+          onSubmitted: _saveKey,
+          onTapOutside: (_) { if (_key.text.trim().isNotEmpty) _saveKey(_key.text); FocusScope.of(context).unfocus(); },
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Send screenshots'),
+          subtitle: const Text('Turn off for models without image input'),
+          value: engine.settings.apiVision,
+          onChanged: (v) => engine.update((x) => x.apiVision = v),
+        ),
+      ]),
     );
   }
 }

@@ -124,6 +124,7 @@ extension Mcp on Engine {
 
   // ---- native events
   void _onNative(NativeEvent e) {
+    if (e.type.startsWith('live') && onLiveEvent(e)) return;
     final d = e.data;
     switch (e.type) {
       case 'mcpCall':
