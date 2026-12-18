@@ -15,8 +15,8 @@ bool readOnlyCall(Map<String, dynamic> call) {
 
 const _numberKeys = {'x', 'y', 'x1', 'y1', 'x2', 'y2', 'ms', 'timeout', 'limit', 'max_nodes', 'from', 'to', 'hold_ms', 'delay_ms', 'timeout_ms', 'version', 'timeout_s'};
 const _boolKeys = {'screenshot', 'append', 'enter', 'gone', 'dark'};
-const _arrayKeys = {'steps', 'permissions', 'names'};
-const _objectKeys = {'args', 'input_schema', 'output_schema'};
+const _arrayKeys = {'steps', 'permissions', 'names', 'verified'};
+const _objectKeys = {'args', 'input_schema', 'output_schema', 'colors'};
 
 /// Argument types that differ between operations, per tool. They win over the type a default
 /// value in the tool line implies, which wins over the name-based defaults above (so "from" is
@@ -30,7 +30,7 @@ const toolArgTypes = <String, Map<String, String>>{
   'tool_test': {'args': 'object'},
   'tool_execute': {'args': 'object'},
   'tool_rollback': {'version': 'number'},
-  'app_customize': {'background': 'string', 'bubble': 'string', 'accent': 'string', 'font': 'string', 'reset': 'boolean', 'font_scale': 'number', 'radius': 'number', 'dark': 'boolean'},
+  'app_customize': {'colors': 'object', 'background': 'string', 'bubble': 'string', 'accent': 'string', 'font': 'string', 'reset': 'boolean', 'font_scale': 'number', 'radius': 'number', 'dark': 'boolean'},
   'app_mod': {'html': 'string', 'css': 'string', 'js': 'string'},
   'app_highlight': {'seconds': 'number', 'target': 'string', 'text': 'string'},
   'app_navigate': {'to': 'string'},
@@ -264,6 +264,23 @@ extension CoreTools on Engine {
         touch(c);
         return {'ok': true, 'steps': c.plan.length};
       case 'session_finish':
+        // Persistent (until done) is for long, thorough runs: open plan steps block the finish,
+        // and the first finish gets one review pass before the run may end.
+        if (c.mode == 'always' && !c.timed && c.parent == null) {
+          final open = c.plan.where((s) => s.status != 'completed').map((s) => s.text).toList();
+          if (open.isNotEmpty) {
+            return {'ok': false, 'error': 'Not finished: ${open.length} plan step(s) are still open: ${open.take(8).join('; ')}. Do them (or update_plan if one is no longer needed), then finish.'};
+          }
+          final rt = _rt(c);
+          if (!rt.finishReviewed) {
+            rt.finishReviewed = true;
+            return {'ok': false, 'review': true, 'error': 'Before finishing, do one review pass. Re-read the user\'s original request line by line and check every detail against what you built. Test it again. Fix anything missing, broken or rough, and improve details that would make it better. If you change anything, keep working. When truly nothing is left, call session_finish again with {summary, verified: [what you checked]}.'};
+          }
+          final v = a['verified'];
+          if (v is! List || v.isEmpty) {
+            return {'ok': false, 'error': 'Give verified: a list of what you checked (tests run, features confirmed) with session_finish.'};
+          }
+        }
         c.finished = '${a['summary'] ?? 'Done'}';
         return {'ok': true};
       case 'agents':

@@ -29,7 +29,42 @@ class Look {
         'rounded' => 'sans-serif-medium',
         _ => null,
       };
+  Map<String, int> get colors => {
+        if (m['colors'] is Map)
+          for (final e in (m['colors'] as Map).entries) if (e.value is int) '${e.key}': e.value as int,
+      };
   String get key => jsonEncode(m);
+}
+
+/// Text colour that reads on [c].
+Color inkOn(Color c) => c.computeLuminance() > .45 ? const Color(0xFF15171A) : Colors.white;
+
+/// The scheme with the look's colour overrides: each set role replaces the generated one, and
+/// the text role on it follows (readable) unless that is set too.
+ColorScheme applyLookColors(ColorScheme s, Map<String, int> cols) {
+  if (cols.isEmpty) return s;
+  Color? g(String k) => cols[k] == null ? null : Color(cols[k]!);
+  Color? on(String base, String onKey) => g(onKey) ?? (g(base) == null ? null : inkOn(g(base)!));
+  final surface = g('surface');
+  final text = g('onSurface') ?? (surface == null ? null : inkOn(surface));
+  return s.copyWith(
+    primary: g('primary'), onPrimary: on('primary', 'onPrimary'),
+    primaryContainer: g('primaryContainer'), onPrimaryContainer: on('primaryContainer', 'onPrimaryContainer'),
+    secondary: g('secondary'), onSecondary: on('secondary', 'onSecondary'),
+    secondaryContainer: g('secondaryContainer'), onSecondaryContainer: on('secondaryContainer', 'onSecondaryContainer'),
+    tertiary: g('tertiary'), onTertiary: on('tertiary', 'onTertiary'),
+    tertiaryContainer: g('tertiaryContainer'), onTertiaryContainer: on('tertiaryContainer', 'onTertiaryContainer'),
+    error: g('error'), onError: on('error', 'onError'),
+    surface: surface,
+    onSurface: text,
+    onSurfaceVariant: g('onSurfaceVariant') ?? text?.withValues(alpha: .72),
+    surfaceContainerLowest: g('surfaceContainerLowest'),
+    surfaceContainerLow: g('surfaceContainerLow'),
+    surfaceContainer: g('surfaceContainer'),
+    surfaceContainerHigh: g('surfaceContainerHigh'),
+    surfaceContainerHighest: g('surfaceContainerHighest'),
+    outline: g('outline'), outlineVariant: g('outlineVariant'),
+  );
 }
 
 /// The surface a screen paints: see-through when a custom background is set, so it shows.

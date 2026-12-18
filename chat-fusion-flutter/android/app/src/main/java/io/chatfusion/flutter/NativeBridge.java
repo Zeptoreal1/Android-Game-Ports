@@ -237,6 +237,8 @@ public class NativeBridge {
     @JavascriptInterface public void phoneAsk(String question, String cb) { phoneAsync(cb, (p, d) -> p.ask(question, d)); }
     @JavascriptInterface public void phoneBar(String text) { PhoneControlService p = PhoneControlService.instance; if (p != null) p.showBar(text); }
     @JavascriptInterface public void phoneBarLive(String text) { PhoneControlService p = PhoneControlService.instance; if (p != null) p.barLive(text); }
+    /** The pill's colours from the app's look ("" = default): background and accent, #AARRGGBB. */
+    @JavascriptInterface public void phoneBarColors(String bg, String accent) { PhoneControlService.setBarColors(bg, accent); }
     @JavascriptInterface public void phoneBarHide() { PhoneControlService p = PhoneControlService.instance; if (p != null) p.hideBar(); }
     /** Back to Chat Fusion. Through the accessibility service when it is on: Android lets it open
      *  activities from the background, which a plain app may not do on Android 10+. */

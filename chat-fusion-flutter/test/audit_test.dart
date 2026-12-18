@@ -5,7 +5,9 @@ import 'dart:math';
 import 'package:chat_fusion/engine/diff.dart';
 import 'package:chat_fusion/engine/engine.dart';
 import 'package:chat_fusion/engine/models.dart';
+import 'package:chat_fusion/ui/look.dart';
 import 'package:chat_fusion/ui/markdown.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Regression tests for the 4.4.0 source audit fixes.
@@ -188,6 +190,37 @@ void main() {
       for (final v in appTargets.values) {
         expect(appTabs.values, contains(v));
       }
+    });
+  
+    test('colour names paint the matching roles, with readable text on them', () {
+      final base = ColorScheme.fromSeed(seedColor: Colors.blue);
+      final s = applyLookColors(base, {
+        colorAliases['buttons']!: 0xFFFFEB3B, // light yellow buttons
+        colorAliases['nav']!: 0xFF101010,
+        colorAliases['chips']!: 0xFF4A148C,
+      });
+      expect(s.primary, const Color(0xFFFFEB3B));
+      expect(s.onPrimary.computeLuminance(), lessThan(.1)); // dark text on yellow
+      expect(s.surfaceContainerHighest, const Color(0xFF101010));
+      expect(s.onSecondaryContainer, Colors.white);
+      expect(applyLookColors(base, {}), base);
+    });
+
+    test('every colour alias maps to a role the theme or the pill uses', () {
+      const roles = {'primary', 'onPrimary', 'primaryContainer', 'onPrimaryContainer', 'secondary', 'secondaryContainer',
+        'onSecondaryContainer', 'tertiary', 'tertiaryContainer', 'onTertiaryContainer', 'surface', 'surfaceContainerHighest',
+        'surfaceContainerHigh', 'surfaceContainer', 'surfaceContainerLow', 'onSurface', 'onSurfaceVariant', 'outlineVariant',
+        'outline', 'error', 'pill', 'pillAccent'};
+      for (final r in colorAliases.values) { expect(roles, contains(r)); }
+    });
+
+    test('file text size is saved and kept in range', () {
+      final s = Settings();
+      expect(s.fileFont, 17);
+      s.load({...s.toJson(), 'fileFont': 22});
+      expect(s.fileFont, 22);
+      s.load({...s.toJson(), 'fileFont': 99});
+      expect(s.fileFont, 30);
     });
   });
 }

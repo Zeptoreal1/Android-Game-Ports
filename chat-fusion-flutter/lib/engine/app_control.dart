@@ -26,6 +26,24 @@ class HighlightRequest {
   final done = Completer<bool>();
 }
 
+/// Names app_customize {colors} accepts, each mapped to the Material colour role it sets
+/// (every widget paints from these roles). 'pill' and 'pill_accent' style the phone pill.
+const colorAliases = <String, String>{
+  'buttons': 'primary', 'send': 'primary', 'primary': 'primary', 'switches': 'primary', 'links': 'primary',
+  'button_text': 'onPrimary', 'on_primary': 'onPrimary',
+  'tonal_buttons': 'primaryContainer', 'primary_container': 'primaryContainer', 'on_primary_container': 'onPrimaryContainer',
+  'secondary': 'secondary', 'chips': 'secondaryContainer', 'selected': 'secondaryContainer', 'secondary_container': 'secondaryContainer',
+  'chip_text': 'onSecondaryContainer', 'on_secondary_container': 'onSecondaryContainer',
+  'tertiary': 'tertiary', 'highlights': 'tertiaryContainer', 'tertiary_container': 'tertiaryContainer', 'on_tertiary_container': 'onTertiaryContainer',
+  'surface': 'surface', 'screens': 'surface',
+  'nav': 'surfaceContainerHighest', 'tab_bar': 'surfaceContainerHighest',
+  'composer': 'surfaceContainerHigh', 'input': 'surfaceContainerHigh', 'replies': 'surfaceContainer',
+  'cards': 'surfaceContainerLow', 'sheets': 'surfaceContainerLow',
+  'text': 'onSurface', 'muted_text': 'onSurfaceVariant',
+  'borders': 'outlineVariant', 'outline': 'outline', 'error': 'error',
+  'pill': 'pill', 'pill_accent': 'pillAccent',
+};
+
 int? parseHex(Object? v) {
   var hex = '${v ?? ''}'.trim().replaceFirst('#', '');
   if (hex.length == 3) hex = hex.split('').map((x) => '$x$x').join();
@@ -37,7 +55,7 @@ int? parseHex(Object? v) {
 extension AppControl on Engine {
   List<String> appToolLines() => [
         if (settings.appControl) ...[
-          'app_customize {background?, font_scale?, font?, radius?, bubble?, accent?, dark?, reset?} — restyle Chat Fusion itself. background: "none", "#rrggbb", "#a,#b[,#c]" (a gradient, top to bottom), an image path in the project, or "mod:<id>" for an HTML mod; font_scale 0.8–1.6; font: inter|serif|mono|rounded; radius 4–40 (message bubbles); bubble: "#rrggbb" (your messages); reset: true puts everything back',
+          'app_customize {background?, colors?, font_scale?, font?, radius?, bubble?, accent?, dark?, reset?} — restyle Chat Fusion itself. colors: {name: "#rrggbb" or "none"} paints any part directly (text on it gets a readable colour automatically): buttons (send, filled buttons, switches, selected tab), button_text, tonal_buttons, chips (selected chips and the tab indicator), chip_text, highlights, screens, nav (the bottom tab bar), composer, replies, cards (and sheets), text, muted_text, borders, error, pill and pill_accent (the floating pill shown over other apps). background: "none", "#rrggbb", "#a,#b[,#c]" (a gradient, top to bottom), an image path in the project, or "mod:<id>" for an HTML mod; font_scale 0.8–1.6; font: inter|serif|mono|rounded; radius 4–40 (message bubbles); bubble: "#rrggbb" (your messages); reset: true puts everything back',
           'app_mod {action: add|update|remove|list, id?, title?, place?: panel|background|chats, html?, css?, js?} — add HTML/CSS/JavaScript to the app. It runs in a sandboxed web view with no access to the app, files or the phone. panel = a card in Settings → Customise (tap to open full screen), chats = a card on top of the Chats tab, background = behind the whole app',
           'app_highlight {target, text?, seconds?: 6} — ring a part of the app with a short label so the user sees where to tap. Targets: ${appTargets.keys.join(', ')}',
           'app_navigate {to: ${appTabs.keys.join('|')}} — switch the app to a tab',
@@ -100,6 +118,23 @@ extension AppControl on Engine {
       }
       changed.add('background');
     }
+    if (a['colors'] is Map) {
+      final cols = Map<String, dynamic>.from(look['colors'] is Map ? look['colors'] as Map : const {});
+      final bad = <String>[];
+      (a['colors'] as Map).forEach((k, v) {
+        final role = colorAliases['$k'.toLowerCase().replaceAll(' ', '_').replaceAll('-', '_')];
+        if (role == null) { bad.add('$k'); return; }
+        if (v == null || v == 'none' || v == '') { cols.remove(role); return; }
+        final c = parseHex(v);
+        if (c == null) { bad.add('$k'); return; }
+        cols[role] = c;
+      });
+      if (bad.isNotEmpty) return {'ok': false, 'error': 'Unknown colour name or bad #rrggbb: ${bad.join(', ')}. Names: ${colorAliases.keys.join(', ')}'};
+      if (cols.isEmpty) { look.remove('colors'); } else { look['colors'] = cols; }
+      changed.add('colors');
+    } else if (a.containsKey('colors')) {
+      return {'ok': false, 'error': 'colors must be an object such as {"buttons": "#ff4081", "nav": "#202020"}'};
+    }
     if (a.containsKey('font_scale')) {
       final v = num.tryParse('${a['font_scale']}');
       if (v == null) return {'ok': false, 'error': 'font_scale must be a number'};
@@ -136,9 +171,10 @@ extension AppControl on Engine {
       changed.add('accent');
     }
     if (a['dark'] is bool) { settings.dark = a['dark']; changed.add('dark'); }
-    if (changed.isEmpty) return {'ok': false, 'error': 'Nothing to change: give background, font_scale, font, radius, bubble, accent, dark or reset'};
+    if (changed.isEmpty) return {'ok': false, 'error': 'Nothing to change: give background, colors, font_scale, font, radius, bubble, accent, dark or reset'};
     settings.look = look;
     touch();
+    syncNativeLook();
     return {'ok': true, 'changed': changed, 'look': look, 'note': 'The user can undo everything in Settings → Customise → Reset appearance.'};
   }
 
@@ -221,6 +257,14 @@ extension AppControl on Engine {
     if (mods) settings.mods = [];
     settings.dynamicColor = true;
     touch();
+    syncNativeLook();
+  }
+
+  /// The phone pill is native: send it the pill colours (0 = the default look).
+  void syncNativeLook() {
+    final cols = settings.look['colors'] is Map ? settings.look['colors'] as Map : const {};
+    String hex(Object? v) => v is int ? '#${v.toRadixString(16).padLeft(8, '0')}' : '';
+    Native.raw('phoneBarColors', [hex(cols['pill']), hex(cols['pillAccent'])]);
   }
 
   void removeMod(String id) => _mod({'action': 'remove', 'id': id});

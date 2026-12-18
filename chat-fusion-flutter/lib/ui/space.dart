@@ -784,7 +784,10 @@ class _FilePreviewPageState extends State<FilePreviewPage> {
         body = InteractiveViewer(maxScale: 6, child: Center(child: Image.file(file)));
       case 'text':
         body = _preview
-            ? ListView(padding: const EdgeInsets.fromLTRB(24, 8, 24, 24), children: [RichReply(text: _text.text)])
+            ? MediaQuery(
+                data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(engine.settings.fileFont / 16.5)),
+                child: ListView(padding: const EdgeInsets.fromLTRB(24, 8, 24, 24), children: [RichReply(text: _text.text)]),
+              )
             : SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
                 child: TextField(
@@ -793,7 +796,7 @@ class _FilePreviewPageState extends State<FilePreviewPage> {
                   maxLines: null,
                   autocorrect: false,
                   enableSuggestions: false,
-                  style: TextStyle(fontFamily: ext == 'md' || ext == 'txt' ? null : 'JetBrainsMono', fontSize: 13.5, height: 1.55, color: cs.onSurface),
+                  style: TextStyle(fontFamily: _prose(ext) ? null : 'JetBrainsMono', fontSize: _prose(ext) ? engine.settings.fileFont : engine.settings.fileFont - 1.5, height: 1.6, color: cs.onSurface),
                   decoration: const InputDecoration(border: InputBorder.none, isCollapsed: true, hintText: 'Empty file. Start typing.'),
                 ),
               );
@@ -864,6 +867,7 @@ class _FilePreviewPageState extends State<FilePreviewPage> {
                         }
                         if (!context.mounted) return;
                         Navigator.of(context).push(MaterialPageRoute(builder: (_) => WebPreviewPage(file: show, title: _name)));
+                      case 'size': await _textSize(context); if (mounted) setState(() {});
                       case 'copy': Clipboard.setData(ClipboardData(text: _text.text)); engine.toast('Copied');
                       case 'share': shareText(_text.text, _name);
                       case 'save':
@@ -877,6 +881,7 @@ class _FilePreviewPageState extends State<FilePreviewPage> {
                     if (ext == 'html' || ext == 'htm')
                       const PopupMenuItem(value: 'web', child: ListTile(leading: Icon(Icons.play_arrow_rounded), title: Text('Open the page'))),
                     if (text) const PopupMenuItem(value: 'copy', child: ListTile(leading: Icon(Icons.copy_rounded), title: Text('Copy all'))),
+                    if (text) const PopupMenuItem(value: 'size', child: ListTile(leading: Icon(Icons.format_size_rounded), title: Text('Text size'))),
                     if (text) const PopupMenuItem(value: 'share', child: ListTile(leading: Icon(Icons.share_outlined), title: Text('Share'))),
                     if (_kind != 'missing') const PopupMenuItem(value: 'save', child: ListTile(leading: Icon(Icons.download_rounded), title: Text('Save to Downloads'))),
                   ],
@@ -923,3 +928,32 @@ Future<(int, int, bool)> _scanInBackground(String path, int limit) => Isolate.ru
   }
   return (n, b, false);
 }
+
+
+bool _prose(String ext) => const {'md', 'txt', 'text', 'markdown', 'rtf', 'log', 'csv', ''}.contains(ext);
+
+/// The file viewer's text size, with a live sample; saved in Settings.
+Future<void> _textSize(BuildContext context) => showModalBottomSheet(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, set) {
+        final s = engine.settings, t = Theme.of(ctx).textTheme;
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 28),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Text size', style: t.titleMedium),
+            const SizedBox(height: 12),
+            Text('The quick brown fox jumps over the lazy dog.', style: TextStyle(fontSize: s.fileFont, height: 1.6)),
+            Row(children: [
+              const Icon(Icons.text_decrease_rounded, size: 20),
+              Expanded(
+                child: Slider(
+                  value: s.fileFont, min: 12, max: 30, divisions: 18, label: s.fileFont.round().toString(),
+                  onChanged: (v) { engine.update((x) => x.fileFont = v); set(() {}); },
+                ),
+              ),
+              const Icon(Icons.text_increase_rounded, size: 24),
+            ]),
+          ]),
+        );
+      }),
+    );

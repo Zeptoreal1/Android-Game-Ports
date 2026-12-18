@@ -233,6 +233,7 @@ String _lookSummary(Map<String, dynamic> look) {
   if (look['font'] != null) parts.add('font: ${look['font']}');
   if (look['fontScale'] != null) parts.add('text ×${(look['fontScale'] as num).toStringAsFixed(2)}');
   if (look['radius'] != null) parts.add('radius ${(look['radius'] as num).round()}');
+  if (look['colors'] is Map && (look['colors'] as Map).isNotEmpty) parts.add('${(look['colors'] as Map).length} custom colours');
   if (look['bubble'] != null) parts.add('bubble #${(look['bubble'] as int).toRadixString(16).padLeft(8, '0').substring(2)}');
   return parts.join(' · ');
 }

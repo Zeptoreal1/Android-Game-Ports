@@ -288,6 +288,8 @@ class Settings {
   List<Map<String, dynamic>> mods = [];
   /// Lets the AI drive Chat Fusion itself: highlight, navigate, customize, change settings.
   bool appControl = true;
+  /// Text size in the file viewer and editor (Space).
+  double fileFont = 17;
 
   Map<String, dynamic> toJson() => {
         'write': write, 'exec': exec, 'phoneSee': phoneSee, 'phoneAct': phoneAct, 'files': files, 'shizuku': shizuku, 'read': read,
@@ -297,7 +299,7 @@ class Settings {
         'checkinMin': checkinMin, 'speakReplies': speakReplies, 'bubble': bubble, 'defaultMode': defaultMode,
         'alwaysBudget': alwaysBudget, 'retryLimit': retryLimit, 'taskMinutes': taskMinutes, 'githubUser': githubUser, 'customTools': customTools,
         'provider': provider, 'apiBase': apiBase, 'apiModel': apiModel, 'apiVision': apiVision, 'liveVoice': liveVoice, 'liveMinutes': liveMinutes,
-        'look': look, 'mods': mods, 'appControl': appControl,
+        'look': look, 'mods': mods, 'appControl': appControl, 'fileFont': fileFont,
       };
   void load(Map<String, dynamic> j) {
     T v<T>(String k, T d) => j[k] is T ? j[k] as T : d;
@@ -316,6 +318,7 @@ class Settings {
     look = j['look'] is Map ? Map<String, dynamic>.from(j['look']) : {};
     mods = [for (final m in (j['mods'] as List? ?? [])) if (m is Map) Map<String, dynamic>.from(m)];
     appControl = v('appControl', appControl);
+    fileFont = ((j['fileFont'] as num?)?.toDouble() ?? fileFont).clamp(12, 30).toDouble();
   }
 }
 

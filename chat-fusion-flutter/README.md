@@ -1,8 +1,16 @@
-# Chat Fusion 4.6.0 (Flutter, Material 3 Expressive)
+# Chat Fusion 4.6.1 (Flutter, Material 3 Expressive)
 
 A native Flutter rewrite of Chat Fusion. It sits next to the web-view app in `chat-fusion-android/`, which keeps working. It uses its own package name, `io.chatfusion.flutter`, so both can be installed side by side.
 
 ![Chat Fusion 4.2](../docs/flutter/promo-4.2.png)
+
+## 4.6.1
+
+- **Colours:** app_customize takes `colors`, so the AI can paint buttons, the send button, chips, the tab bar, the composer, replies, cards, text, borders and the phone pill. Text on each colour stays readable automatically. Reset appearance clears them.
+- **Persistent (until done):** the AI is told this is a long, thorough run. session_finish is refused while plan steps are open. The first finish gets one review pass (re-read the request, test, polish). The second must list what was verified. The continuation limit now counts only stops in a row where no work was done.
+- **Files:** text in the Space file viewer and editor is bigger (17 by default). There is a Text size slider in the file's menu, saved for all files.
+
+![Colours](../docs/flutter/19-colours.png) ![File text](../docs/flutter/10d-space-text.png)
 
 ## 4.6.0: audit fixes and app control
 

@@ -213,3 +213,12 @@ Codex reads this file and CI.json at the start of repository work. The scheduled
 - App control (`lib/engine/app_control.dart`, `lib/ui/look.dart`): app_customize / app_mod / app_highlight / app_navigate / app_setting. Settings → Customise has a switch, Reset appearance and Remove all mods. Decision: mods are HTML/CSS/JS in a sandboxed WebView (no file access, https/about/data only); no runtime Java/Kotlin loading. Permission-type settings need the user's approval.
 - Tests: `flutter analyze` clean; Dart 43 pass (composer, engine, diff, live, audit); Kotlin/JVM 30 pass; 27 screen goldens in `docs/flutter`.
 - Not verified on a device: the native pill, TapCursor, the screenshot thread fix, TTS, pickers, Downloads export, mods in a WebView (goldens cannot render WebViews or native overlays).
+
+## Chat Fusion 4.6.1 Flutter (verified facts)
+
+- Version 4.6.1+108; release arm64 APK builds and passes apksigner verify (test keystore).
+- app_customize `colors` maps friendly names (`colorAliases` in `app_control.dart`) to ColorScheme roles via `applyLookColors` (`look.dart`), with auto-contrast text. `pill`/`pill_accent` go to native `phoneBarColors` (strings, #AARRGGBB).
+- Persistent "until done" (untimed, lead chat): session_finish is rejected while plan steps are open; first call gets a review pass (`_Run.finishReviewed`); then `verified` (list) is required. `alwaysBudget` now limits consecutive no-tool continuations (`_Run.idle`), not total ones. Timed sessions are unchanged.
+- The user's "stops after ~10 min, session finished" report was not reproduced (no device or account here). The likely cause is the AI calling session_finish early, which this change targets. Not confirmed on a real run.
+- File viewer text size `Settings.fileFont` (default 17, 12 to 30).
+- Tests: Dart 46 pass, Kotlin/JVM tests pass, 29 goldens (new 10d-space-text, 19-colours).

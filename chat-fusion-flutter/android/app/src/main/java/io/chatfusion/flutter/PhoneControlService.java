@@ -680,7 +680,31 @@ public class PhoneControlService extends AccessibilityService {
                 .setInterpolator(new android.view.animation.OvershootInterpolator(1.1f)).start();
     }
 
+    /** Colours the app's look chose for the pill; null = the default M3 look. */
+    private static volatile Integer barBgColor, barAccentColor;
+    static void setBarColors(String bg, String accent) {
+        barBgColor = parseColor(bg);
+        barAccentColor = parseColor(accent);
+        PhoneControlService p = instance;
+        if (p != null) p.main.post(() -> { if (p.barBg != null) { p.barBg.setColor(p.barBgNow()); p.barBg.setStroke(p.dp(1), withAlpha(p.accent(), 0x40)); }
+            if (p.barText != null) p.barText.setTextColor(p.barLight() ? Color.parseColor("#1D1B20") : Color.parseColor("#E6E0E9"));
+            if (p.barDetail != null) p.barDetail.setTextColor(p.barLight() ? Color.parseColor("#49454F") : Color.parseColor("#CAC4D0")); });
+    }
+    private static Integer parseColor(String s) {
+        if (s == null || s.isEmpty()) return null;
+        try { return Color.parseColor(s); } catch (IllegalArgumentException e) { return null; }
+    }
+    /** A light pill background needs dark text. */
+    private boolean barLight() {
+        int c = barBgNow();
+        double l = (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) / 255.0;
+        return l > 0.6;
+    }
+    private int barBgNow() { Integer c = barBgColor; return c != null ? c : Color.parseColor("#F21D1B20"); }
+
     private int accent() {
+        Integer o = barAccentColor;
+        if (o != null) return o;
         if (Build.VERSION.SDK_INT >= 31) return getColor(android.R.color.system_accent1_200);
         return Color.parseColor("#B9D3F5");
     }
@@ -700,7 +724,7 @@ public class PhoneControlService extends AccessibilityService {
         bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.VERTICAL);
         barBg = new GradientDrawable();
-        barBg.setColor(Color.parseColor("#F21D1B20")); // M3 dark surface container
+        barBg.setColor(barBgNow()); // M3 dark surface container unless the look sets one
         barBg.setCornerRadius(dp(28));
         barBg.setStroke(dp(1), withAlpha(acc, 0x40));
         bar.setBackground(barBg);
@@ -735,7 +759,7 @@ public class PhoneControlService extends AccessibilityService {
         title.setLetterSpacing(.03f);
         texts.addView(title);
         barText = new TextView(this);
-        barText.setTextColor(Color.parseColor("#E6E0E9"));
+        barText.setTextColor(barLight() ? Color.parseColor("#1D1B20") : Color.parseColor("#E6E0E9"));
         barText.setTextSize(14);
         barText.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
         barText.setSingleLine(true);
@@ -755,7 +779,7 @@ public class PhoneControlService extends AccessibilityService {
         bar.addView(row);
 
         barDetail = new TextView(this);
-        barDetail.setTextColor(Color.parseColor("#CAC4D0"));
+        barDetail.setTextColor(barLight() ? Color.parseColor("#49454F") : Color.parseColor("#CAC4D0"));
         barDetail.setTextSize(13);
         barDetail.setLineSpacing(dp(2), 1f);
         barDetail.setMaxLines(4);

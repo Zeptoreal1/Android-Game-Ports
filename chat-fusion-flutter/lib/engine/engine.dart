@@ -72,6 +72,10 @@ class _Run {
   int sameCalls = 0;
   bool interrupt = false;
   bool denied = false;
+  /// Persistent: session_finish was answered with the review pass already.
+  bool finishReviewed = false;
+  /// Persistent: continuations in a row in which ChatGPT did no work (no tool calls).
+  int idle = 0;
   int mcpInFlight = 0;
   final images = <String>[]; // screenshot / file ids to attach to the next message
   bool usedPhone = false; // this task worked in other apps: bring the user back when it ends
@@ -173,6 +177,7 @@ class Engine extends ChangeNotifier {
       if (settings.mcpOn) await mcpStart(true);
       if (settings.persistent) await Native.raw('persistent', [true]);
       if (settings.bubble) await Native.raw('bubble', [true]);
+      syncNativeLook();
       _tick ??= Timer.periodic(const Duration(seconds: 30), (_) => _checkinTick());
     }
     notifyListeners();
@@ -440,11 +445,13 @@ class Engine extends ChangeNotifier {
           'github_pr {title, body?, branch?} — open a pull request on ${projectOf(c).repo} with every change in this project since it was imported (the user sees the diff and approves)',
         ...appToolLines(),
         if (settings.themeTool) 'theme_set {accent: "#hex", dark?: bool} — restyle Chat Fusion: one accent colour builds the whole Material palette',
-        if (settings.finish) 'session_finish {summary} — say the WHOLE task is complete and verified (ends Persistent mode)',
+        if (settings.finish) 'session_finish {summary, verified?: [what you checked]} — say the WHOLE task is complete and verified (ends Persistent mode)',
       ];
 
   String _modeText(Chat c) => switch (c.mode) {
-        'always' => '- Mode: PERSISTENT. Keep working until the task is complete and verified, then call session_finish. If you stop early the app asks you to continue.',
+        'always' => c.timed
+            ? '- Mode: PERSISTENT for ${fmtMinutes(c.workMinutes)}. The user wants you to use the WHOLE time: build, test, fix, then keep improving details (edge cases, polish, docs, small features that fit the request) until the time runs out. There is no reason to stop early; ending your message only makes the app tell you to continue.'
+            : '- Mode: PERSISTENT (until done, no time limit). The user wants a long, thorough run, often hours. Do not finish after the first version: work through every detail of the request, test it, fix what fails, then polish and verify again. Ending a message without tools just makes the app ask you to continue. Call session_finish only when nothing in the request is left undone or unverified; the app then asks you to review once more before it ends.',
         'steer' => '- Mode: STEER. The user may redirect you mid-task; follow the newest steering message and keep finished work.',
         'parallel' => '- Mode: PARALLEL. Split independent parts of the task into helper chats with agents {action:"spawn"}, then agents {action:"wait"}, review their results and combine them. Do dependent work yourself.',
         'plan' => c.planApproved
@@ -674,11 +681,11 @@ class Engine extends ChangeNotifier {
     return [
       c.timed && c.workUntil != null
           ? '[Checkpoint · continuation ${c.continuations} · ${_left(c)} of the ${fmtMinutes(c.workMinutes)} work session left'
-          : '[Checkpoint · continuation ${c.continuations}/${settings.alwaysBudget}',
+          : '[Checkpoint · continuation ${c.continuations} · no time limit',
       if (c.plan.isNotEmpty) ' · plan $done/${c.plan.length} done${open.isEmpty ? '' : '; remaining: ${open.join('; ')}'}',
       if (c.touched.isNotEmpty) ' · files changed: ${c.touched.take(12).join(', ')}',
       c.timed ? '. Keep improving, testing and verifying the work until the session ends; call session_finish when a milestone is complete.]'
-          : '. When everything is complete and verified, call session_finish.]',
+          : '. Keep going: next detail, test or fix. Call session_finish only when every part of the request is done and verified.]',
     ].join();
   }
 
@@ -767,6 +774,7 @@ class Engine extends ChangeNotifier {
             rt.sameCalls = sig == rt.lastCalls ? rt.sameCalls + 1 : 0;
             rt.lastCalls = sig;
             final results = await _runCalls(c, calls);
+            rt.idle = 0;
             if (rt.abort) break;
             // Repeating calls is fine while their results change (polling a build or a page);
             // the same calls with the same results three rounds running, or the same calls
@@ -824,8 +832,8 @@ class Engine extends ChangeNotifier {
             continue;
           }
           if (c.finished != null) break;
-          if (c.continuations >= settings.alwaysBudget) {
-            endAs('stopped', 'Persistent stopped: ${settings.alwaysBudget} continuations used (the budget in Settings). Resume to carry on with a new budget.');
+          if (rt.idle >= settings.alwaysBudget) {
+            endAs('stopped', 'Persistent stopped: ChatGPT stopped ${settings.alwaysBudget} times in a row without doing any work (the limit in Settings). Resume to carry on.');
             break;
           }
           final norm = stripTools(text).replaceAll(RegExp(r'\s+'), ' ').trim();
@@ -835,7 +843,8 @@ class Engine extends ChangeNotifier {
           }
           rt.lastReply = norm;
           c.continuations++;
-          push(c, Item(kind: 'note', text: 'Continuing (${c.continuations}/${settings.alwaysBudget}) — the task is not finished yet.', status: 'continue'));
+          rt.idle++;
+          push(c, Item(kind: 'note', text: 'Continuing (${c.continuations}) — the task is not finished yet.', status: 'continue'));
           payload = '$continueText\n${_checkpoint(c)}';
         } catch (e) {
           if (rt.abort) break;

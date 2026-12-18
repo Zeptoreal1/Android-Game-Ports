@@ -211,6 +211,13 @@ void main() {
       await t.tap(find.text('tip.js'));
       await t.pump(const Duration(milliseconds: 800));
     }, dark: false);
+    File('$ws/notes.txt').writeAsStringSync('Shopping\n- milk\n- eggs\n- bread\n\nCall the dentist on Friday at 10.\nPay the phone bill before the 20th.\n');
+    await shot(t, '10d-space-text', act: (t) async {
+      await t.tap(find.text('Scratch'));
+      await t.pump(const Duration(milliseconds: 600));
+      await t.tap(find.text('notes.txt'));
+      await t.pump(const Duration(milliseconds: 800));
+    }, dark: false);
     tab.value = 3;
     await shot(t, '11-phone');
     tab.value = 4;
@@ -267,6 +274,9 @@ void main() {
         await t.pump(const Duration(milliseconds: 100));
       }
     });
+    // Colours set by app_customize {colors}: buttons, chips, nav bar and composer.
+    engine.settings.look = {'colors': {'primary': 0xFFFF6D00, 'secondaryContainer': 0xFF5D2A00, 'surfaceContainerHighest': 0xFF2A1400, 'surfaceContainerHigh': 0xFF3A1E05}};
+    await shot(t, '19-colours');
     engine.settings.look = {};
     tab.value = 0;
     c.status = 'idle';
