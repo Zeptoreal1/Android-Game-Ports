@@ -88,6 +88,18 @@ class ChatGptPage {
 
   Future<Map<String, dynamic>> status() => call('__fusion.status()');
   Future<Map<String, dynamic>> send(String text) => call('__fusion.send(${jsonEncode(text)})');
+  /// Downloads an image the page shows, with the page's own sign-in (base64 + type).
+  Future<Map<String, dynamic>> fetchImage(String url) async {
+    final id = 'i${DateTime.now().microsecondsSinceEpoch}';
+    await call('__fusion.fetchImage(${jsonEncode(url)},${jsonEncode(id)})');
+    for (var i = 0; i < 60; i++) {
+      await Future.delayed(const Duration(milliseconds: 250));
+      final r = await call('__fusion.takeImage(${jsonEncode(id)})');
+      if (r['pending'] != true) return r;
+    }
+    return {'ok': false, 'error': 'timed out'};
+  }
+
   Future<Map<String, dynamic>> resend(String text, int usersBefore) => call('__fusion.resend(${jsonEncode(text)},$usersBefore)');
   Future<Map<String, dynamic>> stop() => call('__fusion.stop()');
   /// Puts files ([{name, type, data(base64)}]) into the composer before the next send.

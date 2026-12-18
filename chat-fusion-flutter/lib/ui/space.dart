@@ -17,6 +17,7 @@ import 'markdown.dart';
 import 'shell.dart';
 import 'writing.dart';
 import 'look.dart';
+import 'storage.dart';
 
 /// Space: every project's folder and the files ChatGPT made or changed in it, as a tree.
 /// Tap a folder to open it in place, a file to open it in the editor; hold a file to save a
@@ -35,9 +36,34 @@ class _SpaceScreenState extends State<SpaceScreen> {
   bool _newestFirst = false;
 
   @override
+  void initState() {
+    super.initState();
+    engine.openPath.addListener(_onOpenPath);
+  }
+
+  @override
   void dispose() {
+    engine.openPath.removeListener(_onOpenPath);
     _search.dispose();
     super.dispose();
+  }
+
+  /// "Take me to this file": a project file opens in its project, anything else in storage.
+  void _onOpenPath() {
+    final p = engine.openPath.value;
+    if (p == null || !mounted) return;
+    engine.openPath.value = null;
+    final ws = Store.workspace.path;
+    final abs = p.startsWith('/') ? p : '$ws/$p';
+    if (abs.startsWith('$ws/')) {
+      final proj = engine.projects.where((x) => abs.startsWith('$ws/${x.folder}/') || abs == '$ws/${x.folder}').firstOrNull;
+      if (proj != null) {
+        _openProject(proj);
+        if (FileSystemEntity.isFileSync(abs)) openFilePreview(context, File(abs), proj);
+        return;
+      }
+    }
+    openStorage(context, abs);
   }
 
   Directory _root(Project p) => Directory('${Store.workspace.path}/${p.folder}');
@@ -204,7 +230,27 @@ class _SpaceScreenState extends State<SpaceScreen> {
       final all = [for (final p in engine.projects) ..._results(context, p, q, alone: false)];
       return all.isEmpty ? [_noMatches(context, q)] : all;
     }
+    final cs = Theme.of(context).colorScheme;
     return [
+      // The phone's own storage, next to the projects.
+      SliverPadding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+        sliver: SliverToBoxAdapter(
+          child: Material(
+            color: cs.surfaceContainerHigh,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+            clipBehavior: Clip.antiAlias,
+            child: ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
+              leading: Icon(Icons.smartphone_rounded, color: cs.primary),
+              title: const Text('Internal storage'),
+              subtitle: const Text('Browse your phone, open files, ask ChatGPT about them'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => openStorage(context),
+            ),
+          ),
+        ),
+      ),
       SliverPadding(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
         sliver: SliverGrid.count(

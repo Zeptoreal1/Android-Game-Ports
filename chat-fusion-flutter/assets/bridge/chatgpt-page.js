@@ -276,7 +276,12 @@
     var code = $all(CODEBOX, md).filter(function (b) { return !(b.tagName !== 'PRE' && b.closest('pre')); }).map(function (box) {
       return { lang: codeLang(box.closest('pre') || box), text: codeText(box) };
     });
-    return { text: text, code: code, id: el.getAttribute('data-message-id') || '' };
+    // Images ChatGPT made or showed in the reply (generated images are large <img>s).
+    var images = $all('img', el.closest(TURN) || el).filter(function (im) {
+      var w = im.naturalWidth || im.width, h = im.naturalHeight || im.height;
+      return im.src && !/^data:image\/svg/.test(im.src) && w >= 160 && h >= 160 && !im.closest('form, header, nav');
+    }).map(function (im) { return im.currentSrc || im.src; }).filter(function (u, i, a) { return a.indexOf(u) === i; }).slice(0, 8);
+    return { text: text, code: code, images: images, id: el.getAttribute('data-message-id') || '' };
   }
 
   function lastSnap() {
@@ -303,6 +308,14 @@
   function thinkingText() {
     var turns = $all(TURN), last = turns[turns.length - 1];
     if (!last || last.querySelector(USER)) return '';
+    // ChatGPT folds its reasoning under "Thinking" / "Thought for 12s": open the inline fold
+    // once so the steps can be read (never a control that opens a sheet or menu).
+    $all('button[aria-expanded="false"], [role="button"][aria-expanded="false"]', last).forEach(function (b) {
+      if (b.getAttribute('data-fusion-opened') || b.hasAttribute('aria-haspopup') || b.closest('.markdown, form')) return;
+      if (!/^(thinking|thought|reasoning|reasoned|worked)\b/i.test(textOf(b))) return;
+      b.setAttribute('data-fusion-opened', '1');
+      try { b.click(); } catch (e) {}
+    });
     // Walk the live turn (a detached clone has no layout, so its innerText loses the line
     // breaks): every visible text outside the reply itself is the activity ChatGPT shows,
     // such as "Checking browser automation environment" or a reasoning summary.
@@ -556,6 +569,16 @@
         send: state.lastSend, modelResult: state.modelResult, modelList: state.modelList
       };
     },
+    // Fetches an image the page shows (with its own sign-in) as base64, for saving.
+    fetchImage: function (url, cb) {
+      fetch(url, { credentials: 'include' }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); }).then(function (b) {
+        var fr = new FileReader();
+        fr.onload = function () { state.images = state.images || {}; state.images[cb] = { ok: true, type: b.type, data: String(fr.result).split(',')[1] }; };
+        fr.readAsDataURL(b);
+      }).catch(function (e) { state.images = state.images || {}; state.images[cb] = { ok: false, error: String(e && e.message || e) }; });
+      return { ok: true };
+    },
+    takeImage: function (cb) { var r = state.images && state.images[cb]; if (r) delete state.images[cb]; return r || { ok: false, pending: true }; },
     listModels: function () { setTimeout(listModels, 0); return { ok: true }; },
     debug: function () {
       var ed = composerEl();

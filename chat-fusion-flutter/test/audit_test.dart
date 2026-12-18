@@ -7,6 +7,7 @@ import 'package:chat_fusion/engine/engine.dart';
 import 'package:chat_fusion/engine/models.dart';
 import 'package:chat_fusion/ui/look.dart';
 import 'package:chat_fusion/ui/gallery.dart';
+import 'package:chat_fusion/ui/steps.dart' show toolDraft;
 import 'package:chat_fusion/ui/markdown.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -276,6 +277,31 @@ void main() {
       expect(readOnlyCall({'tool': 'phone_media', 'action': 'copy', 'id': 'image:1'}), isFalse);
       expect(GalleryTile.length(65000), '1:05');
       expect(GalleryTile.length(null), '');
+    });
+  
+    test('a lone backtick from a streaming tool block is never shown', () {
+      expect(Engine.stripTools('`'), '');
+      expect(Engine.stripTools('``\n'), '');
+      expect(Engine.stripTools('Making it now.\n`'), 'Making it now.');
+      expect(Engine.stripTools('Use `x` here.'), 'Use `x` here.');
+    });
+
+    test('a mod written as files gets its local scripts and styles inlined', () {
+      final d = Directory.systemTemp.createTempSync('mod');
+      File('${d.path}/game.js').writeAsStringSync('let s = 1;');
+      File('${d.path}/style.css').writeAsStringSync('body{margin:0}');
+      final out = inlineLocalAssets('<link rel="stylesheet" href="style.css"><script src="game.js"></script><script src="https://x/y.js"></script>', d.path);
+      expect(out, contains('<style>\nbody{margin:0}\n</style>'));
+      expect(out, contains('let s = 1;'));
+      expect(out, contains('src="https://x/y.js"'));
+      expect(inlineLocalAssets('<script src="../secret.js"></script>', d.path), contains('src="../secret.js"'));
+    });
+
+    test('the tool call being written is named and its code shown line by line', () {
+      final d = toolDraft('Building it.\n```fusion-tool\n{"tool":"write","path":"g/index.html","content":"<html>\\n<body>\\n<canvas>');
+      expect(d!.$1, 'write');
+      expect(d.$2.length, greaterThan(2));
+      expect(toolDraft('done\n```fusion-tool\n{"tool":"read"}\n```'), isNull);
     });
   });
 }

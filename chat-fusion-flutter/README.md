@@ -1,8 +1,19 @@
-# Chat Fusion 4.8.0 (Flutter, Material 3 Expressive)
+# Chat Fusion 4.9.0 (Flutter, Material 3 Expressive)
 
 A native Flutter rewrite of Chat Fusion. It sits next to the web-view app in `chat-fusion-android/`, which keeps working. It uses its own package name, `io.chatfusion.flutter`, so both can be installed side by side.
 
 ![Chat Fusion 4.2](../docs/flutter/promo-4.2.png)
+
+## 4.9.0
+
+- **Faster turns:** the page is checked 4 times a second instead of 2.5. A reply that ends in a finished tool call is accepted after about 1 s of no change, down from about 7.5 s; other replies after about 3.3 s.
+- **You can see what it's doing:** while ChatGPT writes a tool call, the status line names it with a line count ("Writing app_mod · 120 lines"). Tap it to see the code as it's typed. ChatGPT's folded "Thinking" section is opened in the page so its reasoning can be read.
+- **No more lone "`" replies:** the start of a tool block that's still streaming is hidden.
+- **Writing code normally:** `app_mod {file: "game/index.html"}` installs a game or tool written as normal project files. Local scripts and stylesheets next to the HTML are inlined. The AI is told to write files first instead of pasting a whole game into one call.
+- **Message actions:** Copy and Retry under ChatGPT's replies. Press and hold your own message for Copy, Edit (puts it back in the box) and Select text. Your text no longer gets highlighted by accident.
+- **Images:** images ChatGPT makes are saved into the project (`images/`) and shown in the chat. Tap one to zoom; it also has a Save to Downloads button.
+- **Internal storage in Space:** browse the phone's storage, open files, save copies to Downloads, or ask ChatGPT about a file or folder. `app_navigate {path}` lets the AI open a file or folder for you ("take me to …").
+- **Look:** reply bubbles are fully rounded (no sharp corner). The + menu has a thin outline like ChatGPT's model picker, dividers, and icons centred in round chips, with no heavy shadow.
 
 ## 4.8.0
 

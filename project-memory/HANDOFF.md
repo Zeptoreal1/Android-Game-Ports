@@ -242,3 +242,12 @@ Codex reads this file and CI.json at the start of repository work. The scheduled
 - Cursor: taps fire immediately; glide is visual only (`travelMs` 0 or 160–300 ms).
 - Not verified on a device: camera capture, MediaStore listing and thumbnails, video background playback, the media permission flow, and the new send behaviour on the real page.
 
+## Chat Fusion 4.9.0 Flutter (verified facts)
+
+- Version 4.9.0+111; release arm64 APK (22.3 MB) builds and passes apksigner verify (test keystore). `flutter analyze` shows no errors; Dart 55 tests pass; 35 goldens.
+- `_sendAndWait`: poll 250 ms; without a completion mark a reply is done after 4 unchanged polls plus 400 ms when it ends in a closed fusion-tool block, else 10 polls plus 800 ms.
+- `chatgpt-page.js`: `thinkingText` clicks a collapsed `aria-expanded=false` "Thinking/Thought/Worked" toggle once per turn (skips `aria-haspopup`); `readMessage` returns `images` (img ≥160 px in the turn); `fetchImage`/`takeImage` download with page credentials. `Engine._keepImages` saves them to `<project>/images/`.
+- `app_mod {file}` + `inlineLocalAssets` (relative script/link only; no `..`, no URLs). `app_navigate {path}` → `engine.openPath` → Space opens the project file or `StoragePage` (`lib/ui/storage.dart`, dart:io on /storage/emulated/0, needs All files access).
+- Not verified on a device or on live chatgpt.com: the thinking toggle selector, image detection and download, the faster completion thresholds (a slow page could end a reply early; the second look guards this), and storage browsing on Android 11+.
+- Open (from user report, not addressed): when the app is swiped away from recents, the run ends while ChatGPT keeps generating. The keep-alive foreground service runs during tasks, but the page lives in the activity.
+

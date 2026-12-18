@@ -278,29 +278,48 @@ class _ThumbState extends State<_Thumb> {
 
 /// The + menu: Camera, Photos, Files, in a rounded card above the button.
 Future<String?> showAttachMenu(BuildContext button) {
-  final cs = Theme.of(button).colorScheme;
+  final cs = Theme.of(button).colorScheme, t = Theme.of(button).textTheme;
   final box = button.findRenderObject() as RenderBox;
   final overlay = Overlay.of(button).context.findRenderObject() as RenderBox;
   final from = box.localToGlobal(Offset.zero, ancestor: overlay) & box.size;
+  const rows = [
+    ('camera', Icons.photo_camera_rounded, 'Camera'),
+    ('photos', Icons.image_rounded, 'Photos'),
+    ('files', Icons.attach_file_rounded, 'Files'),
+  ];
+  PopupMenuItem<String> row((String, IconData, String) r) => PopupMenuItem(
+        value: r.$1,
+        height: 50,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        child: Row(children: [
+          // The icon sits centred in its own round chip.
+          Container(
+            width: 34, height: 34,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: cs.secondaryContainer, shape: BoxShape.circle),
+            child: Icon(r.$2, size: 19, color: cs.onSecondaryContainer),
+          ),
+          const SizedBox(width: 14),
+          Text(r.$3, style: t.bodyLarge),
+        ]),
+      );
   return showMenu<String>(
     context: button,
-    // Opens above the button, like the attach menus people know.
-    position: RelativeRect.fromLTRB(from.left, from.top - 176, overlay.size.width - from.left - 220, overlay.size.height - from.top + 8),
-    color: cs.surfaceContainerHigh,
-    elevation: 3,
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26)),
-    menuPadding: const EdgeInsets.symmetric(vertical: 8),
+    // Opens above the button, like ChatGPT's model picker: a thin outline, no heavy shadow.
+    position: RelativeRect.fromLTRB(from.left, from.top - 172, overlay.size.width - from.left - 200, overlay.size.height - from.top + 8),
+    color: cs.surfaceContainer,
+    elevation: 0,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(22),
+      side: BorderSide(color: cs.outlineVariant.withValues(alpha: .7), width: .6),
+    ),
+    menuPadding: const EdgeInsets.symmetric(vertical: 6),
+    constraints: const BoxConstraints(minWidth: 190, maxWidth: 220),
     items: [
-      for (final (v, icon, label) in const [
-        ('camera', Icons.photo_camera_outlined, 'Camera'),
-        ('photos', Icons.photo_library_outlined, 'Photos'),
-        ('files', Icons.upload_file_rounded, 'Files'),
-      ])
-        PopupMenuItem(
-          value: v,
-          height: 52,
-          child: Row(children: [Icon(icon, size: 22), const SizedBox(width: 14), Text(label, style: Theme.of(button).textTheme.bodyLarge)]),
-        ),
+      for (var k = 0; k < rows.length; k++) ...[
+        if (k > 0) PopupMenuDivider(height: 1, thickness: .6, indent: 62, endIndent: 14, color: cs.outlineVariant.withValues(alpha: .5)),
+        row(rows[k]),
+      ],
     ],
   );
 }

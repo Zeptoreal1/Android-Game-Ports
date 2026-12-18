@@ -28,6 +28,8 @@ class Item {
   /// Attachments sent with a user message: {name, thumb?, status?} each (a structured list,
   /// so every picked image keeps its own thumbnail).
   List<Map<String, dynamic>>? files;
+  /// Images ChatGPT made in this reply, saved as project files (paths).
+  List<String>? images;
   bool streaming = false;
   final DateTime at;
   /// When a tool step finished (its start is [at]).
@@ -39,6 +41,7 @@ class Item {
         'kind': kind, 'text': text, 'tool': tool, 'args': args, 'status': status, 'result': result, 'ok': ok, 'error': error, 'image': image, 'meta': meta,
         if (diffs != null) 'diffs': diffs!.map((d) => d.toJson()).toList(),
         if (files != null) 'files': files,
+        if (images != null) 'images': images,
         if (endedAt != null) 'endedAt': endedAt!.millisecondsSinceEpoch,
         'at': at.millisecondsSinceEpoch,
       };
@@ -50,7 +53,8 @@ class Item {
       )
         ..diffs = j['diffs'] is List ? [for (final d in j['diffs'] as List) if (d is Map) FileDiff.fromJson(d)] : null
         ..endedAt = j['endedAt'] is num ? DateTime.fromMillisecondsSinceEpoch((j['endedAt'] as num).toInt()) : null
-        ..files = j['files'] is List ? [for (final f in j['files'] as List) if (f is Map) Map<String, dynamic>.from(f)] : null;
+        ..files = j['files'] is List ? [for (final f in j['files'] as List) if (f is Map) Map<String, dynamic>.from(f)] : null
+        ..images = j['images'] is List ? [for (final x in j['images'] as List) '$x'] : null;
 
   /// After a restart nothing is still running: a step saved without a result was cut off.
   void reconcile() {

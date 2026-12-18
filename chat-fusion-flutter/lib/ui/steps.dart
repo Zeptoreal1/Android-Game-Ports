@@ -924,14 +924,21 @@ class _ThinkingViewState extends State<ThinkingView> with SingleTickerProviderSt
         !RegExp(r'^(thinking|reasoning)…?$|^thought for\b|^\d+\s*s$|^(stop|skip|answer now)$', caseSensitive: false).hasMatch(l)).toList();
     // What ChatGPT says it is doing right now ("Checking the browser environment") replaces
     // the plain "Thinking" headline, like on chatgpt.com.
-    final activity = what == 'Thinking' && reasoning.isNotEmpty && reasoning.last.length <= 90 ? reasoning.last : null;
+    // A tool call being written: name it and count its lines ("Writing app_mod · 120 lines"),
+    // and keep the newest lines of the code to show when the line is tapped.
+    final draft = writing ? toolDraft(last.text) : null;
+    final activity = draft != null
+        ? 'Writing ${draft.$1}${draft.$2.isEmpty ? '' : ' · ${draft.$2.length} lines'}'
+        : what == 'Thinking' && reasoning.isNotEmpty && reasoning.last.length <= 90 ? reasoning.last : null;
+    final code = draft == null || draft.$2.isEmpty ? '' : draft.$2.sublist((draft.$2.length - (_open ? 40 : 4)).clamp(0, draft.$2.length)).join('\n');
+    final canOpen = reasoning.isNotEmpty || code.isNotEmpty;
     final m = modelById(c.model);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         InkWell(
           borderRadius: BorderRadius.circular(12),
-          onTap: reasoning.isEmpty ? null : () => setState(() => _open = !_open),
+          onTap: canOpen ? () => setState(() => _open = !_open) : null,
           child: Row(children: [
             SizedBox(width: 22, height: 22, child: LoadingIndicator(color: cs.primary)),
             const SizedBox(width: 12),
@@ -959,7 +966,7 @@ class _ThinkingViewState extends State<ThinkingView> with SingleTickerProviderSt
             Elapsed(from: c.turnStarted ?? last?.at ?? DateTime.now(), style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
             const SizedBox(width: 8),
             Text('${m.short}${c.effort.isEmpty ? '' : ' · ${c.effort}'}', style: t.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
-            if (reasoning.isNotEmpty) Icon(_open ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 18, color: cs.onSurfaceVariant),
+            if (canOpen) Icon(_open ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 18, color: cs.onSurfaceVariant),
           ]),
         ),
         if (reasoning.isNotEmpty)
@@ -979,9 +986,35 @@ class _ThinkingViewState extends State<ThinkingView> with SingleTickerProviderSt
               ),
             ),
           ),
+        if (code.isNotEmpty)
+          AnimatedSize(
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topLeft,
+            child: Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(top: 8),
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+              decoration: BoxDecoration(color: cs.surfaceContainerHigh, borderRadius: BorderRadius.circular(16)),
+              child: Text(code, maxLines: _open ? 40 : 4, overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontFamily: 'JetBrainsMono', fontSize: 12, height: 1.4, color: cs.onSurfaceVariant)),
+            ),
+          ),
       ]),
     );
   }
+}
+
+/// The tool call ChatGPT is writing at the end of [text]: its name and the code lines so far
+/// (JSON string escapes turned back into real lines), or null when none is open.
+(String, List<String>)? toolDraft(String text) {
+  final i = text.lastIndexOf('```fusion-tool');
+  if (i < 0 || RegExp('```').allMatches(text.substring(i + 3)).isNotEmpty) return null;
+  final body = text.substring(i + 14);
+  final name = RegExp(r'"tool"\s*:\s*"([\w-]+)"').firstMatch(body)?.group(1) ?? 'a tool call';
+  final code = body.replaceAll(r'\n', '\n').replaceAll(r'\t', '  ').replaceAll(r'\"', '"');
+  final lines = code.split('\n').where((l) => l.trim().isNotEmpty).toList();
+  return (name, lines.length <= 1 ? const <String>[] : lines);
 }
 
 /// A short springy entrance for new timeline blocks.

@@ -33,7 +33,7 @@ const toolArgTypes = <String, Map<String, String>>{
   'tool_execute': {'args': 'object'},
   'tool_rollback': {'version': 'number'},
   'app_customize': {'colors': 'object', 'background': 'string', 'dim': 'number', 'bubble': 'string', 'accent': 'string', 'font': 'string', 'reset': 'boolean', 'font_scale': 'number', 'radius': 'number', 'dark': 'boolean'},
-  'app_mod': {'html': 'string', 'css': 'string', 'js': 'string'},
+  'app_mod': {'html': 'string', 'css': 'string', 'js': 'string', 'file': 'string'},
   'app_highlight': {'seconds': 'number', 'target': 'string', 'text': 'string', 'find': 'string', 'tab': 'string'},
   'app_navigate': {'to': 'string'},
   'app_setting': {'value': 'any', 'name': 'string'},

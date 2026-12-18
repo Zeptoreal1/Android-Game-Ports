@@ -62,9 +62,9 @@ extension AppControl on Engine {
   List<String> appToolLines() => [
         if (settings.appControl) ...[
           'app_customize {background?, dim?, colors?, font_scale?, font?, radius?, bubble?, accent?, dark?, reset?} — restyle Chat Fusion itself. colors: {name: "#rrggbb" or "none"} paints any part directly (text on it gets a readable colour automatically): buttons (send, filled buttons, switches, selected tab), button_text, tonal_buttons, chips (selected chips and the tab indicator), chip_text, highlights, screens, nav (the bottom tab bar), composer, replies (the reply bubbles; by default they take a soft tint of your bubble colour), cards (and sheets), text, muted_text, borders, error, pill and pill_accent (the floating pill shown over other apps). background: "none", "#rrggbb", "#a,#b[,#c]" (a gradient, top to bottom), a photo or video path in the project (mp4, webm, mov, mkv, 3gp and m4v play muted on a loop), a gallery item such as "image:123" or "video:45" (ids from phone_media list), or "mod:<id>" for an HTML mod; dim 0–0.8 darkens a photo or video background (default 0.25); font_scale 0.8–1.6; font: inter|serif|mono|rounded; radius 4–40 (message bubble corners, default 22); bubble: "#rrggbb" (your messages); reset: true puts everything back',
-          'app_mod {action: add|update|remove|list, id?, title?, place?: panel|background|chats, html?, css?, js?} — add HTML/CSS/JavaScript to the app. It runs in a sandboxed web view with no access to the app, files or the phone. panel = a card in Settings → Customise (tap to open full screen), chats = a card on top of the Chats tab, background = behind the whole app',
+          'app_mod {action: add|update|remove|list, id?, title?, place?: panel|background|chats, file?, html?, css?, js?} — add HTML/CSS/JavaScript to the app. For anything more than a few lines (a game, a tool, an app) write it as normal project files first with write (e.g. game/index.html, game/game.js, game/style.css; edit them like any code), then app_mod {action, id, file: "game/index.html"}: local <script src> and stylesheet links next to it are inlined. Call update with the same file after each edit. Do not paste a whole game into html. It runs in a sandboxed web view with no access to the app, files or the phone. panel = a card in Settings → Customise (tap to open full screen), chats = a card on top of the Chats tab, background = behind the whole app',
           'app_highlight {target?, find?, tab?, text?, seconds?: 6} — ring ONE specific control with a short label so the user sees exactly where it is. Ring the most specific thing asked about, never a whole section when a control was asked for. Use a named target (${appTargets.keys.join(', ')}; settings.accent = the accent colour swatches) or find: words shown on the control, e.g. {"find": "Reset appearance", "tab": "settings"} (any button, switch, tile or chip on that tab)',
-          'app_navigate {to: ${appTabs.keys.join('|')}} — switch the app to a tab',
+          'app_navigate {to?: ${appTabs.keys.join('|')}, path?} — switch the app to a tab; with path, open that file or folder for the user in the Space tab (a project path, or /sdcard/... for phone storage, which Space shows under Internal storage). Use it when the user says "take me to" a file',
           'app_setting {name, value} — change a setting. Free: ${_appSettingsFree.join(', ')}. Asks the user first: ${_appSettingsAsk.join(', ')}',
         ],
       ];
@@ -75,11 +75,20 @@ extension AppControl on Engine {
       case 'app_customize':
         return await _customize(a);
       case 'app_mod':
-        return _mod(a);
+        return _mod(c, a);
       case 'app_navigate':
-        final to = appTabs['${a['to'] ?? ''}'.toLowerCase()];
+        final path = '${a['path'] ?? ''}'.trim();
+        final to = appTabs['${a['to'] ?? (path.isNotEmpty ? 'space' : '')}'.toLowerCase()];
         if (to == null) return {'ok': false, 'error': 'to must be one of ${appTabs.keys.join(', ')}'};
         navRequest.value = (to, DateTime.now().microsecondsSinceEpoch);
+        if (path.isNotEmpty) {
+          // A project file (relative to this chat's project) or phone storage (/sdcard/...).
+          final abs = path.startsWith('/') ? path : _inProject(c, path);
+          final phonePath = abs.replaceFirst(RegExp(r'^/sdcard'), '/storage/emulated/0');
+          if (!FileSystemEntity.isFileSync(phonePath) && !FileSystemEntity.isDirectorySync(phonePath)) return {'ok': false, 'error': 'Nothing at $path'};
+          openPath.value = phonePath;
+          return {'ok': true, 'opened': path};
+        }
         return {'ok': true, 'tab': a['to']};
       case 'app_highlight':
         var target = '${a['target'] ?? ''}';
@@ -210,7 +219,7 @@ extension AppControl on Engine {
     return {'ok': true, 'changed': changed, 'look': look, 'note': 'The user can undo everything in Settings → Customise → Reset appearance.'};
   }
 
-  Map<String, dynamic> _mod(Map<String, dynamic> a) {
+  Map<String, dynamic> _mod(Chat? c, Map<String, dynamic> a) {
     final action = '${a['action'] ?? 'list'}';
     String brief(Map m) => '${m['id']} (${m['place']}) ${m['title'] ?? ''}';
     if (action == 'list') return {'ok': true, 'mods': [for (final m in settings.mods) brief(m)]};
@@ -231,11 +240,20 @@ extension AppControl on Engine {
     final old = i >= 0 ? settings.mods[i] : <String, dynamic>{};
     final place = '${a['place'] ?? old['place'] ?? 'panel'}';
     if (!const {'panel', 'background', 'chats'}.contains(place)) return {'ok': false, 'error': 'place must be panel, background or chats'};
+    // A mod written as normal project files: the HTML file, with local <script src> and
+    // <link rel=stylesheet href> files next to it inlined (the mod view has no file access).
+    String? fromFile;
+    if (c != null && a['file'] != null && '${a['file']}'.trim().isNotEmpty) {
+      final f = File(_inProject(c, '${a['file']}'));
+      if (!f.existsSync()) return {'ok': false, 'error': 'No file ${a['file']}. Write it first with write.'};
+      fromFile = inlineLocalAssets(f.readAsStringSync(), f.parent.path);
+    }
     final m = <String, dynamic>{
       'id': id,
       'title': '${a['title'] ?? old['title'] ?? id}',
       'place': place,
-      'html': '${a['html'] ?? old['html'] ?? ''}',
+      if (fromFile != null) 'file': '${a['file']}',
+      'html': fromFile ?? '${a['html'] ?? old['html'] ?? ''}',
       'css': '${a['css'] ?? old['css'] ?? ''}',
       'js': '${a['js'] ?? old['js'] ?? ''}',
       'on': true,
@@ -299,5 +317,25 @@ extension AppControl on Engine {
     Native.raw('phoneBarColors', [hex(cols['pill']), hex(cols['pillAccent'])]);
   }
 
-  void removeMod(String id) => _mod({'action': 'remove', 'id': id});
+  void removeMod(String id) => _mod(null, {'action': 'remove', 'id': id});
 }
+
+/// Inlines `<script src="x.js">` and `<link rel="stylesheet" href="x.css">` that point to
+/// files in [dir] (no http, no ..), so a mod written as several files runs without file access.
+String inlineLocalAssets(String html, String dir) {
+  String? read(String rel) {
+    if (rel.contains('://') || rel.startsWith('//') || rel.contains('..')) return null;
+    final f = File('$dir/${rel.split('?').first}');
+    return f.existsSync() ? f.readAsStringSync() : null;
+  }
+  html = html.replaceAllMapped(RegExp(r'''<script([^>]*?)\ssrc=["']([^"']+)["']([^>]*)>\s*</script>''', caseSensitive: false), (m) {
+    final js = read(m[2]!);
+    return js == null ? m[0]! : '<script${m[1]}${m[3]}>\n${js.replaceAll('</script', '<\\/script')}\n</script>';
+  });
+  return html.replaceAllMapped(RegExp(r'''<link([^>]*?)href=["']([^"']+\.css)["']([^>]*)>''', caseSensitive: false), (m) {
+    if (!RegExp('stylesheet', caseSensitive: false).hasMatch('${m[1]}${m[3]}')) return m[0]!;
+    final css = read(m[2]!);
+    return css == null ? m[0]! : '<style>\n$css\n</style>';
+  });
+}
+

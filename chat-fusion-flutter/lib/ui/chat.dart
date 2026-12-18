@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/services.dart';
@@ -13,6 +14,7 @@ import 'live.dart';
 import 'genui.dart';
 import 'markdown.dart';
 import 'sheets.dart';
+import 'space.dart' show saveToDownloads;
 import 'shell.dart' show KeyboardState;
 import 'writing.dart';
 import 'steps.dart';
@@ -49,7 +51,16 @@ class _ChatScreenState extends State<ChatScreen> {
     _input.addListener(_onInput);
     speech.addListener(_onSpeech);
     _scroll.addListener(_onScroll);
+    composerFill.addListener(_onFill);
     _draftFor = engine.current?.id;
+  }
+
+  void _onFill() {
+    final v = composerFill.value;
+    if (v == null) return;
+    composerFill.value = null;
+    _input.text = v;
+    _input.selection = TextSelection.collapsed(offset: v.length);
   }
 
   @override
@@ -58,6 +69,7 @@ class _ChatScreenState extends State<ChatScreen> {
     speech.removeListener(_onSpeech);
     _input.removeListener(_onInput);
     _scroll.removeListener(_onScroll);
+    composerFill.removeListener(_onFill);
     if (_listening) engine.stopListening();
     _input.dispose();
     _scroll.dispose();
@@ -400,7 +412,7 @@ class _Timeline extends StatelessWidget {
       out.add((ValueKey('i${it.at.microsecondsSinceEpoch}:$i'), () => switch (it.kind) {
             'user' => _UserBubble(item: it),
             'steer' => _UserBubble(item: it, steer: true),
-            'assistant' => _Reply(chat: chat, item: it, head: head),
+            'assistant' => _Reply(chat: chat, item: it, head: head, actions: _turnEnd(items, i) && !(chat.running && _lastReply(items, i))),
             'changes' => ChangesCard(chat: chat, item: it),
             _ => _Note(item: it),
           }));
@@ -429,6 +441,26 @@ class _Timeline extends StatelessWidget {
   }
 }
 
+/// Whether the reply at [i] is the last one before the next message of yours.
+bool _turnEnd(List<Item> items, int i) {
+  for (var k = i + 1; k < items.length; k++) {
+    if (items[k].kind == 'user' || items[k].kind == 'steer') return true;
+    if (items[k].kind == 'assistant') return false;
+  }
+  return true;
+}
+
+bool _lastReply(List<Item> items, int i) => !items.skip(i + 1).any((x) => x.kind == 'assistant' || x.kind == 'user');
+
+/// Asks the composer to take this text (Edit on one of your messages).
+final composerFill = ValueNotifier<String?>(null);
+
+Future<void> _copy(BuildContext context, String text) async {
+  await Clipboard.setData(ClipboardData(text: text));
+  HapticFeedback.selectionClick();
+  if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copied'), duration: Duration(seconds: 1)));
+}
+
 class _UserBubble extends StatelessWidget {
   const _UserBubble({required this.item, this.steer = false});
   final Item item;
@@ -445,7 +477,10 @@ class _UserBubble extends StatelessWidget {
         : (ThemeData.estimateBrightnessForColor(fill) == Brightness.dark ? Colors.white : Colors.black);
     return Align(
       alignment: Alignment.centerRight,
-      child: Container(
+      child: GestureDetector(
+        // Hold for Copy, Edit and Select text; the text itself is not selectable by accident.
+        onLongPressStart: (d) => _menu(context, d.globalPosition),
+        child: Container(
         margin: const EdgeInsets.only(left: 48, top: 10, bottom: 6),
         padding: const EdgeInsets.fromLTRB(17, 12, 17, 12),
         // Rounded, with the little tail at the bottom right.
@@ -475,21 +510,59 @@ class _UserBubble extends StatelessWidget {
             )
           else if (item.image != null)
             Padding(padding: const EdgeInsets.only(bottom: 8), child: ImageThumb(data: item.image!, width: 160)),
-          SelectableText(item.text, style: t.bodyLarge?.copyWith(color: ink, height: 1.45)),
+          Text(item.text, style: t.bodyLarge?.copyWith(color: ink, height: 1.45)),
           if (item.meta != null) Text(item.meta!, style: t.labelSmall?.copyWith(color: ink.withValues(alpha: .7))),
         ]),
       ),
+      ),
     );
+  }
+
+  Future<void> _menu(BuildContext context, Offset at) async {
+    HapticFeedback.mediumImpact();
+    final cs = Theme.of(context).colorScheme;
+    final size = MediaQuery.sizeOf(context);
+    final v = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(at.dx, at.dy, size.width - at.dx, size.height - at.dy),
+      color: cs.surfaceContainerHigh,
+      elevation: 0,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: cs.outlineVariant.withValues(alpha: .6), width: .6)),
+      items: [
+        for (final (v, icon, label) in const [
+          ('copy', Icons.content_copy_rounded, 'Copy'),
+          ('edit', Icons.edit_outlined, 'Edit'),
+          ('select', Icons.text_fields_rounded, 'Select text'),
+        ])
+          PopupMenuItem(value: v, height: 48, child: Row(children: [Icon(icon, size: 20), const SizedBox(width: 14), Text(label)])),
+      ],
+    );
+    if (!context.mounted) return;
+    switch (v) {
+      case 'copy':
+        await _copy(context, item.text);
+      case 'edit':
+        composerFill.value = item.text;
+      case 'select':
+        await showModalBottomSheet<void>(
+          context: context,
+          showDragHandle: true,
+          builder: (c) => Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 32),
+            child: SelectableText(item.text, autofocus: true, style: Theme.of(c).textTheme.bodyLarge),
+          ),
+        );
+    }
   }
 }
 
 /// A reply, full width like a document. ```fusion-ui blocks render as real app UI, ```writing
 /// blocks as editable document cards.
 class _Reply extends StatelessWidget {
-  const _Reply({required this.chat, required this.item, this.head = false});
+  const _Reply({required this.chat, required this.item, this.head = false, this.actions = false});
   final Chat chat;
   final Item item;
-  final bool head;
+  final bool head, actions;
   @override
   Widget build(BuildContext context) {
     final text = Engine.stripTools(item.text);
@@ -521,8 +594,7 @@ class _Reply extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(17, 11, 17, 11),
           decoration: BoxDecoration(
             color: look.replyFill(cs),
-            borderRadius: BorderRadius.only(topLeft: Radius.circular(head ? 8 : r), topRight: Radius.circular(r),
-                bottomLeft: Radius.circular(r), bottomRight: Radius.circular(r)),
+            borderRadius: BorderRadius.circular(r),
             border: Border.all(color: cs.outlineVariant.withValues(alpha: .35)),
           ),
           child: RichReply(
@@ -532,6 +604,53 @@ class _Reply extends StatelessWidget {
               'writing' => WritingCard(chat: chat, item: item, source: body, closed: closed || !item.streaming, index: writing++),
               _ => null,
             },
+          ),
+        ),
+        if (item.images != null)
+          for (final path in item.images!) _MadeImage(path: path),
+        if (actions && !item.streaming)
+          Padding(
+            padding: const EdgeInsets.only(top: 2, left: 2),
+            child: Row(children: [
+              IconButton(tooltip: 'Copy', visualDensity: VisualDensity.compact, iconSize: 19,
+                  onPressed: () => _copy(context, text), icon: const Icon(Icons.content_copy_rounded)),
+              IconButton(tooltip: 'Retry', visualDensity: VisualDensity.compact, iconSize: 20,
+                  onPressed: chat.running ? null : () {
+                    final ask = chat.items.lastWhere((x) => x.kind == 'user' && x.at.isBefore(item.at), orElse: () => Item(kind: 'user', text: ''));
+                    if (ask.text.trim().isNotEmpty) engine.sendMessage(chat, ask.text);
+                  },
+                  icon: const Icon(Icons.refresh_rounded)),
+            ]),
+          ),
+      ]),
+    );
+  }
+}
+
+/// An image ChatGPT made: rounded, tap to view full screen, with a save-to-Downloads button.
+class _MadeImage extends StatelessWidget {
+  const _MadeImage({required this.path});
+  final String path;
+  @override
+  Widget build(BuildContext context) {
+    final f = File(path);
+    if (!f.existsSync()) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Stack(children: [
+        GestureDetector(
+          onTap: () => showDialog<void>(context: context, builder: (c) => GestureDetector(
+            onTap: () => Navigator.pop(c),
+            child: InteractiveViewer(child: Image.file(f)),
+          )),
+          child: ClipRRect(borderRadius: BorderRadius.circular(22), child: Image.file(f, fit: BoxFit.cover)),
+        ),
+        Positioned(
+          right: 10, bottom: 10,
+          child: IconButton.filledTonal(
+            tooltip: 'Save to Downloads',
+            onPressed: () => saveToDownloads(f),
+            icon: const Icon(Icons.download_rounded),
           ),
         ),
       ]),

@@ -107,6 +107,8 @@ class Engine extends ChangeNotifier {
   final Map<String, Approval> approvals = {};
   /// App control: the UI watches these to switch tabs and ring targets (see app_control.dart).
   final navRequest = ValueNotifier<(int, int)?>(null);
+  /// A file or folder to open in the Space tab (app_navigate {path}).
+  final openPath = ValueNotifier<String?>(null);
   final highlight = ValueNotifier<HighlightRequest?>(null);
   final Map<String, _Run> _runs = {};
   final Map<String, Completer<void>> _pageLocks = {};
@@ -488,6 +490,8 @@ class Engine extends ChangeNotifier {
       "- Commands run in Android's /system/bin/sh with toybox as the app's sandbox user: no root, no python/node/git by default. For things only the user can run (e.g. in Termux), use ask_user_to_run.",
       '- exec times out after 120 s unless you pass "timeout" (max 600) and has no stdin, so never run interactive commands. Never scan / or /proc.',
       '- When the user asks for a file (a document, page, script, data, a game), create it with the write tool in this project folder. Every file you write shows up in the user\'s Space tab, where they can preview it, save it to Downloads or ask you to change it.',
+      '- You can make images yourself (ChatGPT image generation) when asked: each image you make is saved into this project under images/ and shown in the chat with a save button.',
+      '- To show the user a file or folder, use app_navigate {path} ("take me to …"); phone storage paths start with /sdcard.',
       if (phoneOn) ...[
         '',
         '## Phone control',
@@ -589,7 +593,10 @@ class Engine extends ChangeNotifier {
     // on its own line, or an empty inline code pair.
     s = s.replaceAll(RegExp(r'^\s*(#+\s*)?(ChatGPT|You) said:?[^\n]*\n?', caseSensitive: false, multiLine: true), '');
     s = s.replaceAll(RegExp(r'^[ \t]*(fusion-(tool|result)|``)[ \t]*$', multiLine: true), '');
-    return s.replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
+    // A stray "`" or "``" left on its own line (the start of a fence still streaming).
+    s = s.replaceAll(RegExp(r'(^|\n)[ \t]*`{1,2}[ \t]*(?=\n|$)'), '');
+    s = s.replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
+    return RegExp(r'^[`\s]*$').hasMatch(s) ? '' : s;
   }
 
   // ------------------------------------------------------------------ the task loop
@@ -1101,7 +1108,7 @@ class Engine extends ChangeNotifier {
   /// Progress means the reply text or the visible reasoning changed: a busy indicator alone
   /// is not progress, so a page stuck on "busy" is reloaded after 20 minutes without change.
   /// A reply is complete when ChatGPT marks it complete, or when the page is not busy and the
-  /// text has been the same for 6 s and still is on a second look. A reply that stops
+  /// text has been the same for 1–2.5 s and still is on a second look. A reply that stops
   /// changing for 5 minutes while still "busy" is returned as stalled. Status reads that fail
   /// many times in a row reload the page and then raise a recoverable error.
   Future<Map<String, dynamic>> _sendAndWait(Chat c, String text, {void Function()? onSent, Duration? maxWait}) async {
@@ -1130,8 +1137,8 @@ class Engine extends ChangeNotifier {
       onSent?.call();
     }
     while (true) {
-      // Poll quickly (about 2.5 times a second); a finished turn is picked up within half a second.
-      await Future.delayed(const Duration(milliseconds: 400));
+      // Poll quickly (4 times a second); a finished turn is picked up within a quarter second.
+      await Future.delayed(const Duration(milliseconds: 250));
       if (rt.abort) { await p.stop(); return {'text': lastText}; }
       if (maxWait != null && DateTime.now().difference(began) > maxWait) {
         if (item != null) { item.streaming = false; touch(c); }
@@ -1230,9 +1237,11 @@ class Engine extends ChangeNotifier {
         // Steer: an interrupt ends the current generation now; the steering goes out next.
         if (rt.interrupt && st['busy'] != true) { item.streaming = false; touch(c); return last; }
         var done = !busy && st['lastComplete'] == true;
-        if (!done && !busy && stable >= 15) {
-          // No completion mark, but nothing moved for 6 s: look once more before trusting it.
-          await Future.delayed(const Duration(milliseconds: 1500));
+        // A reply ending in a closed tool block is finished sooner (about 1 s without change);
+        // otherwise 2.5 s, then one more look.
+        final toolDone = RegExp(r'```fusion-tool[\s\S]*```\s*$').hasMatch(t.trimRight());
+        if (!done && !busy && stable >= (toolDone ? 4 : 10)) {
+          await Future.delayed(Duration(milliseconds: toolDone ? 400 : 800));
           final again = await p.status();
           final l2 = again['last'] is Map ? '${(again['last'] as Map)['text'] ?? ''}' : null;
           done = again['ok'] == true && again['busy'] != true && (l2 == null || l2 == t);
@@ -1242,6 +1251,7 @@ class Engine extends ChangeNotifier {
           item.streaming = false;
           item.text = t;
           touch(c);
+          await _keepImages(c, item, last['images']);
           return last;
         }
         if (busy && DateTime.now().difference(lastProgress).inMinutes >= 5 && t.isNotEmpty) {
@@ -1263,6 +1273,27 @@ class Engine extends ChangeNotifier {
         lastProgress = DateTime.now();
       }
     }
+  }
+
+  /// Saves the images ChatGPT made in a reply into the project (images/), so they show in
+  /// the chat and the Space tab and can be saved to Downloads.
+  Future<void> _keepImages(Chat c, Item item, Object? urls) async {
+    if (urls is! List || urls.isEmpty) return;
+    final p = pages[c.id];
+    if (p == null) return;
+    final saved = <String>[];
+    for (final u in urls.take(8)) {
+      final r = await p.fetchImage('$u');
+      if (r['ok'] != true) continue;
+      final ext = '${r['type']}'.contains('png') ? 'png' : '${r['type']}'.contains('webp') ? 'webp' : 'jpg';
+      final f = File(_inProject(c, 'images/chatgpt-${DateTime.now().millisecondsSinceEpoch}-${saved.length}.$ext'));
+      try {
+        await f.parent.create(recursive: true);
+        await f.writeAsBytes(base64Decode('${r['data']}'));
+        saved.add(f.path);
+      } catch (_) {}
+    }
+    if (saved.isNotEmpty) { item.images = saved; touch(c); }
   }
 
   // ------------------------------------------------------------------ tools
