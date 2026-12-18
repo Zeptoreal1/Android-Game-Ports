@@ -1,0 +1,237 @@
+part of 'engine.dart';
+
+/// MCP: the phone runs a Streamable-HTTP MCP server (McpServer.java: initialize with version
+/// negotiation, tools/list, tools/call, ping, notifications/cancelled). As in Chat On Steroids,
+/// ChatGPT reaches it as a custom MCP connector through a tunnel; the secret path
+/// (/mcp/<token>) is the authentication, so the connector is added with "No authentication".
+/// Every call goes through runTool: the same validation, permissions and approvals as a chat.
+const _mcpSkip = {'ask_user_to_run'};
+
+extension Mcp on Engine {
+  /// The connector URL to paste into ChatGPT (empty until a tunnel URL is known).
+  Future<String> connectorUrl() async {
+    final token = '${await Native.raw('mcpToken') ?? ''}';
+    if (settings.tunnelUrl.isEmpty || token.isEmpty) return '';
+    return '${settings.tunnelUrl}/mcp/$token';
+  }
+
+  List<Map<String, dynamic>> mcpManifest() {
+    final tools = <Map<String, dynamic>>[];
+    final custom = {for (final x in liveTools) '${x['name']}': x};
+    for (final line in allToolLines()) {
+      for (final part in line.split(RegExp(r' · | / '))) {
+        final name = part.split(' ').first;
+        if (!RegExp(r'^[a-z_]+$').hasMatch(name) || _mcpSkip.contains(name) || tools.any((t) => t['name'] == name)) continue;
+        final x = custom[name];
+        if (x != null) {
+          final schema = Map<String, dynamic>.from(x['input'] ?? {});
+          final props = Map<String, dynamic>.from(schema['properties'] ?? {})..['chat'] = {'type': 'string'};
+          tools.add({'name': name, 'description': '${x['description']} (custom tool v${x['version']})', 'inputSchema': {...schema, 'properties': props}});
+          continue;
+        }
+        final desc = part.contains(' — ') ? part.substring(part.indexOf(' — ') + 3) : part.substring(name.length).trim();
+        final readOnly = readOnlyCall({'tool': name});
+        tools.add({
+          'name': name, 'description': desc, 'inputSchema': schemaFromLine(part),
+          'annotations': {'readOnlyHint': readOnly, 'destructiveHint': !readOnly && (name == 'phone_files' || name == 'exec' || name == 'shizuku_exec')},
+        });
+      }
+    }
+    return tools;
+  }
+
+  void mcpSyncTools() {
+    if (mcp['running'] == true) Native.raw('mcpTools', [jsonEncode(mcpManifest())]);
+  }
+
+  Future<Map<String, dynamic>> mcpStart(bool on) async {
+    settings.mcpOn = on;
+    if (!on) {
+      await Native.raw('mcpStop');
+      mcp = {'running': false};
+      touch();
+      return {'ok': true, 'running': false};
+    }
+    final r = Native.decode('${await Native.raw('mcpStart', [settings.mcpPort, jsonEncode(mcpManifest())]) ?? '{"ok":false,"error":"Only available in the Android app"}'}');
+    if (r['ok'] != true) { settings.mcpOn = false; toast('${r['error']}'); }
+    mcp = r['ok'] == true ? r : {'running': false};
+    touch();
+    return r;
+  }
+
+  Chat mcpChat() {
+    final have = chats.where((c) => c.kind == 'mcp' && c.parent == null).firstOrNull;
+    if (have != null) return have;
+    final c = newChat(title: 'MCP client', select: false)..kind = 'mcp'..primed = true;
+    touch(c);
+    return c;
+  }
+
+  /// A tools/call from ChatGPT's connector (or any MCP client). It goes to the chat named in
+  /// "chat", else to the chat that is working right now, else to the "MCP client" chat.
+  Future<void> _onMcpCall(Map<String, dynamic> d) async {
+    final args = Map<String, dynamic>.from(d['args'] ?? {});
+    final name = '${d['name']}';
+    final target = byId('${args['chat']}') ?? chats.where((c) => c.status == 'running' && c.parent == null).firstOrNull;
+    final chat = target ?? mcpChat();
+    final call = {...args, 'tool': name}..remove('chat');
+    final rt = _rt(chat);
+    rt.mcpInFlight++;
+    _mcpCalls['${d['id']}'] = chat;
+    Map<String, dynamic> res;
+    try {
+      if (!mcpManifest().any((t) => t['name'] == name)) {
+        res = {'ok': false, 'error': 'UNKNOWN_TOOL: $name is not offered by this phone (refresh the connector\'s tools).'};
+      } else if (target == null && settings.mcpAskAll && !readOnlyCall(call)) {
+        final card = push(chat, Item(kind: 'tool', tool: name, args: call, status: 'Waiting for you'));
+        final ok = await _approve(chat, card, 'MCP client wants to run $name ${_clip(jsonEncode(args), 200)}', 'ask');
+        chat.items.remove(card);
+        res = ok ? await runTool(chat, call) : {'ok': false, 'error': "The phone's owner denied this call"};
+      } else {
+        res = await runTool(chat, call);
+      }
+    } catch (e) {
+      res = {'ok': false, 'error': '$e'};
+    } finally {
+      rt.mcpInFlight = (rt.mcpInFlight - 1).clamp(0, 1 << 30);
+      _mcpCalls.remove('${d['id']}');
+    }
+    // A screenshot from this call goes back as MCP image content, not as a page attachment.
+    final content = <Map<String, dynamic>>[
+      {'type': 'text', 'text': _clip(const JsonEncoder.withIndent(' ').convert(Engine._forModel(res)), 60000)},
+    ];
+    if (res['image'] != null) {
+      rt.images.remove('${res['image']}');
+      final b64 = await Native.raw('shotBase64', ['${res['image']}']);
+      if (b64 is String && b64.isNotEmpty) content.add({'type': 'image', 'data': b64, 'mimeType': 'image/jpeg'});
+    }
+    await Native.raw('mcpReply', ['${d['id']}', jsonEncode({'content': content, 'isError': res['ok'] == false})]);
+    touch(chat);
+  }
+
+  // ---- public tunnel (cloudflared in Termux), checked against this server's instance id
+  Future<Map<String, dynamic>> startTunnel() async {
+    if (mcp['running'] != true) await mcpStart(true);
+    return Native.json('termuxTunnel', [settings.mcpPort]);
+  }
+
+  Future<Map<String, dynamic>> setTunnel(String url) async {
+    final u = url.trim().replaceAll(RegExp(r'/+$'), '').replaceAll(RegExp(r'/mcp(/.*)?$'), '');
+    final r = await Native.async('mcpCheckTunnel', [u], const Duration(seconds: 40));
+    if (r['ok'] == true) { settings.tunnelUrl = u; touch(); }
+    return r;
+  }
+
+  // ---- native events
+  void _onNative(NativeEvent e) {
+    final d = e.data;
+    switch (e.type) {
+      case 'mcpCall':
+        _onMcpCall(d);
+      case 'mcpCancel':
+        final c = _mcpCalls['${d['id']}'];
+        if (c != null) push(c, Item(kind: 'note', text: 'The MCP client cancelled a tool call.'));
+      case 'tunnelUrl':
+        setTunnel('${d['url']}').then((r) => toast(r['ok'] == true ? 'Public MCP URL connected' : 'Tunnel URL did not check out: ${r['error']}'));
+      case 'execOutput':
+        final ref = _execCards['${d['id']}'];
+        if (ref != null) {
+          final card = ref.$2;
+          if (card.text.length < 64000) card.text += '${d['chunk'] ?? ''}';
+          touch(ref.$1);
+        }
+      case 'overlaySend':
+        _onOverlaySend(d);
+      case 'phoneStop':
+        for (final c in chats.where((c) => c.running).toList()) { stop(c); }
+      case 'persistentStopped':
+        settings.persistent = false;
+        touch();
+      case 'shizukuPermission':
+        toast(d['granted'] == true ? 'Shizuku allowed' : '${d['error'] ?? 'Shizuku permission denied'}');
+        refreshPhone();
+      case 'toast':
+        toast('${d['text']}');
+      case 'permsChanged' || 'resume':
+        refreshPhone();
+      case 'partialSpeech':
+        speech.value = '${d['text'] ?? ''}';
+      case 'micDenied':
+        toast('Microphone permission denied');
+    }
+  }
+
+  void _onOverlaySend(Map<String, dynamic> d) {
+    var c = current;
+    if (c == null || c.parent != null || c.kind != 'chat') c = newChat();
+    final shot = d['shot'] is Map ? Map<String, dynamic>.from(d['shot']) : null;
+    if (shot != null && shot['ok'] != true) push(c, Item(kind: 'note', text: 'Screenshot failed: ${shot['error']}', error: true));
+    final text = '${d['text'] ?? ''}';
+    if (c.running) {
+      steerChat(c, text);
+      Native.raw('bubbleReply', [null, 'Added as steering to the running task']);
+      return;
+    }
+    _bubbleChats.add(c.id);
+    sendMessage(c, text + (shot?['ok'] == true ? '\n\n(Sent from the floating bubble with a screenshot of what I am looking at.)' : ''),
+        files: shot?['ok'] == true ? [{'id': shot!['image'], 'thumb': shot['thumb'], 'name': 'screenshot.jpg'}] : const []);
+  }
+
+  /// After a task: bubble reply, check-in notification.
+  void _afterTurn(Chat c) {
+    final last = Engine.stripTools(c.items.lastWhere((i) => i.kind == 'assistant', orElse: () => Item(kind: 'assistant')).text);
+    if (_bubbleChats.remove(c.id)) Native.raw('bubbleReply', [last.length > 600 ? '${last.substring(0, 600)}…' : last, 'done']);
+    if (c.kind == 'checkin' && last.isNotEmpty && !RegExp(r'^NOTHING\b', caseSensitive: false).hasMatch(last)) {
+      Native.raw('notify', ['Chat Fusion', last.length > 300 ? last.substring(0, 300) : last]);
+      if (settings.speakReplies) Native.raw('speak', [last]);
+    }
+    if (c.parent == null && c.kind == 'chat' && c.status == 'done' && c.continuations > 0) {
+      Native.raw('notify', ['Chat Fusion · ${c.title}', c.finished ?? 'Stopped after ${c.continuations} continuations']);
+    }
+  }
+
+  /// Persistent mode check-ins: every N minutes, if nothing is running, ask for anything useful.
+  void _checkinTick() {
+    final m = settings.checkinMin;
+    if (!settings.persistent || m <= 0 || !settings.signedIn) return;
+    if (DateTime.now().difference(_lastCheckin).inMinutes < m) return;
+    if (chats.any((c) => c.running)) return;
+    _lastCheckin = DateTime.now();
+    var c = chats.where((x) => x.kind == 'checkin').firstOrNull;
+    if (c == null) {
+      c = newChat(title: 'Check-ins', select: false)..kind = 'checkin';
+    }
+    final recent = chats.where((x) => x.parent == null && x.kind == 'chat').take(5).map((x) {
+      final l = Engine.stripTools(x.items.lastWhere((i) => i.kind == 'assistant', orElse: () => Item(kind: 'assistant')).text).replaceAll('\n', ' ');
+      return '- ${x.title} [${x.status}]: ${_clip(l, 200)}';
+    }).join('\n');
+    sendMessage(c, "[Check-in ${DateTime.now().toIso8601String().substring(11, 16)}] You are the user's always-on assistant. Their other chats:\n${recent.isEmpty ? '- nothing yet' : recent}\n\n"
+        'If there is something genuinely useful to say right now (a reminder, a finished task to point out, a next step), say it in one or two short sentences. Otherwise reply with exactly NOTHING.');
+  }
+
+  // ---- voice
+  Future<String?> listen() async {
+    speech.value = '';
+    final r = await Native.async('listen');
+    if (r['ok'] != true) { toast('${r['error'] ?? 'No speech'}'); return null; }
+    return '${r['text'] ?? ''}';
+  }
+
+  Future<List<Map<String, dynamic>>> pickFiles() async {
+    final r = await Native.async('pickFiles');
+    if (r['ok'] != true) { toast('${r['error'] ?? 'Could not pick files'}'); return []; }
+    final out = <Map<String, dynamic>>[];
+    for (final f in (r['files'] as List? ?? [])) {
+      final m = Map<String, dynamic>.from(f as Map);
+      if (m['ok'] == true) { out.add(m); } else { toast('${m['name']}: ${m['error']}'); }
+    }
+    return out;
+  }
+}
+
+final Map<String, Chat> _mcpCalls = {};
+final Set<String> _bubbleChats = {};
+var _lastCheckin = DateTime.now();
+
+/// Live partial speech-recognition text for the composer.
+final speech = ValueNotifier<String>('');

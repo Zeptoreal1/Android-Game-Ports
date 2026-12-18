@@ -16,11 +16,11 @@ class ChatGptPage {
   final _loaded = StreamController<String>.broadcast();
   Stream<String> get onPage => _loaded.stream;
 
-  static Future<ChatGptPage> create() async {
+  static Future<ChatGptPage> create([String start = 'https://chatgpt.com/']) async {
     _shim ??= await rootBundle.loadString('assets/bridge/page-start.js');
     _driver ??= await rootBundle.loadString('assets/bridge/chatgpt-page.js');
     final c = WebViewController();
-    final p = ChatGptPage._(c);
+    final p = ChatGptPage._(c)..url = start;
     await c.setJavaScriptMode(JavaScriptMode.unrestricted);
     await c.setNavigationDelegate(NavigationDelegate(
       onPageStarted: (u) => c.runJavaScript(_shim!).catchError((_) {}),
@@ -71,6 +71,8 @@ class ChatGptPage {
   Future<Map<String, dynamic>> send(String text) => call('__fusion.send(${jsonEncode(text)})');
   Future<Map<String, dynamic>> resend(String text, int usersBefore) => call('__fusion.resend(${jsonEncode(text)},$usersBefore)');
   Future<Map<String, dynamic>> stop() => call('__fusion.stop()');
+  /// Puts files ([{name, type, data(base64)}]) into the composer before the next send.
+  Future<Map<String, dynamic>> attach(List<dynamic> files) => call('__fusion.attach(${jsonEncode(files)})');
   Future<Map<String, dynamic>> selectModel(Map<String, dynamic> model, String effort) =>
       call('__fusion.selectModel(${jsonEncode(model)},${jsonEncode(effort)})');
 }

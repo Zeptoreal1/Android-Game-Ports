@@ -5,26 +5,37 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import 'models.dart';
+import 'native.dart';
 import 'page.dart';
+import 'sandbox.dart';
+
+part 'tools_core.dart';
+part 'tools_phone.dart';
+part 'builder.dart';
+part 'mcp.dart';
 
 /// ChatGPT models as the picker names them (same catalogue and patterns as the web-view app).
 class ModelInfo {
-  const ModelInfo(this.id, this.label, this.short, this.pattern, [this.efforts = const []]);
-  final String id, label, short, pattern;
+  const ModelInfo(this.id, this.label, this.short, this.pattern, [this.efforts = const [], this.blurb = '']);
+  final String id, label, short, pattern, blurb;
   final List<String> efforts;
   Map<String, dynamic> toPage({bool noFast = false}) => {'label': label, 'pattern': pattern, 'noFast': noFast};
 }
 
 const instantRe = r'^((gpt[-\s]?[\d.]+\s+)?instant|instant\b.*|fast|auto)$';
 const models = <ModelInfo>[
-  ModelInfo('current', "ChatGPT's choice", 'ChatGPT', ''),
-  ModelInfo('instant', 'Instant', 'Instant', instantRe),
-  ModelInfo('sol62', 'GPT-6.2 Sol', 'GPT-6.2', r'^((GPT[-\s]?)?6\.2(\s+Sol)?|Latest)$', ['Instant', 'Medium', 'High', 'Extra High']),
-  ModelInfo('sol6', 'GPT-6 Sol', 'GPT-6', r'^(GPT[-\s]?)?6(\s+Sol)?$', ['Instant', 'Medium', 'High', 'Extra High']),
-  ModelInfo('luna', 'GPT-5.6 Luna', 'Luna', r'^(GPT[-\s]?5\.6\s+)?Luna$', ['Default', 'Think']),
-  ModelInfo('pro6', 'GPT-6 Pro', 'GPT-6 Pro', r'^(GPT[-\s]?)?6(\s+Astra)?\s+Pro$'),
+  ModelInfo('current', "ChatGPT's choice", 'ChatGPT', '', [], 'Whatever the ChatGPT page has selected'),
+  ModelInfo('instant', 'Instant', 'Instant', instantRe, [], 'Fastest answers, no long thinking'),
+  ModelInfo('sol62', 'GPT-6.2 Sol', 'GPT-6.2', r'^((GPT[-\s]?)?6\.2(\s+Sol)?|Latest)$', ['Instant', 'Medium', 'High', 'Extra High'], 'Newest model, adjustable reasoning'),
+  ModelInfo('sol6', 'GPT-6 Sol', 'GPT-6', r'^(GPT[-\s]?)?6(\s+Sol)?$', ['Instant', 'Medium', 'High', 'Extra High'], 'Strong all-rounder'),
+  ModelInfo('luna', 'GPT-5.6 Luna', 'Luna', r'^(GPT[-\s]?5\.6\s+)?Luna$', ['Default', 'Think'], 'Light and quick'),
+  ModelInfo('pro6', 'GPT-6 Pro', 'GPT-6 Pro', r'^(GPT[-\s]?)?6(\s+Astra)?\s+Pro$', [], 'Longest reasoning for hard problems'),
 ];
 ModelInfo modelById(String id) => models.firstWhere((m) => m.id == id, orElse: () => models.first);
+
+/// The exact instruction Always-On sends when a task's generation ends before it is complete.
+const continueText =
+    'Continue working from where you left off. Review your current progress, remaining objectives and latest tool results. Do not repeat completed work.';
 
 /// A pending approval shown in the chat: the UI answers it with [resolve].
 class Approval {
@@ -36,49 +47,111 @@ class Approval {
   void resolve(bool ok) { if (!_c.isCompleted) _c.complete(ok); }
 }
 
+/// Live, unsaved state of a running chat.
+class _Run {
+  bool abort = false;
+  bool interrupt = false;
+  bool denied = false;
+  int mcpInFlight = 0;
+  final images = <String>[]; // screenshot / file ids to attach to the next message
+  String lastReply = '';
+  final sigs = <String>[];
+  final started = DateTime.now();
+  final execs = <String>{}; // native exec callback ids, killed on Stop
+}
+
 class Engine extends ChangeNotifier {
   final settings = Settings();
   final List<Chat> chats = [];
+  final List<Project> projects = [Project('scratch', 'Scratch')];
+  final Map<String, List<Map<String, dynamic>>> toolLogs = {};
   String? currentId;
-  ChatGptPage? page;
+  /// One ChatGPT page per chat (helper chats included), at most [maxPages]; idle ones are recycled.
+  final Map<String, ChatGptPage> pages = {};
+  static const maxPages = 4;
+  ChatGptPage? signInPage;
+  /// The page shown full-screen ('signin' or a chat id), if any.
+  String? shownPage;
   final Map<String, Approval> approvals = {};
-  final Set<String> _abort = {};
-  bool _busyPage = false;
+  final Map<String, _Run> _runs = {};
+  final Map<String, Completer<void>> _pageLocks = {};
   final Map<String, String> _applied = {};
-  Timer? _saveTimer;
+  final _toasts = StreamController<String>.broadcast();
+  Stream<String> get toasts => _toasts.stream;
+  Timer? _saveTimer, _tick;
+  Map<String, dynamic> phone = {'enabled': false};
+  Map<String, dynamic> shz = {};
+  Map<String, dynamic> mcp = {'running': false};
 
   Chat? get current => chats.where((c) => c.id == currentId).firstOrNull;
+  Chat? byId(String? id) => chats.where((c) => c.id == id).firstOrNull;
+  Project projectOf(Chat c) => projects.firstWhere((p) => p.id == c.projectId, orElse: () => projects.first);
+  List<Chat> workersOf(Chat c) => chats.where((w) => w.parent == c.id).toList();
+  _Run _rt(Chat c) => _runs.putIfAbsent(c.id, _Run.new);
+  void toast(String s) => _toasts.add(s);
 
-  Future<void> init() async {
+  Future<void> init({bool withPages = true}) async {
     await Store.init();
     await Store.workspace.create(recursive: true);
-    await Directory('${Store.workspace.path}/projects/scratch').create(recursive: true);
     final j = await Store.load();
     settings.load(Map<String, dynamic>.from(j['settings'] ?? {}));
+    for (final p in (j['projects'] as List? ?? [])) {
+      if (p is Map && p['id'] != 'scratch') projects.add(Project('${p['id']}', '${p['name']}'));
+    }
+    for (final p in projects) {
+      await Directory('${Store.workspace.path}/${p.folder}').create(recursive: true);
+    }
     for (final c in (j['chats'] as List? ?? [])) {
       try {
         chats.add(Chat.fromJson(Map<String, dynamic>.from(c)));
       } catch (_) {}
     }
+    (j['toolLogs'] as Map? ?? {}).forEach((k, v) => toolLogs['$k'] = [for (final e in v as List) Map<String, dynamic>.from(e)]);
     chats.sort((a, b) => b.updated.compareTo(a.updated));
-    currentId = j['current'] ?? (chats.isNotEmpty ? chats.first.id : null);
-    page = await ChatGptPage.create();
+    currentId = j['current'] ?? chats.where((c) => c.parent == null).firstOrNull?.id;
+    if (withPages) {
+      Native.init();
+      Native.events.listen(_onNative);
+      signInPage = await ChatGptPage.create();
+      await refreshPhone();
+      if (settings.mcpOn) await mcpStart(true);
+      if (settings.persistent) await Native.raw('persistent', [true]);
+      if (settings.bubble) await Native.raw('bubble', [true]);
+      _tick = Timer.periodic(const Duration(seconds: 30), (_) => _checkinTick());
+    }
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
   }
 
   void touch([Chat? c]) {
     if (c != null) c.updated = DateTime.now();
     notifyListeners();
     _saveTimer?.cancel();
-    _saveTimer = Timer(const Duration(milliseconds: 400), () {
-      Store.save({'settings': settings.toJson(), 'current': currentId, 'chats': chats.map((c) => c.toJson()).toList()});
-    });
+    _saveTimer = Timer(const Duration(milliseconds: 400), save);
   }
 
-  Chat newChat() {
-    final c = Chat(id: DateTime.now().microsecondsSinceEpoch.toRadixString(36));
+  Future<void> save() => Store.save({
+        'settings': settings.toJson(), 'current': currentId, 'chats': chats.map((c) => c.toJson()).toList(),
+        'projects': projects.where((p) => p.id != 'scratch').map((p) => p.toJson()).toList(), 'toolLogs': toolLogs,
+      });
+
+  // ------------------------------------------------------------------ chats & projects
+  Chat newChat({String? projectId, String? parent, String? workerName, String? title, bool select = true}) {
+    final lead = byId(parent);
+    final c = Chat(
+      id: DateTime.now().microsecondsSinceEpoch.toRadixString(36),
+      title: title ?? workerName ?? 'New chat',
+      projectId: projectId ?? lead?.projectId ?? current?.projectId ?? 'scratch',
+      parent: parent, workerName: workerName,
+      model: lead?.model ?? 'current', effort: lead?.effort ?? '',
+    )..mode = parent != null ? 'always' : settings.defaultMode;
     chats.insert(0, c);
-    currentId = c.id;
+    if (select) currentId = c.id;
     touch(c);
     return c;
   }
@@ -86,61 +159,173 @@ class Engine extends ChangeNotifier {
   void open(Chat c) { currentId = c.id; touch(); }
 
   void deleteChat(Chat c) {
+    for (final w in workersOf(c)) { deleteChat(w); }
+    stop(c);
     chats.remove(c);
-    if (currentId == c.id) currentId = chats.isNotEmpty ? chats.first.id : null;
+    _closePage(c.id);
+    if (currentId == c.id) currentId = chats.where((x) => x.parent == null).firstOrNull?.id;
+    touch();
+  }
+
+  void renameChat(Chat c, String t) { c.title = t.trim().isEmpty ? c.title : t.trim(); touch(c); }
+  void pin(Chat c) { c.pinned = !c.pinned; touch(c); }
+
+  Project newProject(String name) {
+    final id = name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-').replaceAll(RegExp(r'^-|-$'), '');
+    final base = id.isEmpty ? 'project' : id;
+    var pid = base;
+    for (var i = 2; projects.any((p) => p.id == pid); i++) { pid = '$base-$i'; }
+    final p = Project(pid, name.trim().isEmpty ? pid : name.trim());
+    projects.add(p);
+    Directory('${Store.workspace.path}/${p.folder}').create(recursive: true);
+    touch();
+    return p;
+  }
+
+  void deleteProject(Project p) {
+    if (p.id == 'scratch') return;
+    for (final c in chats.where((c) => c.projectId == p.id)) { c.projectId = 'scratch'; }
+    projects.remove(p);
     touch();
   }
 
   Item push(Chat c, Item it) { c.items.add(it); touch(c); return it; }
 
+  // ------------------------------------------------------------------ controls
   void stop(Chat c) {
-    _abort.add(c.id);
-    for (final a in approvals.values.toList()) {
-      a.resolve(false);
+    final rt = _rt(c);
+    rt.abort = true;
+    if (c.status == 'paused') c.status = 'running';
+    for (final a in approvals.values.where((a) => c.items.contains(a.item)).toList()) { a.resolve(false); }
+    pages[c.id]?.stop();
+    for (final id in rt.execs) { Native.raw('stopExec', [id]); }
+    _builderStop(c);
+    for (final w in workersOf(c)) { if (w.running) stop(w); }
+    touch(c);
+  }
+
+  /// Pause takes effect at the next execution boundary (after the current reply or tool).
+  void pause(Chat c) {
+    if (c.status != 'running') return;
+    c.status = 'paused';
+    push(c, Item(kind: 'note', text: 'Paused — it stops at the next step boundary. Resume to carry on.'));
+    for (final w in workersOf(c)) { if (w.status == 'running') { w.status = 'paused'; touch(w); } }
+  }
+
+  void resume(Chat c) {
+    if (c.status == 'paused') {
+      c.status = 'running';
+      push(c, Item(kind: 'note', text: 'Resumed.'));
+      for (final w in workersOf(c)) { if (w.status == 'paused') { w.status = 'running'; touch(w); } }
+      return;
     }
-    page?.stop();
+    // An interrupted or stopped task is resumed with the continuation instruction.
+    if (!c.running && c.primed) _start(c, '$continueText\n${_checkpoint(c)}', note: 'Resuming the task.');
+  }
+
+  /// Steering while the AI works: injected at the next boundary without restarting the task.
+  /// [interrupt] stops the current generation first so it applies at once (redirect).
+  void steerChat(Chat c, String text, {bool interrupt = false}) {
+    final t = text.trim();
+    if (t.isEmpty) return;
+    c.steer.add(t);
+    final now = interrupt || c.mode == 'steer';
+    push(c, Item(kind: 'steer', text: t, status: now ? 'redirect' : 'queued'));
+    for (final w in workersOf(c)) {
+      if (w.running) { w.steer.add('[From the lead chat] $t'); touch(w); }
+    }
+    if (now) {
+      _rt(c).interrupt = true;
+      pages[c.id]?.stop();
+    }
+    if (c.status == 'paused') resume(c);
+  }
+
+  void setMode(Chat c, String m) {
+    c.mode = m;
+    if (m == 'plan') c.planApproved = false;
+    touch(c);
+  }
+
+  void approvePlan(Chat c) {
+    c.planApproved = true;
+    _start(c, 'Plan approved. Execute it now, step by step, keeping the plan updated with update_plan. When everything is done and verified, call session_finish.',
+        note: 'Plan approved — executing.');
   }
 
   // ------------------------------------------------------------------ prompt
-  String get folder => 'projects/scratch';
+  String folderOf(Chat c) => projectOf(c).folder;
+  bool get phoneOn => phone['enabled'] == true && (settings.phoneSee != 'off' || settings.phoneAct != 'off');
 
-  List<String> toolLines() => [
+  List<String> toolLines(Chat c) => [
         if (settings.read) ...['read {path, from?, to?} — read a file or list a folder', 'find {path?, name?, text?} — find files by glob name and/or regex text'],
         if (settings.write != 'off') ...['write {path, content} — create or replace a file', 'edit {path, old, new} — replace text that occurs exactly once'],
-        if (settings.exec != 'off') 'exec {command, cwd?, timeout?} — run a shell command (Android /system/bin/sh and toybox; no root)',
+        if (settings.exec != 'off') 'exec {command, cwd?, timeout?} — run a shell command (Android /system/bin/sh and toybox; no root); output streams live',
         'ask_user_to_run {command, cwd?, purpose, expect} — hand the user a step only they can do; you get their reply',
         'update_plan {steps:[{text, status: pending|in_progress|completed}]} — show or refresh the task plan',
-        if (settings.finish) 'session_finish {summary} — say the task is complete',
+        if (settings.workers && c.parent == null)
+          'agents {action: spawn|send|read|list|wait, name?, task?, message?, timeout_s?} — helper chats (subagents), each its own ChatGPT chat working in parallel; wait blocks until the named (or all) helpers finish',
+        ...phoneToolLines(),
+        ...builderToolLines(),
+        if (settings.themeTool) 'theme_set {accent: "#hex", dark?: bool} — restyle Chat Fusion: one accent colour builds the whole Material palette',
+        if (settings.finish) 'session_finish {summary} — say the WHOLE task is complete and verified (ends Always-On)',
       ];
 
-  String preamble() => [
-        '# Chat Fusion — operating instructions',
-        "You are connected to the user's Android phone through Chat Fusion, an app that runs real tools for you. You are NOT limited to text: you can read and write files and run shell commands. Never say you cannot act — use the tools.",
-        '',
-        '## How to call tools',
-        '- Reply with one or more fenced code blocks tagged `fusion-tool`, each holding exactly ONE JSON object with a "tool" field. Example:',
-        '```fusion-tool\n{"tool":"read","path":"$folder/README.md"}\n```',
-        '- After the tool blocks, STOP and wait. The app runs them in order and replies with `fusion-result` blocks.',
-        '- Up to 8 calls per message. Use plain JSON: double quotes, no comments, no trailing commas.',
-        '- When you need no tool, just answer normally.',
-        '',
-        '## Tools',
-        ...toolLines().map((s) => '- $s'),
-        '',
-        '## Workspace',
-        '- Project folder: $folder (paths are relative to the app workspace; stay inside this project).',
-        "- Commands run in Android's /system/bin/sh with toybox as the app's sandbox user: no root, no python/node/git by default. For things only the user can run (e.g. in Termux), use ask_user_to_run.",
-        '- exec times out after 120 s unless you pass "timeout" (max 600) and has no stdin, so never run interactive commands. Never scan / or /proc.',
-        '',
-        '## Working style',
-        '- For multi-step work, call update_plan first and keep it updated (pending / in_progress / completed).',
-        '- When the whole task is done, call session_finish with a short summary.',
-        '- The user approves actions when their settings ask for it. A denied call is final — do not retry it another way.',
-        '- Be concise in chat; put the work in the tools.',
-      ].join('\n');
+  String _modeText(Chat c) => switch (c.mode) {
+        'always' => '- Mode: ALWAYS-ON. Keep working until the task is complete and verified, then call session_finish. If you stop early the app asks you to continue.',
+        'steer' => '- Mode: STEER. The user may redirect you mid-task; follow the newest steering message and keep finished work.',
+        'parallel' => '- Mode: PARALLEL. Split independent parts of the task into helper chats with agents {action:"spawn"}, then agents {action:"wait"}, review their results and combine them. Do dependent work yourself.',
+        'plan' => c.planApproved
+            ? '- Mode: PLAN (approved). Execute the approved plan.'
+            : '- Mode: PLAN. First call update_plan with a complete plan and explain it briefly. Do NOT run any other tool until the user approves the plan.',
+        _ => '',
+      };
 
-  String reminder() =>
-      '[Chat Fusion: you are connected to my Android phone and project through this app. Call tools with ```fusion-tool``` JSON blocks as in the first message. Tools: ${toolLines().map((t) => t.split(' ').first).join(', ')}.]';
+  String preamble(Chat c) {
+    final mcpMode = settings.transport == 'mcp';
+    return [
+      '# Chat Fusion — operating instructions',
+      "You are connected to the user's Android phone through Chat Fusion, an app that runs real tools for you. You are NOT limited to text: you can read and write files, run shell commands${phoneOn ? ', SEE the phone screen (screenshots + a list of on-screen elements) and CONTROL the phone (tap, swipe, type, press keys, open apps)' : ''}. Never say you cannot act — use the tools.",
+      '',
+      '## How to call tools',
+      if (mcpMode) ...[
+        '- Use the tools of the "Chat Fusion" connector (MCP) that is enabled in this chat. Pass "chat": "${c.id}" in every call so results go to this chat.',
+        '- If the connector is not available, say so once and use fusion-tool blocks as below.',
+      ],
+      '- Reply with one or more fenced code blocks tagged `fusion-tool`, each holding exactly ONE JSON object with a "tool" field. Example:',
+      '```fusion-tool\n{"tool":"read","path":"${folderOf(c)}/README.md"}\n```',
+      '- After the tool blocks, STOP and wait. The app runs them and replies with `fusion-result` blocks (and screenshots as attached images).',
+      '- Up to 8 calls per message. Use plain JSON: double quotes, no comments, no trailing commas.',
+      '',
+      '## Tools',
+      ...toolLines(c).map((s) => '- $s'),
+      '',
+      '## Workspace',
+      '- Project "${projectOf(c).name}": ${folderOf(c)} (paths are relative to the app workspace; stay inside this project).',
+      "- Commands run in Android's /system/bin/sh with toybox as the app's sandbox user: no root, no python/node/git by default. For things only the user can run (e.g. in Termux), use ask_user_to_run.",
+      '- exec times out after 120 s unless you pass "timeout" (max 600) and has no stdin, so never run interactive commands. Never scan / or /proc.',
+      if (phoneOn) ...[
+        '',
+        '## Phone control',
+        '- Coordinates are in "view space": the screen scaled to 720 px wide, the same size as the screenshots. Element bounds are [left, top, right, bottom]; tap the CENTER of an element.',
+        '- Loop: phone_observe → decide → act → phone_observe again to confirm. Prefer phone_tap {"text": "..."} when the element has visible text.',
+        '- NEVER type passwords, payment details or one-time codes, and never confirm purchases, payments, deletions or messages to other people without the user asking for that exact action.',
+      ],
+      '',
+      '## Working style',
+      _modeText(c),
+      '- For multi-step work, call update_plan first and keep it updated (pending / in_progress / completed).',
+      c.parent != null
+          ? '- You are helper "${c.workerName}" of a lead chat. Do only your task, then call session_finish with a concise result.'
+          : '- When the whole task is done, call session_finish with a short summary.',
+      '- Messages starting with [Steering] are the user correcting you mid-task: apply them at once.',
+      '- The user approves actions when their settings ask for it. A denied call is final — do not retry it another way.',
+      '- Be concise in chat; put the work in the tools.',
+    ].join('\n').replaceAll(RegExp(r'\n{3,}'), '\n\n');
+  }
+
+  String reminder(Chat c) =>
+      '[Chat Fusion: tools via ${settings.transport == 'mcp' ? 'the Chat Fusion connector (chat "${c.id}") or ' : ''}```fusion-tool``` JSON blocks as in the first message. ${_modeText(c).replaceFirst('- ', '')} Tools: ${toolLines(c).map((t) => t.split(' ').first).join(', ')}.]';
 
   // ------------------------------------------------------------------ parsing
   static List<Map<String, dynamic>> parseTools(String text, List<dynamic> code) {
@@ -157,10 +342,10 @@ class Engine extends ChangeNotifier {
       if (c is Map && (c['lang'] == null || c['lang'] == '' || RegExp('fusion|tool|json', caseSensitive: false).hasMatch('${c['lang']}'))) tryAdd('${c['text']}');
     }
     if (calls.isEmpty) {
-      for (final m in RegExp(r'```fusion-tool\s*\n([\s\S]*?)```').allMatches(text)) tryAdd(m.group(1));
+      for (final m in RegExp(r'```fusion-tool\s*\n([\s\S]*?)```').allMatches(text)) { tryAdd(m.group(1)); }
     }
     if (calls.isEmpty) {
-      for (final s in jsonSpans(text)) tryAdd(s.$3);
+      for (final s in jsonSpans(text)) { tryAdd(s.$3); }
     }
     return calls;
   }
@@ -199,79 +384,228 @@ class Engine extends ChangeNotifier {
     return s.replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
   }
 
-  // ------------------------------------------------------------------ the turn
-  Future<void> sendMessage(Chat c, String text) async {
-    if (c.status == 'running') return;
-    _abort.remove(c.id);
-    push(c, Item(kind: 'user', text: text));
-    if (c.title == 'New chat') c.title = text.split('\n').first.substring(0, text.split('\n').first.length.clamp(0, 48));
-    c.status = 'running';
+  // ------------------------------------------------------------------ the task loop
+  /// Sends a message. While the chat is working, it becomes steering instead.
+  Future<void> sendMessage(Chat c, String text, {List<Map<String, dynamic>> files = const []}) async {
+    if (c.running) { steerChat(c, text); return; }
+    c.continuations = 0;
     c.finished = null;
+    if (c.mode == 'plan') c.planApproved = false;
+    final u = push(c, Item(kind: 'user', text: text, image: files.where((f) => f['thumb'] != null).firstOrNull?['thumb']));
+    if (files.isNotEmpty) u.meta = files.map((f) => f['name']).join(', ');
+    if (c.title == 'New chat') {
+      final first = text.split('\n').first;
+      c.title = first.substring(0, first.length.clamp(0, 48));
+    }
+    final rt = _runs[c.id] = _Run();
+    rt.images.addAll(files.map((f) => '${f['id']}'));
+    final payload = c.primed ? '$text\n\n${reminder(c)}' : '${preamble(c)}\n\n---\nTask:\n$text';
+    c.primed = true;
+    await _task(c, payload);
+  }
+
+  void _start(Chat c, String text, {String? note}) {
+    if (c.running) return;
+    _runs[c.id] = _Run();
+    if (note != null) push(c, Item(kind: 'note', text: note));
+    final payload = c.primed ? text : '${preamble(c)}\n\n---\nTask:\n$text';
+    c.primed = true;
+    unawaited(_task(c, payload));
+  }
+
+  Future<void> _lockPage(Chat c) async {
+    while (_pageLocks.containsKey(c.id)) { await _pageLocks[c.id]!.future; }
+    _pageLocks[c.id] = Completer<void>();
+  }
+
+  void _unlockPage(Chat c) => _pageLocks.remove(c.id)?.complete();
+
+  Future<void> _boundary(Chat c) async {
+    while (c.status == 'paused' && !_rt(c).abort) { await Future.delayed(const Duration(milliseconds: 400)); }
+  }
+
+  String _steering(Chat c) {
+    if (c.steer.isEmpty) return '';
+    final s = c.steer.map((x) => '- $x').join('\n');
+    c.steer.clear();
+    for (final it in c.items.where((i) => i.kind == 'steer' && i.status != 'sent')) { it.status = 'sent'; }
+    return '\n\n[Steering] The user sent this while you were working. Apply it now — keep completed work, change the plan if needed:\n$s';
+  }
+
+  String _checkpoint(Chat c) {
+    final done = c.plan.where((s) => s.status == 'completed').length;
+    final open = c.plan.where((s) => s.status != 'completed').map((s) => s.text).take(8).toList();
+    return [
+      '[Checkpoint · continuation ${c.continuations}/${settings.alwaysBudget}',
+      if (c.plan.isNotEmpty) ' · plan $done/${c.plan.length} done${open.isEmpty ? '' : '; remaining: ${open.join('; ')}'}',
+      if (c.touched.isNotEmpty) ' · files changed: ${c.touched.take(12).join(', ')}',
+      '. When everything is complete and verified, call session_finish.]',
+    ].join();
+  }
+
+  static bool recoverable(Object e) {
+    final s = '$e'.toLowerCase();
+    return !s.contains('sign in') && (s.contains('did not load') || s.contains("didn't accept") || s.contains('could not send') ||
+        s.contains('network') || s.contains('connection') || s.contains('timeout') || s.contains('timed out') || s.contains('page'));
+  }
+
+  Future<void> _task(Chat c, String firstPayload) async {
+    final rt = _rt(c);
+    c.status = 'running';
     touch(c);
-    while (_busyPage) { await Future.delayed(const Duration(milliseconds: 300)); }
-    _busyPage = true;
+    await _waitSlot(c);
+    await _lockPage(c);
+    var payload = firstPayload;
+    var rounds = 0, retries = 0;
+    var sent = false;
     try {
-      await _openPage(c);
-      await _pickModel(c);
-      var payload = c.primed ? '$text\n\n${reminder()}' : '${preamble()}\n\n---\nTask:\n$text';
-      c.primed = true;
-      var rounds = 0;
-      while (true) {
-        final reply = await _sendAndWait(c, payload);
-        if (_abort.contains(c.id)) break;
-        final calls = parseTools('${reply['text'] ?? ''}', (reply['code'] as List?) ?? []);
-        if (calls.isEmpty) break;
-        if (settings.maxRounds > 0 && ++rounds > settings.maxRounds) {
-          push(c, Item(kind: 'note', text: 'Stopped after ${settings.maxRounds} tool rounds.'));
-          break;
-        }
-        final results = <String>[];
-        for (final call in calls.take(8)) {
-          if (_abort.contains(c.id)) break;
-          final r = await runTool(c, call);
-          results.add('```fusion-result\n${jsonEncode({'tool': call['tool'], 'result': r})}\n```');
-        }
-        if (_abort.contains(c.id)) break;
-        payload = results.join('\n');
-        if (c.finished != null) {
-          // Send the results so ChatGPT's chat stays complete, but don't wait for more work.
-          await page!.send(payload);
-          break;
+      while (!rt.abort) {
+        try {
+          await _openPage(c);
+          await _pickModel(c);
+          await _attachPending(c);
+          sent = false;
+          final reply = await _sendAndWait(c, payload, onSent: () => sent = true);
+          retries = 0;
+          if (rt.abort) break;
+          await _boundary(c);
+          if (rt.abort) break;
+          final text = '${reply['text'] ?? ''}';
+          final calls = parseTools(text, (reply['code'] as List?) ?? []);
+          if (calls.isNotEmpty) {
+            if (settings.maxRounds > 0 && ++rounds > settings.maxRounds) {
+              push(c, Item(kind: 'note', text: 'Stopped after ${settings.maxRounds} tool rounds (Settings → limits).'));
+              break;
+            }
+            final sig = jsonEncode(calls);
+            rt.sigs.add(sig);
+            if (rt.sigs.length >= 3 && rt.sigs.reversed.take(3).every((s) => s == sig)) {
+              push(c, Item(kind: 'note', text: 'Stopped: the same tool calls were repeated three times in a row.', error: true));
+              break;
+            }
+            final results = await _runCalls(c, calls);
+            if (rt.abort) break;
+            await _boundary(c);
+            payload = results.join('\n') + _steering(c);
+            if (c.finished != null) {
+              await _attachPending(c);
+              await pages[c.id]?.send(payload);
+              break;
+            }
+            continue;
+          }
+          // The reply ended without tool calls.
+          if (c.steer.isNotEmpty) { payload = _steering(c).trim(); continue; }
+          if (c.mode == 'plan' && !c.planApproved) {
+            push(c, Item(kind: 'note', text: 'Plan ready — approve it to start, or send changes.', status: 'plan'));
+            break;
+          }
+          final keepGoing = c.mode == 'always' || c.mode == 'steer' || c.mode == 'parallel' || (c.mode == 'plan' && c.planApproved) || c.parent != null;
+          if (!keepGoing || c.finished != null || !settings.finish) break;
+          if (rt.denied) { push(c, Item(kind: 'note', text: 'Always-On stopped: an action was denied, so it needs you.')); break; }
+          if (c.continuations >= settings.alwaysBudget) {
+            push(c, Item(kind: 'note', text: 'Always-On stopped: ${settings.alwaysBudget} continuations used (the budget in Settings).'));
+            break;
+          }
+          if (settings.taskMinutes > 0 && DateTime.now().difference(rt.started).inMinutes >= settings.taskMinutes) {
+            push(c, Item(kind: 'note', text: 'Always-On stopped: the ${settings.taskMinutes}-minute task budget is used.'));
+            break;
+          }
+          final norm = stripTools(text).replaceAll(RegExp(r'\s+'), ' ').trim();
+          if (norm.isNotEmpty && norm == rt.lastReply) {
+            push(c, Item(kind: 'note', text: 'Always-On stopped: ChatGPT gave the same answer twice without progress.'));
+            break;
+          }
+          rt.lastReply = norm;
+          c.continuations++;
+          push(c, Item(kind: 'note', text: 'Continuing (${c.continuations}/${settings.alwaysBudget}) — the task is not finished yet.', status: 'continue'));
+          payload = '$continueText\n${_checkpoint(c)}';
+        } catch (e) {
+          if (rt.abort) break;
+          if (!recoverable(e) || retries >= settings.retryLimit) rethrow;
+          retries++;
+          push(c, Item(kind: 'note', text: 'Connection problem (${'$e'.replaceFirst('Exception: ', '')}). Recovering — try $retries of ${settings.retryLimit}.'));
+          await Future.delayed(Duration(seconds: 3 * retries));
+          _applied.remove(c.id);
+          await pages[c.id]?.load(c.url ?? 'https://chatgpt.com/');
+          if (sent) payload = '$continueText\n${_checkpoint(c)}';
         }
       }
-      c.status = _abort.contains(c.id) ? 'idle' : 'done';
-      if (c.finished != null) push(c, Item(kind: 'note', text: 'Finished: ${c.finished}'));
+      c.status = rt.abort ? 'idle' : (c.items.lastOrNull?.status == 'plan' ? 'plan' : 'done');
+      if (c.finished != null) push(c, Item(kind: 'note', text: 'Finished: ${c.finished}', status: 'finished'));
+      _afterTurn(c);
     } catch (e) {
       c.status = 'error';
       push(c, Item(kind: 'note', text: '$e'.replaceFirst('Exception: ', ''), error: true));
     } finally {
-      _busyPage = false;
+      _unlockPage(c);
       for (final it in c.items) { it.streaming = false; }
+      if (!chats.any((x) => x.running)) Native.raw('phoneBarHide');
       touch(c);
     }
   }
 
+  Future<void> _waitSlot(Chat c) async {
+    // At most three chats talk to ChatGPT at once (pages are heavy on a phone).
+    while (!_rt(c).abort && _pageLocks.keys.where((k) => k != c.id).length >= 3) {
+      await Future.delayed(const Duration(seconds: 1));
+    }
+  }
+
+  Future<ChatGptPage> pageFor(Chat c) async {
+    final have = pages[c.id];
+    if (have != null) return have;
+    while (pages.length >= maxPages) {
+      final idle = pages.keys.where((k) => !(byId(k)?.running ?? false) && k != shownPage).toList();
+      if (idle.isEmpty) break;
+      _closePage(idle.first);
+    }
+    final p = await ChatGptPage.create(c.url ?? 'https://chatgpt.com/');
+    pages[c.id] = p;
+    notifyListeners();
+    return p;
+  }
+
+  void _closePage(String id) {
+    pages.remove(id);
+    _applied.remove(id);
+    if (shownPage == id) shownPage = null;
+    notifyListeners();
+  }
+
   Future<void> _openPage(Chat c) async {
-    final p = page!;
+    final p = await pageFor(c);
     final want = c.url ?? 'https://chatgpt.com/';
-    if (p.url != want) await p.load(want);
+    final fresh = c.url == null && p.url.startsWith('https://chatgpt.com/') && !p.url.contains('/c/');
+    if (p.url != want && !fresh) await p.load(want);
     for (var i = 0; i < 60; i++) {
       final st = await p.status();
       if (st['ok'] == true && st['composer'] == true) {
         if (!settings.signedIn && st['signedIn'] == true) { settings.signedIn = true; touch(); }
         return;
       }
-      if (st['ok'] == true && st['signedIn'] == false && i > 10) throw Exception('Sign in to ChatGPT first (menu → ChatGPT account).');
+      if (st['ok'] == true && st['signedIn'] == false && i > 10) throw Exception('Sign in to ChatGPT first (Settings → ChatGPT account).');
       await Future.delayed(const Duration(milliseconds: 700));
     }
-    throw Exception('The ChatGPT page did not load. Check your connection and try again.');
+    throw Exception('The ChatGPT page did not load. Check your connection.');
   }
 
-  Future<Map<String, dynamic>> _pickOn(ModelInfo m, String effort, {bool noFast = false}) async {
-    await page!.selectModel(m.toPage(noFast: noFast), effort);
+  Future<void> _attachPending(Chat c) async {
+    final rt = _rt(c);
+    if (rt.images.isEmpty) return;
+    final ids = List<String>.from(rt.images);
+    rt.images.clear();
+    final data = await Native.async('attachData', [jsonEncode(ids)], const Duration(seconds: 30));
+    final files = data['list'];
+    if (files is List && files.isNotEmpty) await pages[c.id]?.attach(files);
+  }
+
+  Future<Map<String, dynamic>> _pickOn(Chat c, ModelInfo m, String effort, {bool noFast = false}) async {
+    final p = pages[c.id]!;
+    await p.selectModel(m.toPage(noFast: noFast), effort);
     for (var i = 0; i < 50; i++) {
       await Future.delayed(const Duration(milliseconds: 400));
-      final st = await page!.status();
+      final st = await p.status();
       final r = st['modelResult'];
       if (r is Map && r['status'] != 'running') return Map<String, dynamic>.from(r);
     }
@@ -280,12 +614,11 @@ class Engine extends ChangeNotifier {
 
   Future<void> _pickModel(Chat c) async {
     final m = modelById(c.model);
-    // Pick once per chat page and again whenever the chat's model or effort changes.
     final key = '${c.model}|${c.effort}|${c.url ?? ''}';
     if (m.id == 'current' || _applied[c.id] == key) return;
     _applied[c.id] = key;
     final recheck = m.id == 'instant' && c.limitSwitched;
-    final r = await _pickOn(m, c.effort, noFast: recheck);
+    final r = await _pickOn(c, m, c.effort, noFast: recheck);
     final ok = r['status'] == 'selected' || r['status'] == 'partial';
     if (!ok && recheck) {
       c.model = 'current';
@@ -296,23 +629,26 @@ class Engine extends ChangeNotifier {
     }
   }
 
-  Future<Map<String, dynamic>> _sendAndWait(Chat c, String text) async {
-    final p = page!;
+  Future<Map<String, dynamic>> _sendAndWait(Chat c, String text, {void Function()? onSent}) async {
+    final p = pages[c.id]!;
+    final rt = _rt(c);
     var sent = await p.send(text);
     for (var i = 0; sent['ok'] != true && i < 40; i++) {
-      if (_abort.contains(c.id)) return {'text': ''};
+      if (rt.abort) return {'text': ''};
       await Future.delayed(const Duration(seconds: 1));
       sent = await p.send(text);
     }
     if (sent['ok'] != true) throw Exception('${sent['error'] ?? 'Could not send'}');
+    onSent?.call();
+    rt.interrupt = false;
     var baseline = (sent['baseline'] as num?)?.toInt() ?? 0;
     final usersBefore = (sent['users'] as num?)?.toInt() ?? 0;
     var sentAt = DateTime.now(), lastProgress = DateTime.now();
     Item? item;
     var lastText = '', stable = 0, resends = 0, attempts = 0, limitSwitched = false, slowNoted = false;
     while (true) {
-      await Future.delayed(const Duration(seconds: 1));
-      if (_abort.contains(c.id)) { await p.stop(); return {'text': ''}; }
+      await Future.delayed(const Duration(milliseconds: 800));
+      if (rt.abort) { await p.stop(); return {'text': ''}; }
       final st = await p.status();
       if (st['ok'] != true) { if (st['loading'] == true) lastProgress = DateTime.now(); continue; }
       final url = '${st['url'] ?? ''}';
@@ -324,7 +660,7 @@ class Engine extends ChangeNotifier {
         c.model = 'instant';
         c.effort = '';
         c.limitSwitched = true;
-        final r = await _pickOn(modelById('instant'), '');
+        final r = await _pickOn(c, modelById('instant'), '');
         if (r['status'] == 'selected') {
           if (item != null) { c.items.remove(item); item = null; }
           await Future.delayed(const Duration(milliseconds: 600));
@@ -339,12 +675,12 @@ class Engine extends ChangeNotifier {
       final send = st['send'] is Map ? Map<String, dynamic>.from(st['send']) : <String, dynamic>{};
       final assistantCount = (st['assistantCount'] as num?)?.toInt() ?? 0;
       final userCount = (st['userCount'] as num?)?.toInt() ?? 0;
-      final busy = st['busy'] == true;
+      final busy = st['busy'] == true || rt.mcpInFlight > 0;
       final confirmed = send['status'] == 'sent' && send['sentAt'] != null && DateTime.now().millisecondsSinceEpoch - (send['sentAt'] as num) > 2500;
       final went = item != null || busy || confirmed || userCount > usersBefore || assistantCount > baseline;
       final stuck = send['status'] == 'failed' || send['status'] == 'stuck';
       if (!went && (stuck || DateTime.now().difference(sentAt).inSeconds > 12)) {
-        if (resends >= 3) throw Exception("ChatGPT didn't accept the message after 4 tries. Open the ChatGPT page from the menu to check.");
+        if (resends >= 3) throw Exception("ChatGPT didn't accept the message after 4 tries (page).");
         resends++;
         if (resends == 3) {
           push(c, Item(kind: 'note', text: "Send didn't go through — reloading the ChatGPT page and trying again."));
@@ -365,22 +701,25 @@ class Engine extends ChangeNotifier {
         item ??= push(c, Item(kind: 'assistant')..streaming = true);
         final t = '${last['text'] ?? ''}';
         if (t != lastText) { lastText = t; item.text = t; stable = 0; lastProgress = DateTime.now(); touch(c); } else { stable++; }
-        // 45 polls with no change end the turn even if a busy signal is stuck on.
-        if ((!busy && (st['lastComplete'] == true || stable >= 3)) || stable >= 45) {
+        if (rt.mcpInFlight > 0) stable = 0;
+        // Steer: an interrupt ends the current generation now; the steering goes out next.
+        if (rt.interrupt && st['busy'] != true) { item.streaming = false; touch(c); return last; }
+        // About 36 s with no change ends the turn even if a busy signal is stuck on.
+        if ((!busy && (st['lastComplete'] == true || stable >= 4)) || stable >= 45) {
           item.streaming = false;
           item.text = t;
           touch(c);
+          if (settings.speakReplies && c.parent == null) Native.raw('speak', [stripTools(t)]);
           return last;
         }
       } else if (busy) {
         lastProgress = DateTime.now();
       } else if (send['status'] == 'sent' && item == null && DateTime.now().difference(sentAt).inSeconds > 45 && !slowNoted) {
         slowNoted = true;
-        push(c, Item(kind: 'note', text: 'ChatGPT is taking a while (thinking models can take minutes) — still waiting. Press Stop to cancel.'));
+        push(c, Item(kind: 'note', text: 'ChatGPT is taking a while (thinking models can take minutes) — still waiting. Stop cancels.'));
       }
       if (DateTime.now().difference(lastProgress).inSeconds > 75) {
         attempts++;
-        // No time limit: re-read every 75 s and reload every fourth time; only Stop ends it.
         if (attempts % 4 == 2) await p.load(url.isNotEmpty ? url : (c.url ?? 'https://chatgpt.com/'));
         lastProgress = DateTime.now();
       }
@@ -388,7 +727,33 @@ class Engine extends ChangeNotifier {
   }
 
   // ------------------------------------------------------------------ tools
-  String _inProject(String? p) {
+  /// Runs one round of calls: consecutive read-only calls run concurrently, the rest in order.
+  Future<List<String>> _runCalls(Chat c, List<Map<String, dynamic>> calls) async {
+    final out = <String>[];
+    final list = calls.take(8).toList();
+    var i = 0;
+    while (i < list.length && !_rt(c).abort) {
+      if (readOnlyCall(list[i])) {
+        var j = i;
+        while (j < list.length && readOnlyCall(list[j])) { j++; }
+        final rs = await Future.wait([for (final call in list.sublist(i, j)) runTool(c, call)]);
+        for (var k = 0; k < rs.length; k++) {
+          out.add('```fusion-result\n${jsonEncode({'tool': list[i + k]['tool'], 'result': _forModel(rs[k])})}\n```');
+        }
+        i = j;
+      } else {
+        final r = await runTool(c, list[i]);
+        out.add('```fusion-result\n${jsonEncode({'tool': list[i]['tool'], 'result': _forModel(r)})}\n```');
+        i++;
+      }
+    }
+    return out;
+  }
+
+  static Map<String, dynamic> _forModel(Map<String, dynamic> r) => Map<String, dynamic>.from(r)..remove('thumb');
+
+  String _inProject(Chat c, String? p) {
+    final folder = folderOf(c);
     var path = (p ?? '').replaceAll(RegExp(r'^/+'), '');
     if (path.isEmpty || path == '.') path = folder;
     if (!path.startsWith(folder)) path = '$folder/$path';
@@ -403,10 +768,16 @@ class Engine extends ChangeNotifier {
     if (mode == 'off') return false;
     final a = Approval(card, what);
     approvals[card.at.microsecondsSinceEpoch.toString()] = a;
+    final prev = card.status;
     card.status = 'Waiting for you';
     touch(c);
+    final lead = byId(c.parent);
+    if (lead != null) touch(lead);
+    Native.raw('notify', ['Chat Fusion needs you', what]);
     final ok = await a.future;
     approvals.removeWhere((k, v) => v == a);
+    card.status = prev;
+    if (!ok) _rt(c).denied = true;
     return ok;
   }
 
@@ -415,104 +786,48 @@ class Engine extends ChangeNotifier {
   Future<Map<String, dynamic>> runTool(Chat c, Map<String, dynamic> call) async {
     final t = '${call['tool']}';
     final card = push(c, Item(kind: 'tool', tool: t, args: call, status: 'Running'));
+    final sw = Stopwatch()..start();
     Map<String, dynamic> r;
     try {
-      r = await _tool(c, card, t, call);
+      final err = validateArgs(t, call);
+      r = err != null ? {'ok': false, 'error': err} : await _tool(c, card, t, call).timeout(const Duration(minutes: 15));
+    } on TimeoutException {
+      r = {'ok': false, 'error': 'Timed out after 15 minutes'};
     } catch (e) {
       r = {'ok': false, 'error': '$e'.replaceFirst('Exception: ', '')};
     }
     card.ok = r['ok'] != false;
     card.status = card.ok! ? 'Done' : '${r['error'] ?? 'Failed'}';
-    final txt = const JsonEncoder.withIndent(' ').convert(r);
+    card.meta ??= '${sw.elapsedMilliseconds} ms';
+    final txt = const JsonEncoder.withIndent(' ').convert(_forModel(r));
     card.result = txt.length > 6000 ? '${txt.substring(0, 6000)}\n…' : txt;
     touch(c);
     return r;
   }
 
   Future<Map<String, dynamic>> _tool(Chat c, Item card, String t, Map<String, dynamic> a) async {
-    switch (t) {
-      case 'read':
-        final p = _inProject(a['path']);
-        if (await Directory(p).exists()) {
-          final list = await Directory(p).list().map((e) => (e is Directory ? '${e.uri.pathSegments.reversed.skip(1).first}/' : e.uri.pathSegments.last)).toList();
-          list.sort();
-          return {'ok': true, 'folder': true, 'entries': list.take(500).toList()};
-        }
-        final f = File(p);
-        if (!await f.exists()) return {'ok': false, 'error': 'not found: ${a['path']}'};
-        final lines = (await f.readAsString()).split('\n');
-        final from = ((a['from'] as num?)?.toInt() ?? 1).clamp(1, lines.length);
-        final to = ((a['to'] as num?)?.toInt() ?? lines.length).clamp(from, lines.length);
-        final text = lines.sublist(from - 1, to).join('\n');
-        return {'ok': true, 'text': text.length > 60000 ? text.substring(0, 60000) : text, 'lines': lines.length, 'bytes': await f.length()};
-      case 'find':
-        final root = Directory(_inProject(a['path']));
-        final name = a['name'] == null ? null : RegExp('^${RegExp.escape('${a['name']}').replaceAll(r'\*', '.*').replaceAll(r'\?', '.')}\$');
-        final text = a['text'] == null ? null : RegExp('${a['text']}');
-        final hits = <String>[];
-        await for (final e in root.list(recursive: true, followLinks: false)) {
-          if (e is! File || hits.length >= 200) continue;
-          final base = e.uri.pathSegments.last;
-          if (name != null && !name.hasMatch(base)) continue;
-          if (text != null) {
-            try { if (!text.hasMatch(await e.readAsString())) continue; } catch (_) { continue; }
-          }
-          hits.add(e.path.substring(Store.workspace.path.length + 1));
-        }
-        return {'ok': true, 'files': hits};
-      case 'write':
-        if (settings.write == 'off') return {'ok': false, 'error': 'Writing is turned off in Settings'};
-        final p = _inProject(a['path']);
-        final content = '${a['content'] ?? ''}';
-        if (!await _approve(c, card, 'Write ${a['path']} (${content.split('\n').length} lines)', settings.write)) return {'ok': false, 'error': 'The user denied this'};
-        await File(p).parent.create(recursive: true);
-        await File(p).writeAsString(content);
-        return {'ok': true, 'written': a['path'], 'bytes': utf8.encode(content).length};
-      case 'edit':
-        if (settings.write == 'off') return {'ok': false, 'error': 'Writing is turned off in Settings'};
-        final f = File(_inProject(a['path']));
-        final s = await f.readAsString();
-        final old = '${a['old'] ?? ''}';
-        final n = old.isEmpty ? 0 : old.allMatches(s).length;
-        if (n != 1) return {'ok': false, 'error': n == 0 ? 'old text not found' : 'old text occurs $n times; include more context'};
-        if (!await _approve(c, card, 'Edit ${a['path']}', settings.write)) return {'ok': false, 'error': 'The user denied this'};
-        await f.writeAsString(s.replaceFirst(old, '${a['new'] ?? ''}'));
-        return {'ok': true, 'edited': a['path']};
-      case 'exec':
-        if (settings.exec == 'off') return {'ok': false, 'error': 'Commands are turned off in Settings'};
-        final cmd = '${a['command'] ?? ''}';
-        if (!await _approve(c, card, 'Run: $cmd', settings.exec)) return {'ok': false, 'error': 'The user denied this'};
-        final cwd = _inProject(a['cwd']);
-        await Directory(cwd).create(recursive: true);
-        final secs = ((a['timeout'] as num?)?.toInt() ?? 120).clamp(1, 600);
-        final proc = await Process.start('/system/bin/sh', ['-c', cmd], workingDirectory: cwd);
-        proc.stdin.close();
-        final out = StringBuffer(), err = StringBuffer();
-        final o = proc.stdout.transform(utf8.decoder).listen((d) { if (out.length < 64000) out.write(d); card.text = out.toString(); touch(c); });
-        final e = proc.stderr.transform(utf8.decoder).listen((d) { if (err.length < 16000) err.write(d); });
-        var timedOut = false;
-        final code = await proc.exitCode.timeout(Duration(seconds: secs), onTimeout: () { timedOut = true; proc.kill(ProcessSignal.sigkill); return -1; });
-        await o.cancel();
-        await e.cancel();
-        return {'ok': !timedOut && code == 0, 'exitCode': code, 'stdout': out.toString(), 'stderr': err.toString(),
-          if (timedOut) 'error': 'Timed out after $secs s (killed)', if (!timedOut && code != 0) 'error': 'exit code $code'};
-      case 'ask_user_to_run':
-        card.text = '${a['command'] ?? ''}';
-        final ok = await _approve(c, card, 'Step for you: ${a['purpose'] ?? 'run this'}', 'ask');
-        return ok ? {'ok': true, 'user': 'done', 'note': 'The user says they did it.'} : {'ok': false, 'error': 'The user skipped this step'};
-      case 'update_plan':
-        c.plan = [for (final s in (a['steps'] as List? ?? [])) if (s is Map) PlanStep('${s['text'] ?? ''}', '${s['status'] ?? 'pending'}')];
-        touch(c);
-        return {'ok': true, 'steps': c.plan.length};
-      case 'session_finish':
-        c.finished = '${a['summary'] ?? 'Done'}';
-        return {'ok': true};
-      default:
-        return {'ok': false, 'error': 'Unknown tool "$t". Use only the tools listed in the first message.'};
-    }
+    if (t.startsWith('phone_') || t == 'shizuku_exec') return phoneTool(c, card, t, a);
+    if (t.startsWith('tool_')) return builderTool(c, card, t, a);
+    final custom = customTool(t);
+    if (custom != null) return runCustom(c, card, custom, Map<String, dynamic>.from(a)..remove('tool')..remove('chat'));
+    return coreTool(c, card, t, a);
   }
 
-  // ------------------------------------------------------------------ settings
+  // ------------------------------------------------------------------ settings & pages
   void update(void Function(Settings s) f) { f(settings); touch(); }
   void setModel(Chat c, String id, [String effort = '']) { c.model = id; c.effort = effort; touch(c); }
+
+  /// Shows a chat's ChatGPT page (or the sign-in page) full-screen.
+  Future<void> showPage(Chat? c) async {
+    if (c == null) {
+      shownPage = 'signin';
+    } else {
+      await pageFor(c);
+      shownPage = c.id;
+    }
+    notifyListeners();
+  }
+
+  void hidePage() { shownPage = null; notifyListeners(); }
+  ChatGptPage? get visiblePage => shownPage == 'signin' ? signInPage : pages[shownPage];
 }

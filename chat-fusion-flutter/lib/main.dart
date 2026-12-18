@@ -2,7 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'engine/engine.dart';
-import 'ui/home.dart';
+import 'ui/shell.dart';
 
 final engine = Engine();
 
@@ -26,7 +26,7 @@ class ChatFusionApp extends StatelessWidget {
   ThemeData _theme(Brightness b) {
     final s = engine.settings;
     final seed = Color(s.dynamicColor && wallpaper != null ? wallpaper! : s.seed);
-    final scheme = ColorScheme.fromSeed(seedColor: seed, brightness: b, dynamicSchemeVariant: DynamicSchemeVariant.expressive);
+    final scheme = ColorScheme.fromSeed(seedColor: seed, brightness: b, dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot);
     final base = ThemeData(colorScheme: scheme, useMaterial3: true);
     // M3 Expressive type: emphasized headline weights, a little tighter display tracking.
     final text = base.textTheme.copyWith(
@@ -69,7 +69,7 @@ class ChatFusionApp extends StatelessWidget {
         themeMode: engine.settings.dark ? ThemeMode.dark : ThemeMode.light,
         themeAnimationDuration: const Duration(milliseconds: 450),
         themeAnimationCurve: Curves.easeOutCubic,
-        home: const HomeScreen(),
+        home: const AppShell(),
       ),
     );
   }

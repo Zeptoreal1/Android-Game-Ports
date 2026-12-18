@@ -34,4 +34,23 @@ void main() {
   test('invalid JSON is ignored, not thrown', () {
     expect(Engine.parseTools('```fusion-tool\n{"tool": "read", oops}\n```', const []), isEmpty);
   });
+
+  test('schemaFromLine: required, optional, alternatives, enums and types', () {
+    final a = schemaFromLine('phone_swipe {x1, y1, x2, y2, ms?} — swipe');
+    expect(a['required'], ['x1', 'y1', 'x2', 'y2']);
+    expect(a['properties']['ms']['type'], 'number');
+    expect(a['properties'].containsKey('chat'), true);
+    final b = schemaFromLine('phone_tap {x, y} or {text} — tap');
+    expect(b['required'], isEmpty);
+    final c = schemaFromLine('phone_key {key: back|home|recents} — press a key');
+    expect(c['properties']['key']['enum'], ['back', 'home', 'recents']);
+  });
+
+  test('fillTemplate fills whole values and inline text', () {
+    final ctx = {'args': {'q': 'cats', 'n': 3}, 'steps': [{'ok': true, 'files': ['a', 'b']}]};
+    expect(fillTemplate('{{args.n}}', ctx), 3);
+    expect(fillTemplate('find {{args.q}} x{{args.n}}', ctx), 'find cats x3');
+    expect(fillTemplate({'k': ['{{args.q}}']}, ctx), {'k': ['cats']});
+  });
 }
+

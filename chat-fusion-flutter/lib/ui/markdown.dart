@@ -1,0 +1,252 @@
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+/// Keyword sets and aliases from the web-view app's highlighter (app.js), ported to Dart.
+const _kw = {
+  'js': 'await async break case catch class const continue default delete do else export extends false finally for from function if import in instanceof let new null of return static super switch this throw true try typeof undefined var void while yield',
+  'py': 'and as assert async await break class continue def del elif else except False finally for from global if import in is lambda None nonlocal not or pass raise return True try while with yield self',
+  'sh': 'if then else elif fi for in do done case esac while until function return export local echo cd ls mkdir rm cp mv cat grep sed awk sudo pkg apt git npm pip python node chmod chown find touch',
+  'java': 'abstract boolean break byte case catch char class continue default do double else enum extends final finally float for if implements import instanceof int interface long new null package private protected public return short static super switch this throw throws true false try void while var val fun when object override',
+  'c': 'auto break case char const continue default do double else enum extern float for goto if int long register return short signed sizeof static struct switch typedef union unsigned void volatile while include define bool true false nullptr class public private template namespace using',
+  'css': 'important',
+  'sql': 'select from where insert into values update set delete create table drop alter join left right inner outer on group by order having limit and or not null as distinct',
+  'dart': 'abstract as async await break case catch class const continue default do dynamic else enum extends extension false final finally for if import in is late library new null on part required return static super switch this throw true try var void while with yield',
+};
+const _alias = {
+  'javascript': 'js', 'jsx': 'js', 'ts': 'js', 'typescript': 'js', 'tsx': 'js', 'mjs': 'js', 'js': 'js', 'json': 'json', 'python': 'py', 'py': 'py',
+  'bash': 'sh', 'sh': 'sh', 'shell': 'sh', 'zsh': 'sh', 'console': 'sh', 'terminal': 'sh', 'java': 'java', 'kotlin': 'java', 'kt': 'java',
+  'swift': 'java', 'go': 'c', 'rust': 'c', 'rs': 'c', 'c': 'c', 'cpp': 'c', 'c++': 'c', 'cs': 'java', 'csharp': 'java', 'css': 'css', 'scss': 'css',
+  'sql': 'sql', 'html': 'html', 'xml': 'html', 'svg': 'html', 'dart': 'dart', 'flutter': 'dart',
+};
+const _names = {'js': 'JavaScript', 'py': 'Python', 'sh': 'Shell', 'json': 'JSON', 'html': 'HTML', 'java': 'Code', 'c': 'Code', 'css': 'CSS', 'sql': 'SQL', 'dart': 'Dart'};
+
+String detectLang(String code, String label) {
+  final l = label.toLowerCase();
+  if (_alias.containsKey(l)) return _alias[l]!;
+  final t = code.trimLeft();
+  if (RegExp(r'^[{\[]').hasMatch(t) && RegExp(r'"\s*:').hasMatch(t)) return 'json';
+  if (RegExp(r'^<[a-z!]', caseSensitive: false).hasMatch(t)) return 'html';
+  if (RegExp(r'^(\$ |#!|sudo |pkg |apt |npm |pip |git |cd |ls |mkdir )', multiLine: true).hasMatch(t)) return 'sh';
+  if (RegExp(r'^\s*(def |from \w+ import|print\()', multiLine: true).hasMatch(t)) return 'py';
+  if (RegExp(r'\b(const|let|function|console\.)\b|=>').hasMatch(t)) return 'js';
+  if (RegExp(r'\b(public|private|fun|val|class)\b').hasMatch(t)) return 'java';
+  if (RegExp(r'^\s*(select|insert|update|create)\b', caseSensitive: false, multiLine: true).hasMatch(t)) return 'sql';
+  return '';
+}
+
+/// Syntax colours taken from the current Material scheme so they always match the theme.
+class CodeColors {
+  CodeColors(ColorScheme cs, bool dark)
+      : keyword = dark ? cs.primary : cs.primary,
+        string = dark ? cs.tertiary : cs.tertiary,
+        number = cs.secondary,
+        comment = cs.outline,
+        type = dark ? Color.lerp(cs.primary, cs.tertiary, .5)! : Color.lerp(cs.primary, cs.tertiary, .5)!,
+        fn = dark ? Color.lerp(cs.secondary, cs.primary, .35)! : Color.lerp(cs.secondary, cs.primary, .35)!,
+        text = cs.onSurface;
+  final Color keyword, string, number, comment, type, fn, text;
+}
+
+TextSpan highlight(String code, String lang, CodeColors k, TextStyle base) {
+  if (lang.isEmpty || lang == 'text' || code.length > 60000) return TextSpan(text: code, style: base);
+  final kw = (_kw[lang] ?? '').split(' ').toSet();
+  final com = lang == 'py' || lang == 'sh'
+      ? r'#[^\n]*'
+      : lang == 'html'
+          ? r'<!--[\s\S]*?(?:-->|$)'
+          : lang == 'sql'
+              ? r'--[^\n]*'
+              : lang == 'json'
+                  ? r'(?!)'
+                  : r'//[^\n]*|/\*[\s\S]*?(?:\*/|$)';
+  final re = RegExp('($com)|("(?:\\\\.|[^"\\\\\\n])*"?|\'(?:\\\\.|[^\'\\\\\\n])*\'?|`(?:\\\\.|[^`\\\\])*`?)|(\\b\\d[\\d_.xXa-fA-F]*\\b)|(</?[A-Za-z][\\w:-]*|\\b[A-Za-z_\$][\\w\$]*\\b)');
+  final spans = <TextSpan>[];
+  var last = 0;
+  TextSpan s(String t, Color c, {FontStyle? italic, FontWeight? w}) => TextSpan(text: t, style: TextStyle(color: c, fontStyle: italic, fontWeight: w));
+  for (final m in re.allMatches(code)) {
+    if (m.start > last) spans.add(TextSpan(text: code.substring(last, m.start)));
+    final g4 = m.group(4);
+    if (m.group(1) != null) {
+      spans.add(s(m.group(1)!, k.comment, italic: FontStyle.italic));
+    } else if (m.group(2) != null) {
+      final isKey = lang == 'json' && RegExp(r'^\s*:').hasMatch(code.substring(m.end));
+      spans.add(s(m.group(2)!, isKey ? k.keyword : k.string));
+    } else if (m.group(3) != null) {
+      spans.add(s(m.group(3)!, k.number));
+    } else if (g4 != null && (kw.contains(g4) || (lang == 'html' && g4.startsWith('<')))) {
+      spans.add(s(g4, k.keyword, w: FontWeight.w600));
+    } else if (g4 != null && RegExp(r'^[A-Z]').hasMatch(g4) && lang != 'sh') {
+      spans.add(s(g4, k.type));
+    } else if (g4 != null && m.end < code.length && code[m.end] == '(') {
+      spans.add(s(g4, k.fn));
+    } else {
+      spans.add(TextSpan(text: m.group(0)));
+    }
+    last = m.end;
+  }
+  if (last < code.length) spans.add(TextSpan(text: code.substring(last)));
+  return TextSpan(style: base, children: spans);
+}
+
+/// A rounded, syntax-coloured code (or any fenced) block with a header and copy button.
+class CodeCard extends StatelessWidget {
+  const CodeCard({super.key, required this.code, this.lang = '', this.maxLines});
+  final String code, lang;
+  final int? maxLines;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final l = detectLang(code, lang);
+    final label = lang.isNotEmpty ? lang : (_names[l] ?? 'Text');
+    final base = TextStyle(fontFamily: 'monospace', fontSize: 13, height: 1.55, color: cs.onSurface);
+    var shown = code;
+    if (maxLines != null) {
+      final lines = code.split('\n');
+      if (lines.length > maxLines!) shown = '${lines.take(maxLines!).join('\n')}\n…';
+    }
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: dark ? cs.surfaceContainerHigh : cs.surfaceContainerHighest.withValues(alpha: .7),
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Container(
+          color: cs.surfaceContainerHighest.withValues(alpha: dark ? .55 : .9),
+          padding: const EdgeInsets.fromLTRB(16, 2, 4, 2),
+          child: Row(children: [
+            Icon(l == 'sh' ? Icons.terminal_rounded : l.isEmpty ? Icons.notes_rounded : Icons.code_rounded, size: 16, color: cs.primary),
+            const SizedBox(width: 8),
+            Text(label, style: theme.textTheme.labelLarge?.copyWith(color: cs.onSurfaceVariant)),
+            const Spacer(),
+            IconButton(
+              tooltip: 'Copy',
+              iconSize: 18,
+              visualDensity: VisualDensity.compact,
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: code));
+                HapticFeedback.selectionClick();
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copied'), duration: Duration(seconds: 1)));
+              },
+              icon: const Icon(Icons.content_copy_rounded),
+            ),
+          ]),
+        ),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+          child: SelectableText.rich(highlight(shown, l, CodeColors(cs, dark), base)),
+        ),
+      ]),
+    );
+  }
+}
+
+/// Markdown-lite for replies: headings, lists, quotes, rules, **bold**, *italic*, `code`, fenced blocks.
+class RichReply extends StatelessWidget {
+  const RichReply({super.key, required this.text});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final parts = <Widget>[];
+    final re = RegExp(r'```([\w+#.-]*)[ \t]*\n?([\s\S]*?)(```|$)');
+    var last = 0;
+    for (final m in re.allMatches(text)) {
+      _blocks(context, text.substring(last, m.start), parts);
+      final body = m.group(2)!.trimRight();
+      if (body.isNotEmpty) parts.add(CodeCard(code: body, lang: m.group(1)!));
+      last = m.end;
+    }
+    _blocks(context, text.substring(last), parts);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      for (final p in parts) Padding(padding: const EdgeInsets.only(bottom: 10), child: p),
+    ]);
+  }
+
+  void _blocks(BuildContext context, String src, List<Widget> out) {
+    final t = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+    final body = t.bodyLarge?.copyWith(height: 1.55);
+    final lines = src.trim().split('\n');
+    final para = <String>[];
+    void flush() {
+      if (para.isEmpty) return;
+      out.add(SelectableText.rich(inline(context, para.join('\n'), body)));
+      para.clear();
+    }
+    var i = 0;
+    while (i < lines.length) {
+      final l = lines[i];
+      final h = RegExp(r'^(#{1,4})\s+(.*)').firstMatch(l);
+      final bullet = RegExp(r'^\s*([-*•]|\d+[.)])\s+(.*)').firstMatch(l);
+      if (l.trim().isEmpty) {
+        flush();
+      } else if (h != null) {
+        flush();
+        final style = h.group(1)!.length <= 1 ? t.headlineSmall : h.group(1)!.length == 2 ? t.titleLarge : t.titleMedium;
+        out.add(Padding(padding: const EdgeInsets.only(top: 4), child: SelectableText.rich(inline(context, h.group(2)!, style?.copyWith(fontWeight: FontWeight.w600)))));
+      } else if (RegExp(r'^\s*(-{3,}|\*{3,})\s*$').hasMatch(l)) {
+        flush();
+        out.add(Divider(color: cs.outlineVariant));
+      } else if (l.startsWith('>')) {
+        flush();
+        final q = <String>[];
+        while (i < lines.length && lines[i].startsWith('>')) { q.add(lines[i].replaceFirst(RegExp(r'^>\s?'), '')); i++; }
+        out.add(Container(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+          decoration: BoxDecoration(color: cs.secondaryContainer.withValues(alpha: .5), borderRadius: BorderRadius.circular(20)),
+          child: SelectableText.rich(inline(context, q.join('\n'), body?.copyWith(color: cs.onSecondaryContainer))),
+        ));
+        continue;
+      } else if (bullet != null) {
+        flush();
+        final num = RegExp(r'\d').hasMatch(bullet.group(1)!);
+        out.add(Padding(
+          padding: EdgeInsets.only(left: 4 + (l.length - l.trimLeft().length) * 6.0),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            SizedBox(
+              width: 22,
+              child: num
+                  ? Text(bullet.group(1)!, style: body?.copyWith(color: cs.primary, fontWeight: FontWeight.w600))
+                  : Padding(padding: const EdgeInsets.only(top: 10), child: Container(width: 6, height: 6, decoration: BoxDecoration(color: cs.primary, shape: BoxShape.circle))),
+            ),
+            Expanded(child: SelectableText.rich(inline(context, bullet.group(2)!, body))),
+          ]),
+        ));
+      } else {
+        para.add(l);
+      }
+      i++;
+    }
+    flush();
+  }
+}
+
+TextSpan inline(BuildContext context, String s, TextStyle? base) {
+  final cs = Theme.of(context).colorScheme;
+  final re = RegExp(r'\*\*(.+?)\*\*|`([^`]+)`|(?<![\w*])\*(?!\s)(.+?)\*(?!\w)|\[([^\]]+)\]\(([^)]+)\)');
+  final spans = <InlineSpan>[];
+  var last = 0;
+  for (final m in re.allMatches(s)) {
+    if (m.start > last) spans.add(TextSpan(text: s.substring(last, m.start)));
+    if (m.group(1) != null) {
+      spans.add(TextSpan(text: m.group(1), style: const TextStyle(fontWeight: FontWeight.w700)));
+    } else if (m.group(2) != null) {
+      spans.add(TextSpan(
+        text: ' ${m.group(2)} ',
+        style: TextStyle(fontFamily: 'monospace', fontSize: (base?.fontSize ?? 16) * .88, color: cs.onSecondaryContainer, backgroundColor: cs.secondaryContainer.withValues(alpha: .7)),
+      ));
+    } else if (m.group(3) != null) {
+      spans.add(TextSpan(text: m.group(3), style: const TextStyle(fontStyle: FontStyle.italic)));
+    } else {
+      spans.add(TextSpan(text: m.group(4), style: TextStyle(color: cs.primary, decoration: TextDecoration.underline, decorationColor: cs.primary)));
+    }
+    last = m.end;
+  }
+  if (last < s.length) spans.add(TextSpan(text: s.substring(last)));
+  return TextSpan(style: base, children: spans);
+}

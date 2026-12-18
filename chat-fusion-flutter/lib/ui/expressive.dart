@@ -23,14 +23,19 @@ const springBouncy = SpringCurve(damping: 0.6, stiffness: 500);
 /// A connected button group (M3 Expressive): segments share small inner corners and full
 /// outer corners; the pressed segment widens and its corners morph.
 class ButtonGroup extends StatelessWidget {
-  const ButtonGroup({super.key, required this.children});
+  const ButtonGroup({super.key, required this.children, this.expand = false});
   final List<GroupButton> children;
+  /// Share the full width equally (labels shrink with an ellipsis).
+  final bool expand;
   @override
   Widget build(BuildContext context) {
-    return Row(mainAxisSize: MainAxisSize.min, children: [
+    return Row(mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min, children: [
       for (var i = 0; i < children.length; i++) ...[
         if (i > 0) const SizedBox(width: 2),
-        _Segment(b: children[i], first: i == 0, last: i == children.length - 1),
+        if (expand)
+          Expanded(child: _Segment(b: children[i], first: i == 0, last: i == children.length - 1, compact: true))
+        else
+          _Segment(b: children[i], first: i == 0, last: i == children.length - 1),
       ],
     ]);
   }
@@ -45,9 +50,9 @@ class GroupButton {
 }
 
 class _Segment extends StatefulWidget {
-  const _Segment({required this.b, required this.first, required this.last});
+  const _Segment({required this.b, required this.first, required this.last, this.compact = false});
   final GroupButton b;
-  final bool first, last;
+  final bool first, last, compact;
   @override
   State<_Segment> createState() => _SegmentState();
 }
@@ -72,13 +77,13 @@ class _SegmentState extends State<_Segment> {
         duration: const Duration(milliseconds: 350),
         curve: springBouncy,
         height: 48,
-        padding: EdgeInsets.symmetric(horizontal: _down ? 24 : 18),
+        padding: EdgeInsets.symmetric(horizontal: widget.compact ? 8 : (_down ? 24 : 18)),
         decoration: BoxDecoration(color: b.onPressed == null ? cs.onSurface.withValues(alpha: .12) : bg,
             borderRadius: BorderRadius.horizontal(left: l, right: r)),
         alignment: Alignment.center,
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (b.icon != null) ...[Icon(b.icon, size: 18, color: fg), const SizedBox(width: 8)],
-          Text(b.label, style: Theme.of(context).textTheme.labelLarge?.copyWith(color: fg)),
+          if (b.icon != null) ...[Icon(b.icon, size: 18, color: fg), const SizedBox(width: 6)],
+          Flexible(child: Text(b.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.labelLarge?.copyWith(color: fg))),
         ]),
       ),
     );
@@ -120,7 +125,7 @@ class _MorphSendButtonState extends State<MorphSendButton> {
             width: 56,
             height: 56,
             decoration: BoxDecoration(
-              color: on ? (widget.running ? cs.tertiaryContainer : cs.primary) : cs.onSurface.withValues(alpha: .12),
+              color: on ? (widget.running ? cs.secondaryContainer : cs.primary) : cs.onSurface.withValues(alpha: .12),
               borderRadius: BorderRadius.circular(radius),
             ),
             child: AnimatedSwitcher(
@@ -128,7 +133,7 @@ class _MorphSendButtonState extends State<MorphSendButton> {
               transitionBuilder: (c, a) => RotationTransition(turns: Tween(begin: .75, end: 1.0).animate(a), child: ScaleTransition(scale: a, child: c)),
               child: Icon(widget.running ? Icons.stop_rounded : Icons.arrow_upward_rounded,
                   key: ValueKey(widget.running), size: 26,
-                  color: on ? (widget.running ? cs.onTertiaryContainer : cs.onPrimary) : cs.onSurface.withValues(alpha: .38)),
+                  color: on ? (widget.running ? cs.onSecondaryContainer : cs.onPrimary) : cs.onSurface.withValues(alpha: .38)),
             ),
           ),
         ),
@@ -156,6 +161,109 @@ class EnterSpring extends StatelessWidget {
         ),
       ),
       child: child,
+    );
+  }
+}
+
+/// M3 Expressive grouped list: segments with large outer and small inner corners.
+class Group extends StatelessWidget {
+  const Group({super.key, required this.title, required this.children, this.icon});
+  final String title;
+  final IconData? icon;
+  final List<Widget> children;
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final t = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          child: Row(children: [
+            if (icon != null) Padding(padding: const EdgeInsets.only(right: 8), child: Icon(icon, size: 18, color: cs.primary)),
+            Text(title, style: t.titleSmall?.copyWith(color: cs.primary)),
+          ]),
+        ),
+        for (var i = 0; i < children.length; i++)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 2),
+            child: Material(
+              color: cs.surfaceContainer,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(i == 0 ? 24 : 6), bottom: Radius.circular(i == children.length - 1 ? 24 : 6)),
+              clipBehavior: Clip.antiAlias,
+              child: children[i],
+            ),
+          ),
+      ]),
+    );
+  }
+}
+
+/// Ask / Auto / Off for one kind of action.
+class AskAutoOff extends StatelessWidget {
+  const AskAutoOff({super.key, required this.title, required this.subtitle, required this.value, required this.onChanged});
+  final String title, subtitle, value;
+  final ValueChanged<String> onChanged;
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final t = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(title, style: t.titleMedium),
+        Text(subtitle, style: t.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
+        const SizedBox(height: 10),
+        SizedBox(
+          width: double.infinity,
+          child: SegmentedButton<String>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(value: 'ask', label: Text('Ask'), icon: Icon(Icons.front_hand_outlined)),
+              ButtonSegment(value: 'auto', label: Text('Auto'), icon: Icon(Icons.bolt_rounded)),
+              ButtonSegment(value: 'off', label: Text('Off'), icon: Icon(Icons.block_rounded)),
+            ],
+            selected: {value},
+            onSelectionChanged: (v) => onChanged(v.first),
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+/// A status row: shaped icon (filled when ready), title, subtitle and an action.
+class StatusTile extends StatelessWidget {
+  const StatusTile({super.key, required this.icon, required this.title, required this.subtitle, required this.ok, this.action, this.onAction});
+  final IconData icon;
+  final String title, subtitle;
+  final bool ok;
+  final String? action;
+  final VoidCallback? onAction;
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final t = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+      child: Row(children: [
+        AnimatedContainer(
+          duration: const Duration(milliseconds: 450),
+          curve: springBouncy,
+          width: 42, height: 42,
+          decoration: ShapeDecoration(color: ok ? cs.primary : cs.surfaceContainerHighest, shape: MaterialShapeBorder(shape: ok ? MaterialShapes.cookie6Sided : MaterialShapes.circle)),
+          child: Icon(ok ? Icons.check_rounded : icon, size: 21, color: ok ? cs.onPrimary : cs.onSurfaceVariant),
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(title, style: t.titleMedium),
+            Text(subtitle, style: t.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
+          ]),
+        ),
+        if (action != null) Padding(padding: const EdgeInsets.only(left: 8), child: FilledButton.tonal(onPressed: onAction, child: Text(action!))),
+      ]),
     );
   }
 }

@@ -5,8 +5,8 @@ import 'dart:io';
 import 'package:chat_fusion/engine/engine.dart';
 import 'package:chat_fusion/engine/models.dart';
 import 'package:chat_fusion/main.dart';
-import 'package:chat_fusion/ui/home.dart';
-import 'package:chat_fusion/ui/settings.dart';
+import 'package:chat_fusion/ui/chat.dart';
+import 'package:chat_fusion/ui/shell.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -50,6 +50,7 @@ void main() {
     t.view.devicePixelRatio = 2.625;
     engine.settings.dark = dark;
     engine.settings.dynamicColor = false;
+    await t.pumpWidget(const SizedBox());
     await t.pumpWidget(const ChatFusionApp());
     engine.touch();
     await t.pump(const Duration(seconds: 1));
@@ -62,29 +63,44 @@ void main() {
 
   testWidgets('screens', (t) async {
     engine.settings.signedIn = true;
-    await shot(t, '1-home');
+    engine.settings.seed = 0xFF486F9D;
     final c = sampleChat();
-    engine.chats..clear()..add(c);
+    c.mode = 'always';
+    c.continuations = 2;
+    final w = Chat(id: 'w1', title: 'Helper · research', parent: c.id, workerName: 'research')..status = 'running';
+    engine.chats..clear()..addAll([
+      c,
+      w,
+      Chat(id: 'b', title: 'Fix the login bug')..status = 'done'..pinned = true,
+      Chat(id: 'd', title: 'Book a table for Friday')..status = 'done',
+      Chat(id: 'e', title: 'Weather app plan'),
+    ]);
+    engine.projects.add(Project('p1', 'Website'));
     engine.currentId = c.id;
     engine.approvals['w'] = Approval(c.items.last, 'Write notes/INDEX.md (24 lines)');
-    await shot(t, '2-chat');
-    await shot(t, '3-chat-light', dark: false);
-    engine.chats.add(Chat(id: 'b', title: 'Fix the login bug')..status = 'done');
-    engine.chats.add(Chat(id: 'c', title: 'Weather app plan'));
-    await shot(t, '4-drawer', act: (t) async {
-      t.state<ScaffoldState>(find.byType(Scaffold).first).openDrawer();
-      await t.pump(const Duration(milliseconds: 600));
+    tab.value = 0;
+    await shot(t, '1-chat');
+    await shot(t, '2-chat-light', dark: false);
+    await shot(t, '3-model', act: (t) async {
+      showModelSheet(t.element(find.byType(ChatScreen)), c);
+      await t.pump(const Duration(milliseconds: 800));
     });
-    await shot(t, '5-model', act: (t) async {
-      showModelSheet(t.element(find.byType(HomeScreen)), c);
-      await t.pump(const Duration(milliseconds: 600));
-    });
-    engine.settings.seed = 0xFF006A60;
-    await shot(t, '6-settings', act: (t) async {
-      Navigator.of(t.element(find.byType(HomeScreen))).push(MaterialPageRoute(builder: (_) => const SettingsScreen()));
+    await shot(t, '4-modes', act: (t) async {
+      showModeSheet(t.element(find.byType(ChatScreen)), c);
       await t.pump(const Duration(milliseconds: 800));
     });
     engine.approvals.clear();
+    tab.value = 1;
+    await shot(t, '5-chats');
+    engine.phone = {'enabled': true};
+    engine.shz = {'ok': true, 'installed': true, 'running': true, 'granted': false};
+    tab.value = 2;
+    await shot(t, '6-phone');
+    tab.value = 3;
+    await shot(t, '7-tools');
+    tab.value = 4;
+    await shot(t, '8-settings', dark: false);
+    tab.value = 0;
     c.status = 'idle';
   });
 }

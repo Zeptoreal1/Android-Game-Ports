@@ -140,3 +140,27 @@ Codex reads this file and CI.json at the start of repository work. The scheduled
 - **Tested:** `flutter analyze` (style notes only), engine unit tests (5 passing), and screen goldens rendered in `flutter test` (test/screens/out).
   - The APK builds (arm64, 18.3 MB).
   - Not run on a device; the WebView and ChatGPT parts are untested.
+
+## Chat Fusion 4.1 Flutter (verified facts)
+- **Scope:**
+  - All web-view features ported to `chat-fusion-flutter`.
+  - Execution modes: normal, always, steer, parallel, plan.
+  - UI revamp with a pill nav bar and the `tonalSpot` scheme.
+  - Promo image at `docs/flutter/promo-4.1.png`.
+- **Native bridge:** Dart calls `NativeBridge` methods by name over the MethodChannel `chatfusion/native`. Async replies come back as `reply`, events as `event`. Proguard keeps `io.chatfusion.flutter.**` and the Shizuku classes.
+- **Engine extensions:** the `ToolBuilder` extension was renamed from `Builder`, which clashed with Flutter's `Builder` widget.
+- **Secrets:** the MCP and Telegram tokens go through `Secrets.java` (AES-GCM with the AndroidKeyStore key `chatfusion-secrets`); old plaintext preferences are migrated on first read.
+- **Tested here:**
+  - `flutter analyze`: no errors or warnings.
+  - 7 engine tests pass.
+  - Screen goldens render (`test/screens/out`, copied to `docs/flutter`).
+  - The release APK builds (arm64, 19.0 MB, versionName 4.1.0); the manifest has the accessibility, keep-alive and Shizuku entries.
+  - The sandbox JS harness was checked in Node.
+- **Unresolved / unverified:** nothing has run on a device yet:
+  - The WebView page driver.
+  - MCP via a real ChatGPT connector.
+  - The cloudflared tunnel.
+  - Keystore.
+  - The headless sandbox WebView.
+  - Screenshot benchmark numbers (the user must run them on the Phone page).
+
