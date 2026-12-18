@@ -23,7 +23,7 @@ import android.widget.ImageView;
  * Main thread only.
  */
 final class TapCursor {
-    private static final long IDLE_MS = 6000;
+    private static final long IDLE_MS = 15000;
     private final Context ctx;
     private final Handler main = new Handler(Looper.getMainLooper());
     private WindowManager wm;
@@ -79,24 +79,30 @@ final class TapCursor {
         return true;
     }
 
-    /** Glides to (x, y) in screen pixels, then runs [arrived]. The trip is never longer than ~320 ms. */
+    /** Glide time for a trip of [px] pixels: slow enough to follow with the eye. */
+    static long travelMs(double px, float density) {
+        if (px < 4 * density) return 0; // already there
+        return (long) Math.max(280, Math.min(750, px / density * 1.4));
+    }
+
+    /** Glides to (x, y) in screen pixels, then runs [arrived]. Trips take 0.28 to 0.75 s. */
     void moveTo(float x, float y, Runnable arrived) {
         main.removeCallbacks(fade);
         if (!ensure()) { arrived.run(); return; }
         float left = x - tipX, top = y - tipY;
         cursor.animate().cancel();
         flip(x, y);
-        if (!placed || cursor.getAlpha() < .05f) {
-            // First appearance: start a little above and to the left, then glide in.
-            cursor.setTranslationX(left - 60 * d);
-            cursor.setTranslationY(top - 80 * d);
+        if (!placed) {
+            // First appearance: start from the middle of the screen, so the trip is visible.
+            int w = ctx.getResources().getDisplayMetrics().widthPixels, h = ctx.getResources().getDisplayMetrics().heightPixels;
+            cursor.setTranslationX(w / 2f - tipX);
+            cursor.setTranslationY(h * .55f - tipY);
             placed = true;
         }
         float dx = left - cursor.getTranslationX(), dy = top - cursor.getTranslationY();
-        double dist = Math.hypot(dx, dy);
-        long ms = (long) Math.max(120, Math.min(320, dist / d * 0.9));
+        long ms = travelMs(Math.hypot(dx, dy), d);
         cursor.animate().alpha(1f).translationX(left).translationY(top).setDuration(ms).setInterpolator(glide)
-                .withEndAction(() -> { arrived.run(); main.postDelayed(fade, IDLE_MS); }).start();
+                .withEndAction(() -> { main.postDelayed(arrived, 60); main.postDelayed(fade, IDLE_MS); }).start();
     }
 
     /** The press: the cursor squashes and a ring spreads from the tip. */

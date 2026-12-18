@@ -274,7 +274,28 @@ void main() {
         await t.pump(const Duration(milliseconds: 100));
       }
     });
-    // Colours set by app_customize {colors}: buttons, chips, nav bar and composer.
+    engine.settings.look = {};
+    await shot(t, '18b-highlight-find', act: (t) async {
+      engine.highlight.value = HighlightRequest('', 'Switch this on for a dark look', 8, find: 'Dark theme', tab: 5);
+      for (var i = 0; i < 8; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+    });
+    await shot(t, '13d-live-rules', act: (t) async {
+      engine.highlight.value = HighlightRequest('settings.live_rules', 'Your Live Assist rules', 8);
+      for (var i = 0; i < 8; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+    });
+    engine.settings.dynamicColor = false;
+    await shot(t, '18c-highlight-accent', act: (t) async {
+      engine.highlight.value = HighlightRequest('settings.accent', 'Pick an accent colour', 8);
+      for (var i = 0; i < 8; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+    });
+    tab.value = 0;
+        // Colours set by app_customize {colors}: buttons, chips, nav bar and composer.
     engine.settings.look = {'colors': {'primary': 0xFFFF6D00, 'secondaryContainer': 0xFF5D2A00, 'surfaceContainerHighest': 0xFF2A1400, 'surfaceContainerHigh': 0xFF3A1E05}};
     await shot(t, '19-colours');
     engine.settings.look = {};

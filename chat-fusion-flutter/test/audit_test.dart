@@ -222,5 +222,21 @@ void main() {
       s.load({...s.toJson(), 'fileFont': 99});
       expect(s.fileFont, 30);
     });
+  
+    test('page chrome never shows in a reply', () {
+      const raw = 'ChatGPT said:ChatGPT\n\nfusion-tool\n\n``\n\nfusion-tool\n\n``\n\n6/6 tests passed.';
+      expect(Engine.stripTools(raw), '6/6 tests passed.');
+      expect(Engine.stripTools('Use `x` here.'), 'Use `x` here.');
+    });
+  
+    test('Live rules have defaults, are saved and go to the AI in Live mode', () {
+      final s = Settings();
+      expect(s.liveRules, defaultLiveRules);
+      s.load({...s.toJson(), 'liveRules': ['Always say the app name', '  ']});
+      expect(s.liveRules, ['Always say the app name']);
+      final e = Engine()..settings.liveRules = ['Always say the app name'];
+      final c = Chat(id: 'lr', title: 'x', model: 'auto')..mode = 'live';
+      expect(e.liveText(c), contains('1. Always say the app name'));
+    });
   });
 }

@@ -76,7 +76,23 @@ internal class LiveGesture(private val ax: AccessibilityService, private val scr
         if (touch != null && (touch.pending || touch.cancelled || method != "drag" ||
                 id != touch.id || id <= 0 || (phase != "move" && phase != "up"))) return done(false)
         if (phase == "down" && id <= lastId) return done(false)
-        overlay.point(x, y, method == "click" || phase == "down" || (method == "drag" && phase.isEmpty()))
+        // Chat Fusion: taps, swipes and pointer moves glide visibly to the point first (0.28 to
+        // 0.75 s), then press there. Held strokes (phase down/move/up) act at once.
+        // A held stroke's "down" is not delayed: its "move" may follow at once.
+        val glide = method == "click" || method == "skydive_cursor" || (method == "drag" && phase.isEmpty())
+        val travel = if (glide) overlay.travelMs(x, y) else 0L
+        if (glide) overlay.point(x, y, false, travel)
+        val pressNow = method == "click" || phase == "down" || (method == "drag" && phase.isEmpty())
+        if (travel > 0) {
+            main.postDelayed({ if (pressNow) overlay.point(x, y, true, 0); act(method, phase, p, x, y, sx, sy, id, touch, done) }, travel + 40)
+        } else {
+            if (pressNow) overlay.point(x, y, true, 0)
+            act(method, phase, p, x, y, sx, sy, id, touch, done)
+        }
+    }
+
+    private fun act(method: String, phase: String, p: JSONObject, x: Float, y: Float, sx: Float, sy: Float,
+                    id: Long, touch: Touch?, done: (Boolean) -> Unit) {
         when (method) {
             "skydive_cursor" -> done(true)
             "click" -> dispatch(StrokeDescription(at(x, y), 0,

@@ -141,7 +141,16 @@
     if (m) return m[1];
     var head = pre.querySelector('div');
     var t = head ? (head.textContent || '').replace(/copy( code)?|edit/ig, '').trim() : '';
-    return /^[\w+#.-]{1,20}$/.test(t) ? t.toLowerCase() : '';
+    if (/^[\w+#.-]{1,20}$/.test(t)) return t.toLowerCase();
+    // Newer layouts put the label in a header beside the block: look a few levels up.
+    var inner = (pre.textContent || '').length, up = pre.parentElement;
+    for (var k = 0; up && k < 3; k++, up = up.parentElement) {
+      var all = (up.textContent || '');
+      if (all.length - inner > 60) break;
+      var rest = all.replace(pre.textContent || '', '').replace(/copy( code)?|edit|run|download/ig, '').trim();
+      if (/^[\w+#.-]{1,24}$/.test(rest)) return rest.toLowerCase();
+    }
+    return '';
   }
   var CODEBOX = 'pre, .cm-editor';
   function codeText(el) {
@@ -169,14 +178,28 @@
     m.forEach(function (x) { longest = Math.max(longest, x.length); });
     return new Array(longest + 2).join('`');
   }
+  // Screen-reader labels ("ChatGPT said:"), buttons and icons are not part of the reply.
+  var SAID = /^(chatgpt|you) said:?/i;
+  function skipEl(el) {
+    var cls = typeof el.className === 'string' ? el.className : '';
+    if (/(^|\s)sr-only(\s|$)/.test(cls) || el.getAttribute('aria-hidden') === 'true' && !el.querySelector(CODEBOX)) return true;
+    if (/^(BUTTON|svg|SVG|STYLE|SCRIPT|TEMPLATE)$/.test(el.tagName)) return true;
+    return /^H[1-6]$/.test(el.tagName) && SAID.test((el.textContent || '').trim());
+  }
+  // Wrappers (spans, custom elements) around a code block or table are blocks too.
+  function holdsBlock(el) {
+    return el.matches(CODEBOX) || el.tagName === 'PRE' || el.tagName === 'TABLE' || !!el.querySelector('pre, .cm-editor, table');
+  }
   function inlineMd(node) {
     if (node.nodeType === 3) return node.nodeValue.replace(/\s+/g, ' ');
     if (node.nodeType !== 1) return '';
+    if (skipEl(node)) return '';
+    if (holdsBlock(node)) return '\n\n' + blockMd(node, 0) + '\n\n';
     var tag = node.tagName, inner = function () { var s = ''; for (var i = 0; i < node.childNodes.length; i++) s += inlineMd(node.childNodes[i]); return s; };
     if (tag === 'BR') return '\n';
     if (tag === 'STRONG' || tag === 'B') { var b = inner().trim(); return b ? '**' + b + '**' : ''; }
     if (tag === 'EM' || tag === 'I') { var e = inner().trim(); return e ? '*' + e + '*' : ''; }
-    if (tag === 'CODE') { var c = node.textContent || ''; var t = c.indexOf('`') >= 0 ? '``' : '`'; return t + c + t; }
+    if (tag === 'CODE') { var c = node.textContent || ''; if (!c.trim()) return ''; var t = c.indexOf('`') >= 0 ? '``' : '`'; return t + c + t; }
     if (tag === 'A') { var h = node.getAttribute('href') || '', l = inner().trim() || h; return /^(https?:|mailto:)/i.test(h) ? '[' + l + '](' + h + ')' : l; }
     if (tag === 'BUTTON' || tag === 'svg' || tag === 'SVG') return '';
     return inner();
@@ -184,6 +207,7 @@
   function blockMd(el, depth) {
     if (el.nodeType === 3) return el.nodeValue.trim() ? el.nodeValue : '';
     if (el.nodeType !== 1) return '';
+    if (skipEl(el)) return '';
     if (el.matches && el.matches(CODEBOX)) {
       var box = el.closest('pre') || el, code = codeText(el).replace(/\n$/, ''), f = fence(code);
       return f + codeLang(box) + '\n' + code + '\n' + f;
@@ -216,7 +240,7 @@
     var parts = [], line = '';
     for (var i = 0; i < el.childNodes.length; i++) {
       var c = el.childNodes[i];
-      var block = c.nodeType === 1 && /^(P|DIV|H[1-6]|UL|OL|PRE|TABLE|BLOCKQUOTE|HR|SECTION|ARTICLE)$/.test(c.tagName) || (c.nodeType === 1 && c.matches(CODEBOX));
+      var block = c.nodeType === 1 && (/^(P|DIV|H[1-6]|UL|OL|PRE|TABLE|BLOCKQUOTE|HR|SECTION|ARTICLE)$/.test(c.tagName) || holdsBlock(c));
       if (block) {
         if (line.trim()) { parts.push(line.trim()); line = ''; }
         var t = blockMd(c, depth || 0);
@@ -232,10 +256,22 @@
     try { return blockMd(el, 0); } catch (e) { return el.innerText || el.textContent || ''; }
   }
 
+  // Leftovers of the page's code-block chrome: a language label on its own line just before an
+  // unlabelled fence becomes the fence's label; "ChatGPT said:" lines go.
+  function tidyReply(t) {
+    return t
+      .replace(/^\s*(#+\s*)?(chatgpt|you) said:?[^\n]*\n*/i, '')
+      .replace(/^\s*chatgpt\s*\n+/i, '')
+      .replace(/(^|\n)([a-z][\w+#.-]{0,23})[ \t]*\n+(`{3,})\n/gi, function (m, a, lang, f) { return a + f + lang.toLowerCase() + '\n'; })
+      .replace(/(^|\n)([a-z][\w+#.-]{0,23})[ \t]*\n+(`{3,})([\w+#.-]+)\n/gi, function (m, a, label, f, lang) { return label.toLowerCase() === lang.toLowerCase() ? a + f + lang + '\n' : m; })
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
   function readMessage(el) {
     if (!el) return null;
     var md = el.querySelector('[data-assistant-markdown-root], .markdown') || el;
-    var text = mdText(md).replace(/^\s*ChatGPT said:?\s*/i, '');
+    var text = tidyReply(mdText(md));
     var code = $all(CODEBOX, md).filter(function (b) { return !(b.tagName !== 'PRE' && b.closest('pre')); }).map(function (box) {
       return { lang: codeLang(box.closest('pre') || box), text: codeText(box) };
     });

@@ -307,13 +307,38 @@ object LiveSession {
         overlays?.point((x * screen.width() / LiveCapture.VIEW_WIDTH).toFloat(), (y * screen.height() / h).toFloat(), false, 260)
     }
 
+    // Phone-control gestures (phone_tap and friends) use this pointer while Live runs, so there is
+    // only ever one cursor. Screen pixels; main thread. False when Live Assist is not running.
+    @JvmStatic fun glide(x: Float, y: Float, arrived: Runnable): Boolean {
+        val o = overlays ?: return false
+        if (!active) return false
+        val ms = o.travelMs(x, y)
+        o.point(x, y, false, ms)
+        main.postDelayed(arrived, ms + 40)
+        return true
+    }
+    @JvmStatic fun press(x: Float, y: Float): Boolean {
+        val o = overlays ?: return false
+        if (!active) return false
+        o.point(x, y, true, 0)
+        return true
+    }
+    @JvmStatic fun follow(x: Float, y: Float, ms: Long): Boolean {
+        val o = overlays ?: return false
+        if (!active) return false
+        o.point(x, y, false, ms)
+        return true
+    }
+
     @JvmStatic fun announce(text: String) = main.post { overlays?.announce(text) }
     @JvmStatic fun clear() = main.post { overlays?.clear() }
     @JvmStatic fun status(text: String) = main.post { controls?.setStatus(text) }
 
     // ---- voice ------------------------------------------------------------------------------
 
-    @JvmStatic fun say(text: String) = main.post { if (active) voice?.speak(text) }
+    @JvmStatic fun say(text: String) = main.post { if (active) { voice?.speak(text); controls?.caption(text) } }
+    /** Shows text on the pill as a caption without speaking it (when muted, or for long replies). */
+    @JvmStatic fun caption(text: String) = main.post { if (active) controls?.caption(text) }
     @JvmStatic fun stopSpeaking() = main.post { voice?.stopSpeaking() }
 
     private fun heard(text: String, final: Boolean) {
@@ -324,6 +349,7 @@ object LiveSession {
                 Regex("\\b(no|stop|cancel|don't|do not|wait)\\b").containsMatchIn(t) -> { answer(false); return }
             }
         }
+        if (final) controls?.caption(text, "You")
         emit("liveHeard", JSONObject().put("text", text).put("final", final))
     }
 

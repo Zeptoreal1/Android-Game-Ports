@@ -235,12 +235,23 @@ public class PhoneControlService extends AccessibilityService {
 
     // ---- actions ------------------------------------------------------------------
 
+    // One cursor on screen: Live Assist's pointer while a Live session runs, else the tap cursor.
+    private void cursorTo(float x, float y, Runnable arrived) {
+        if (!io.chatfusion.flutter.live.LiveSession.glide(x, y, arrived)) bubble.cursor.moveTo(x, y, arrived);
+    }
+    private void cursorPress(float x, float y) {
+        if (!io.chatfusion.flutter.live.LiveSession.press(x, y)) bubble.cursor.press(x, y);
+    }
+    private void cursorDrag(float x, float y, long ms) {
+        if (!io.chatfusion.flutter.live.LiveSession.follow(x, y, ms)) bubble.cursor.drag(x, y, ms);
+    }
+
     /** The cursor glides to the point first (at most ~300 ms), then the touch happens there. */
     void tap(double x, double y, long ms, Callback cb) {
         if (offMain(() -> tap(x, y, ms, cb))) return;
         int sx = toScreen(x), sy = toScreen(y);
-        bubble.cursor.moveTo(sx, sy, () -> {
-            bubble.cursor.press(sx, sy);
+        cursorTo(sx, sy, () -> {
+            cursorPress(sx, sy);
             Path p = new Path();
             p.moveTo(sx, sy);
             gesture(new GestureDescription.StrokeDescription(p, 0, Math.max(1, ms)), cb);
@@ -251,11 +262,11 @@ public class PhoneControlService extends AccessibilityService {
         if (offMain(() -> swipe(x1, y1, x2, y2, ms, cb))) return;
         int ax = toScreen(x1), ay = toScreen(y1), bx = toScreen(x2), by = toScreen(y2);
         long dur = Math.max(50, Math.min(ms, 5000));
-        bubble.cursor.moveTo(ax, ay, () -> {
+        cursorTo(ax, ay, () -> {
             Path p = new Path();
             p.moveTo(ax, ay);
             p.lineTo(bx, by);
-            bubble.cursor.drag(bx, by, dur);
+            cursorDrag(bx, by, dur);
             gesture(new GestureDescription.StrokeDescription(p, 0, dur), cb);
         });
     }
@@ -275,9 +286,9 @@ public class PhoneControlService extends AccessibilityService {
     void doubleTap(double x, double y, Callback cb) {
         if (offMain(() -> doubleTap(x, y, cb))) return;
         int sx = toScreen(x), sy = toScreen(y);
-        bubble.cursor.moveTo(sx, sy, () -> {
-            bubble.cursor.press(sx, sy);
-            main.postDelayed(() -> bubble.cursor.press(sx, sy), 140);
+        cursorTo(sx, sy, () -> {
+            cursorPress(sx, sy);
+            main.postDelayed(() -> cursorPress(sx, sy), 140);
             Path a = new Path(); a.moveTo(sx, sy);
             Path b = new Path(); b.moveTo(sx, sy);
             GestureDescription g = new GestureDescription.Builder()
@@ -292,9 +303,9 @@ public class PhoneControlService extends AccessibilityService {
         if (offMain(() -> drag(x1, y1, x2, y2, holdMs, moveMs, cb))) return;
         int ax = toScreen(x1), ay = toScreen(y1), bx = toScreen(x2), by = toScreen(y2);
         long hold = Math.max(100, Math.min(holdMs, 3000)), move = Math.max(100, Math.min(moveMs, 5000));
-        bubble.cursor.moveTo(ax, ay, () -> {
-            bubble.cursor.press(ax, ay);
-            main.postDelayed(() -> bubble.cursor.drag(bx, by, move), hold);
+        cursorTo(ax, ay, () -> {
+            cursorPress(ax, ay);
+            main.postDelayed(() -> cursorDrag(bx, by, move), hold);
             dragNow(ax, ay, bx, by, hold, move, cb);
         });
     }
@@ -405,6 +416,39 @@ public class PhoneControlService extends AccessibilityService {
         } catch (Exception e) { return err(e); }
     }
 
+    /** Taps the element showing [want]: the cursor glides to it and presses, then it is clicked. */
+    void clickTextVisibly(String want, Callback cb) {
+        if (offMain(() -> clickTextVisibly(want, cb))) return;
+        try {
+            String w = want.toLowerCase(Locale.ROOT);
+            for (AccessibilityWindowInfo win : getWindows()) {
+                AccessibilityNodeInfo root = win.getRoot();
+                if (root != null && root.getPackageName() != null && getPackageName().contentEquals(root.getPackageName())
+                        && win.getType() == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue;
+                AccessibilityNodeInfo found = find(root, w);
+                if (found == null) continue;
+                Rect b = new Rect();
+                found.getBoundsInScreen(b);
+                String name = label(found);
+                cursorTo(b.centerX(), b.centerY(), () -> {
+                    cursorPress(b.centerX(), b.centerY());
+                    AccessibilityNodeInfo c = found;
+                    while (c != null && !c.isClickable()) c = c.getParent();
+                    try {
+                        if (c != null && c.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { cb.done(new JSONObject().put("ok", true).put("clicked", name).toString()); return; }
+                        Path p = new Path();
+                        p.moveTo(b.centerX(), b.centerY());
+                        gesture(new GestureDescription.StrokeDescription(p, 0, 60), r -> {
+                            try { cb.done(new JSONObject().put("ok", r.contains("true")).put("tapped", name).toString()); } catch (Exception e) { cb.done(err(e)); }
+                        });
+                    } catch (Exception e) { cb.done(err(e)); }
+                });
+                return;
+            }
+            cb.done("{\"ok\":false,\"error\":\"Nothing on screen matches that text\"}");
+        } catch (Exception e) { cb.done(err(e)); }
+    }
+
     String clickText(String want) {
         try {
             String w = want.toLowerCase(Locale.ROOT);
@@ -501,6 +545,124 @@ public class PhoneControlService extends AccessibilityService {
         } catch (Exception e) { return err(e); }
     }
 
+    /** The launcher entry that best matches [want]: a package name, an exact label, then a label
+     *  that starts with or contains it. Null when nothing matches. */
+    private ResolveInfo findApp(String want) {
+        PackageManager pm = getPackageManager();
+        Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        String w = want.trim().toLowerCase(Locale.ROOT);
+        ResolveInfo starts = null, contains = null;
+        for (ResolveInfo r : pm.queryIntentActivities(i, 0)) {
+            String label = r.loadLabel(pm).toString().toLowerCase(Locale.ROOT).trim();
+            if (r.activityInfo.packageName.equalsIgnoreCase(w) || label.equals(w)) return r;
+            if (starts == null && label.startsWith(w)) starts = r;
+            if (contains == null && label.contains(w)) contains = r;
+        }
+        return starts != null ? starts : contains;
+    }
+
+    /** True when the node's text or description names the app: "Discord", "Discord, 1 notification". */
+    private static boolean namesApp(AccessibilityNodeInfo n, String label) {
+        for (CharSequence cs : new CharSequence[]{n.getText(), n.getContentDescription()}) {
+            if (cs == null) continue;
+            String t = cs.toString().trim().toLowerCase(Locale.ROOT);
+            if (t.equals(label) || t.startsWith(label + ",") || t.startsWith(label + " (") || t.startsWith(label + ".")) return true;
+        }
+        return false;
+    }
+
+    /** The on-screen launcher icon for [label], as screen bounds, or null. */
+    private Rect findIcon(String label) {
+        DisplayMetrics m = new DisplayMetrics();
+        ((WindowManager) getSystemService(WINDOW_SERVICE)).getDefaultDisplay().getRealMetrics(m);
+        Rect screen = new Rect(0, dp(28), m.widthPixels, m.heightPixels - dp(8));
+        try {
+            for (AccessibilityWindowInfo win : getWindows()) {
+                AccessibilityNodeInfo root = win.getRoot();
+                if (root == null || getPackageName().contentEquals(root.getPackageName() == null ? "" : root.getPackageName())) continue;
+                java.util.ArrayDeque<AccessibilityNodeInfo> q = new java.util.ArrayDeque<>();
+                q.add(root);
+                int seen = 0;
+                while (!q.isEmpty() && seen++ < 3000) {
+                    AccessibilityNodeInfo n = q.poll();
+                    if (n == null) continue;
+                    if (n.isVisibleToUser() && namesApp(n, label)) {
+                        Rect r = new Rect();
+                        n.getBoundsInScreen(r);
+                        if (!r.isEmpty() && screen.contains(r.centerX(), r.centerY())) return r;
+                    }
+                    for (int k = 0; k < n.getChildCount(); k++) q.add(n.getChild(k));
+                }
+            }
+        } catch (Exception ignored) { }
+        return null;
+    }
+
+    /** A tap at screen pixels with the gliding cursor. */
+    private void tapPx(int sx, int sy, Callback cb) {
+        cursorTo(sx, sy, () -> {
+            cursorPress(sx, sy);
+            Path p = new Path();
+            p.moveTo(sx, sy);
+            gesture(new GestureDescription.StrokeDescription(p, 0, 45), cb);
+        });
+    }
+
+    /**
+     * Opens an app the way a person would, so it can be followed on screen: Home, then the cursor
+     * glides to the app's icon and taps it. When the icon is not on the home screen it looks in
+     * the app drawer (swipe up). If the icon cannot be found or the tap did not open the app, the
+     * app is launched directly. The result says which happened.
+     */
+    void openAppVisibly(String want, Callback cb) {
+        if (offMain(() -> openAppVisibly(want, cb))) return;
+        ResolveInfo app = findApp(want);
+        if (app == null) { cb.done("{\"ok\":false,\"error\":\"No installed app matches " + JSONObject.quote(want).replace("\"", "") + "\"}"); return; }
+        String pkg = app.activityInfo.packageName;
+        String label = app.loadLabel(getPackageManager()).toString().trim().toLowerCase(Locale.ROOT);
+        if (pkg.equals(foregroundPackage)) { cb.done(result(true, pkg, "already open")); return; }
+        performGlobalAction(GLOBAL_ACTION_HOME);
+        main.postDelayed(() -> tryIcon(pkg, label, cb, false), 700);
+    }
+
+    private void tryIcon(String pkg, String label, Callback cb, boolean inDrawer) {
+        Rect icon = findIcon(label);
+        if (icon != null) {
+            tapPx(icon.centerX(), icon.centerY(), r -> main.postDelayed(() -> {
+                if (pkg.equals(foregroundPackage)) cb.done(result(true, pkg, inDrawer ? "tapped its icon in the app drawer" : "tapped its icon on the home screen"));
+                else launchDirect(pkg, cb, "tapped its icon, then launched it because it did not open");
+            }, 1200));
+            return;
+        }
+        if (inDrawer) { launchDirect(pkg, cb, "icon not found on the home screen or the first page of the app drawer, so launched directly"); return; }
+        // Not on this home page: open the app drawer with a swipe up, following it with the cursor.
+        DisplayMetrics m = new DisplayMetrics();
+        ((WindowManager) getSystemService(WINDOW_SERVICE)).getDefaultDisplay().getRealMetrics(m);
+        int x = m.widthPixels / 2, y1 = (int) (m.heightPixels * .82f), y2 = (int) (m.heightPixels * .3f);
+        cursorTo(x, y1, () -> {
+            Path p = new Path();
+            p.moveTo(x, y1);
+            p.lineTo(x, y2);
+            cursorDrag(x, y2, 260);
+            gesture(new GestureDescription.StrokeDescription(p, 0, 260), r -> main.postDelayed(() -> tryIcon(pkg, label, cb, true), 900));
+        });
+    }
+
+    private void launchDirect(String pkg, Callback cb, String how) {
+        try {
+            Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
+            if (launch == null) { cb.done("{\"ok\":false,\"error\":\"The app has no launch screen\"}"); return; }
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(launch);
+            cb.done(result(true, pkg, how));
+        } catch (Exception e) { cb.done(err(e)); }
+    }
+
+    private static String result(boolean ok, String pkg, String how) {
+        try { return new JSONObject().put("ok", ok).put("opened", pkg).put("how", how).toString(); }
+        catch (Exception e) { return "{\"ok\":" + ok + "}"; }
+    }
+
     String openApp(String want) {
         try {
             PackageManager pm = getPackageManager();
@@ -526,6 +688,8 @@ public class PhoneControlService extends AccessibilityService {
 
     void showBar(String text) {
         main.post(() -> {
+            // Live Assist has its own pill: never show two.
+            if (io.chatfusion.flutter.live.LiveSession.getActive()) { io.chatfusion.flutter.live.LiveSession.status(text); return; }
             boolean fresh = bar == null;
             if (fresh) buildBar();
             setBarText(text);
@@ -615,7 +779,9 @@ public class PhoneControlService extends AccessibilityService {
     /** The live text (reasoning, the reply as it is written): the pill grows to show it, then settles. */
     void barLive(String text) {
         main.post(() -> {
-            if (bar == null || text == null || text.trim().isEmpty()) return;
+            if (text == null || text.trim().isEmpty()) return;
+            if (io.chatfusion.flutter.live.LiveSession.getActive()) { io.chatfusion.flutter.live.LiveSession.caption(text.trim()); return; }
+            if (bar == null) return;
             live(text.trim());
         });
     }

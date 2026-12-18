@@ -222,3 +222,13 @@ Codex reads this file and CI.json at the start of repository work. The scheduled
 - The user's "stops after ~10 min, session finished" report was not reproduced (no device or account here). The likely cause is the AI calling session_finish early, which this change targets. Not confirmed on a real run.
 - File viewer text size `Settings.fileFont` (default 17, 12 to 30).
 - Tests: Dart 46 pass, Kotlin/JVM tests pass, 29 goldens (new 10d-space-text, 19-colours).
+
+## Chat Fusion 4.7.0 Flutter (verified facts)
+
+- Version 4.7.0+109; release arm64 APK builds and passes apksigner verify (test keystore). Dart 48 tests and Kotlin/JVM 31 tests pass; 32 goldens.
+- Reply reader (`assets/bridge/chatgpt-page.js`): `skipEl` drops sr-only/"ChatGPT said" headings and buttons; `holdsBlock` treats wrappers of code blocks and tables as blocks; `codeLang` looks up to 3 ancestors for a label; `tidyReply` merges a lone label line into the fence. Checked in headless Chromium against hand-made DOMs, not against live chatgpt.com. `Engine.stripTools` also removes such leftovers.
+- Cursor: `TapCursor.travelMs` / `LivePointer.travelMs` (0 when already there, else 280–750 ms by distance). `LiveGesture` delays the click until the glide ends; held strokes (phase down/move/up) are not delayed. While Live runs, `PhoneControlService` gestures use `LiveSession.glide/press/follow`, and the phone pill defers to the Live pill.
+- `phone_open_app` → `PhoneControlService.openAppVisibly`: HOME, find icon by text/description in non-own windows, `tapPx`, verify the foreground package after 1.2 s; otherwise swipe up to the app drawer and retry once; otherwise launch the intent. `phoneOpenAppDirect` keeps the old behaviour. `phone_tap {text}` → `clickTextVisibly`.
+- Live pill: `live/LiveControls.kt` rewritten (caption(), expanding detail). `LiveSession.say` and final heard text also show as captions.
+- Live rules: `Settings.liveRules` (defaults `defaultLiveRules`), appended to `liveText`.
+- Not verified on a device: icon finding on real launchers (labels and descriptions vary by launcher; the drawer gesture is assumed to be a swipe up), glide timings, pill layout on narrow screens.

@@ -39,7 +39,7 @@ extension PhoneTools on Engine {
         out.addAll([
           'phone_tap {x, y} or {text} — tap a point (view coordinates, 720 px wide like the screenshot) or the element showing that text',
           'phone_long_press {x, y}', 'phone_swipe {x1, y1, x2, y2, ms?} — swipe/scroll', 'phone_type {text, append?: false, enter?: false} — type into the focused field',
-          'phone_key {key: back|home|recents|notifications|quick_settings|enter}', 'phone_open_app {name} — open an app by name or package; "Chat Fusion" returns to this app',
+          'phone_key {key: back|home|recents|notifications|quick_settings|enter}', 'phone_open_app {name, direct?: false} — open an app by name or package the way a person would: Home, then your cursor glides to its icon and taps it (the app drawer if needed). direct: true launches it instantly without the icon. "Chat Fusion" returns to this app',
           'phone_wait {ms} — wait up to 10000 ms for the screen to settle', 'phone_double_tap {x, y}',
           'phone_drag {x1, y1, x2, y2, hold_ms?: 600, ms?: 500} — press, hold, then move (drag and drop, sliders)',
           'phone_sequence {steps: [{tool:"phone_tap",...}, ...], delay_ms?: 300} — up to 20 phone actions in a row, stopping at the first failure',
@@ -157,7 +157,9 @@ extension PhoneTools on Engine {
       case 'phone_key':
         return n('phoneKey', ['${a['key'] ?? ''}']);
       case 'phone_open_app':
-        return n('phoneOpenApp', ['${a['name'] ?? a['package'] ?? ''}']);
+        final r = await n(a['direct'] == true ? 'phoneOpenAppDirect' : 'phoneOpenApp', ['${a['name'] ?? a['package'] ?? ''}']);
+        if (r['how'] != null) card.meta = '${r['how']}';
+        return r;
       case 'phone_double_tap':
         return n('phoneDoubleTap', [_n(a['x']), _n(a['y'])]);
       case 'phone_drag':

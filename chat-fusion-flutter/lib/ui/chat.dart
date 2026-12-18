@@ -377,10 +377,16 @@ class _Timeline extends StatelessWidget {
             : StepGroup(key: key, chat: chat, items: run, live: live)));
         continue;
       }
+      // The name is shown at the start of each of ChatGPT's turns (after your message).
+      var head = it.kind == 'assistant';
+      for (var k = i - 1; head && k >= 0; k--) {
+        if (items[k].kind == 'user' || items[k].kind == 'steer') break;
+        if (items[k].kind == 'assistant') head = false;
+      }
       out.add((ValueKey('i${it.at.microsecondsSinceEpoch}:$i'), () => switch (it.kind) {
             'user' => _UserBubble(item: it),
             'steer' => _UserBubble(item: it, steer: true),
-            'assistant' => _Reply(chat: chat, item: it),
+            'assistant' => _Reply(chat: chat, item: it, head: head),
             'changes' => ChangesCard(chat: chat, item: it),
             _ => _Note(item: it),
           }));
@@ -426,10 +432,11 @@ class _UserBubble extends StatelessWidget {
     return Align(
       alignment: Alignment.centerRight,
       child: Container(
-        margin: const EdgeInsets.only(left: 48, top: 8, bottom: 8),
-        padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
+        margin: const EdgeInsets.only(left: 48, top: 10, bottom: 6),
+        padding: const EdgeInsets.fromLTRB(18, 13, 18, 13),
         decoration: BoxDecoration(
           color: fill,
+          boxShadow: const [BoxShadow(color: Color(0x1F000000), blurRadius: 12, offset: Offset(0, 2))],
           borderRadius: BorderRadius.only(topLeft: Radius.circular(r), topRight: Radius.circular(r), bottomLeft: Radius.circular(r), bottomRight: Radius.circular(r < 8 ? r : 8)),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -464,24 +471,55 @@ class _UserBubble extends StatelessWidget {
 /// A reply, full width like a document. ```fusion-ui blocks render as real app UI, ```writing
 /// blocks as editable document cards.
 class _Reply extends StatelessWidget {
-  const _Reply({required this.chat, required this.item});
+  const _Reply({required this.chat, required this.item, this.head = false});
   final Chat chat;
   final Item item;
+  final bool head;
   @override
   Widget build(BuildContext context) {
     final text = Engine.stripTools(item.text);
     if (text.isEmpty) return const SizedBox.shrink();
+    final cs = Theme.of(context).colorScheme, t = Theme.of(context).textTheme;
+    final look = Look.current;
+    final r = look.radius ?? 26;
     var writing = 0; // which writing block of this reply (blocks are built in document order)
+    final name = engine.useApi ? (engine.settings.apiModel.isEmpty ? 'AI' : engine.settings.apiModel) : 'ChatGPT';
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: RichReply(
-        text: text,
-        special: (lang, body, closed) => switch (lang) {
-          'fusion-ui' => GenUi(source: body, chat: chat, closed: closed || !item.streaming),
-          'writing' => WritingCard(chat: chat, item: item, source: body, closed: closed || !item.streaming, index: writing++),
-          _ => null,
-        },
-      ),
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (head)
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 8),
+            child: Row(children: [
+              Container(
+                width: 26, height: 26,
+                decoration: ShapeDecoration(color: cs.primaryContainer, shape: const StarBorder(points: 8, innerRadiusRatio: .78, pointRounding: .6, valleyRounding: .3)),
+                child: Icon(Icons.auto_awesome_rounded, size: 15, color: cs.onPrimaryContainer),
+              ),
+              const SizedBox(width: 8),
+              Text(name, style: t.labelLarge?.copyWith(color: cs.onSurface, fontWeight: FontWeight.w700)),
+            ]),
+          ),
+        // A soft tonal bubble, so replies stay readable on any background the look sets.
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
+          decoration: BoxDecoration(
+            color: look.hasBackground ? cs.surfaceContainerLow.withValues(alpha: .9) : cs.surfaceContainerLow,
+            borderRadius: BorderRadius.only(topLeft: Radius.circular(head ? 8 : r), topRight: Radius.circular(r),
+                bottomLeft: Radius.circular(r), bottomRight: Radius.circular(r)),
+            border: Border.all(color: cs.outlineVariant.withValues(alpha: .35)),
+          ),
+          child: RichReply(
+            text: text,
+            special: (lang, body, closed) => switch (lang) {
+              'fusion-ui' => GenUi(source: body, chat: chat, closed: closed || !item.streaming),
+              'writing' => WritingCard(chat: chat, item: item, source: body, closed: closed || !item.streaming, index: writing++),
+              _ => null,
+            },
+          ),
+        ),
+      ]),
     );
   }
 }

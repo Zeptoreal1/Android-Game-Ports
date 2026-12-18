@@ -582,6 +582,10 @@ class Engine extends ChangeNotifier {
     // "```fusion-to": drop a final line that is only the beginning of a tool fence.
     s = s.replaceAll(RegExp(r'\n\s*(`{1,3}\s*)?(fus|fusi|fusio|fusion|fusion-[a-z]*)\s*$'), '');
     if (RegExp('```').allMatches(s).length.isOdd) s = s.replaceAll(RegExp(r'\n\s*```\s*$'), '');
+    // Page chrome that slipped into the text: "ChatGPT said:" labels, a code block's label left
+    // on its own line, or an empty inline code pair.
+    s = s.replaceAll(RegExp(r'^\s*(#+\s*)?(ChatGPT|You) said:?[^\n]*\n?', caseSensitive: false, multiLine: true), '');
+    s = s.replaceAll(RegExp(r'^[ \t]*(fusion-(tool|result)|``)[ \t]*$', multiLine: true), '');
     return s.replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
   }
 
@@ -756,7 +760,7 @@ class Engine extends ChangeNotifier {
           }
           if (c.mode == 'live' && live.on && live.chatId == c.id && !rt.abort) {
             final say = speakable('${reply['text'] ?? ''}');
-            if (say.isNotEmpty && !live.muted) Native.raw('liveSay', [say]);
+            if (say.isNotEmpty) Native.raw(live.muted ? 'liveCaption' : 'liveSay', [say]);
             Native.raw('liveStatusText', [parseTools('${reply['text'] ?? ''}', (reply['code'] as List?) ?? []).isEmpty ? 'Listening' : 'Working']);
           }
           retries = 0;

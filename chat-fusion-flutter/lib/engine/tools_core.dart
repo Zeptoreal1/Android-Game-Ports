@@ -14,7 +14,7 @@ bool readOnlyCall(Map<String, dynamic> call) {
 }
 
 const _numberKeys = {'x', 'y', 'x1', 'y1', 'x2', 'y2', 'ms', 'timeout', 'limit', 'max_nodes', 'from', 'to', 'hold_ms', 'delay_ms', 'timeout_ms', 'version', 'timeout_s'};
-const _boolKeys = {'screenshot', 'append', 'enter', 'gone', 'dark'};
+const _boolKeys = {'direct', 'screenshot', 'append', 'enter', 'gone', 'dark'};
 const _arrayKeys = {'steps', 'permissions', 'names', 'verified'};
 const _objectKeys = {'args', 'input_schema', 'output_schema', 'colors'};
 
@@ -32,7 +32,7 @@ const toolArgTypes = <String, Map<String, String>>{
   'tool_rollback': {'version': 'number'},
   'app_customize': {'colors': 'object', 'background': 'string', 'bubble': 'string', 'accent': 'string', 'font': 'string', 'reset': 'boolean', 'font_scale': 'number', 'radius': 'number', 'dark': 'boolean'},
   'app_mod': {'html': 'string', 'css': 'string', 'js': 'string'},
-  'app_highlight': {'seconds': 'number', 'target': 'string', 'text': 'string'},
+  'app_highlight': {'seconds': 'number', 'target': 'string', 'text': 'string', 'find': 'string', 'tab': 'string'},
   'app_navigate': {'to': 'string'},
   'app_setting': {'value': 'any', 'name': 'string'},
 };

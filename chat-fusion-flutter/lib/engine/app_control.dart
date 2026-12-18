@@ -9,6 +9,7 @@ const appTargets = <String, int>{
   'chats.search': 1, 'chats.new': 1,
   'settings.account': 5, 'settings.provider': 5, 'settings.live': 5, 'settings.tasks': 5,
   'settings.permissions': 5, 'settings.appearance': 5, 'settings.customize': 5, 'settings.about': 5,
+  'settings.dark': 5, 'settings.wallpaper': 5, 'settings.accent': 5, 'settings.live_rules': 5,
 };
 
 const appTabs = {'chat': 0, 'chats': 1, 'space': 2, 'phone': 3, 'tools': 4, 'settings': 5};
@@ -19,8 +20,13 @@ const _appSettingsAsk = {'read', 'write', 'exec', 'phoneSee', 'phoneAct', 'files
 
 /// A request for the UI to ring a target. [done] completes with whether it was shown.
 class HighlightRequest {
-  HighlightRequest(this.target, this.text, this.seconds);
+  HighlightRequest(this.target, this.text, this.seconds, {this.find = '', this.tab});
   final String target;
+  /// Words shown on the control to ring (when there is no named target): the smallest visible
+  /// text that contains them, and the button, tile or card around it.
+  final String find;
+  /// The tab to open before looking for [find].
+  final int? tab;
   final String text;
   final int seconds;
   final done = Completer<bool>();
@@ -57,7 +63,7 @@ extension AppControl on Engine {
         if (settings.appControl) ...[
           'app_customize {background?, colors?, font_scale?, font?, radius?, bubble?, accent?, dark?, reset?} — restyle Chat Fusion itself. colors: {name: "#rrggbb" or "none"} paints any part directly (text on it gets a readable colour automatically): buttons (send, filled buttons, switches, selected tab), button_text, tonal_buttons, chips (selected chips and the tab indicator), chip_text, highlights, screens, nav (the bottom tab bar), composer, replies, cards (and sheets), text, muted_text, borders, error, pill and pill_accent (the floating pill shown over other apps). background: "none", "#rrggbb", "#a,#b[,#c]" (a gradient, top to bottom), an image path in the project, or "mod:<id>" for an HTML mod; font_scale 0.8–1.6; font: inter|serif|mono|rounded; radius 4–40 (message bubbles); bubble: "#rrggbb" (your messages); reset: true puts everything back',
           'app_mod {action: add|update|remove|list, id?, title?, place?: panel|background|chats, html?, css?, js?} — add HTML/CSS/JavaScript to the app. It runs in a sandboxed web view with no access to the app, files or the phone. panel = a card in Settings → Customise (tap to open full screen), chats = a card on top of the Chats tab, background = behind the whole app',
-          'app_highlight {target, text?, seconds?: 6} — ring a part of the app with a short label so the user sees where to tap. Targets: ${appTargets.keys.join(', ')}',
+          'app_highlight {target?, find?, tab?, text?, seconds?: 6} — ring ONE specific control with a short label so the user sees exactly where it is. Ring the most specific thing asked about, never a whole section when a control was asked for. Use a named target (${appTargets.keys.join(', ')}; settings.accent = the accent colour swatches) or find: words shown on the control, e.g. {"find": "Reset appearance", "tab": "settings"} (any button, switch, tile or chip on that tab)',
           'app_navigate {to: ${appTabs.keys.join('|')}} — switch the app to a tab',
           'app_setting {name, value} — change a setting. Free: ${_appSettingsFree.join(', ')}. Asks the user first: ${_appSettingsAsk.join(', ')}',
         ],
@@ -76,16 +82,31 @@ extension AppControl on Engine {
         navRequest.value = (to, DateTime.now().microsecondsSinceEpoch);
         return {'ok': true, 'tab': a['to']};
       case 'app_highlight':
-        final target = '${a['target'] ?? ''}';
-        if (!appTargets.containsKey(target)) return {'ok': false, 'error': 'Unknown target "$target". Known: ${appTargets.keys.join(', ')}'};
+        var target = '${a['target'] ?? ''}';
+        final find = '${a['find'] ?? ''}'.trim();
+        var text = '${a['text'] ?? ''}';
+        final tabName = '${a['tab'] ?? ''}'.toLowerCase();
+        if (target.isEmpty && find.isEmpty) return {'ok': false, 'error': 'Give target or find'};
+        if (target.isNotEmpty && !appTargets.containsKey(target)) {
+          return {'ok': false, 'error': 'Unknown target "$target". Known: ${appTargets.keys.join(', ')}. Or use find with the words on the control.'};
+        }
+        if (find.isNotEmpty && tabName.isNotEmpty && !appTabs.containsKey(tabName)) {
+          return {'ok': false, 'error': 'tab must be one of ${appTabs.keys.join(', ')}'};
+        }
+        // The swatches only show while wallpaper colours are off: point at that switch instead.
+        if (target == 'settings.accent' && settings.dynamicColor) {
+          target = 'settings.wallpaper';
+          text = 'Turn this off to pick an accent colour';
+        }
         final secs = ((num.tryParse('${a['seconds'] ?? 6}') ?? 6).toInt()).clamp(2, 30);
-        final req = HighlightRequest(target, '${a['text'] ?? ''}', secs);
+        final req = HighlightRequest(target, text, secs, find: target.isEmpty ? find : '', tab: appTabs[tabName]);
         highlight.value = req;
         final shown = await req.done.future.timeout(const Duration(seconds: 4), onTimeout: () => false);
-        card.meta = target;
+        card.meta = target.isNotEmpty ? target : '"$find"';
         return shown
-            ? {'ok': true, 'target': target, 'seconds': secs}
-            : {'ok': false, 'error': 'The app could not show "$target" right now (it may be off screen or hidden).'};
+            ? {'ok': true, 'target': card.meta, 'seconds': secs}
+            : {'ok': false, 'error': target.isNotEmpty ? 'The app could not show "$target" right now (it may be off screen or hidden).'
+                : 'Nothing visible shows "$find"${tabName.isEmpty ? ' on this tab' : ' on the $tabName tab'}. Check the words, or name the tab.'};
       case 'app_setting':
         return _setting(c, card, a);
     }

@@ -69,7 +69,7 @@ StepInfo stepInfo(Item it) {
           if (a['colors'] is Map) 'colours: ${(a['colors'] as Map).keys.join(', ')}'].join(' · ')),
     'app_mod' => StepInfo(Icons.html_rounded, switch ('${a['action']}') { 'add' => 'Added a mod', 'update' => 'Updated a mod', 'remove' => 'Removed a mod', _ => 'Listed mods' },
         '${a['title'] ?? a['id'] ?? ''}'),
-    'app_highlight' => StepInfo(Icons.highlight_alt_rounded, running ? 'Pointing something out' : 'Pointed at ${a['target'] ?? ''}', '${a['text'] ?? ''}'),
+    'app_highlight' => StepInfo(Icons.highlight_alt_rounded, running ? 'Pointing something out' : 'Pointed at ${a['target'] ?? '"${a['find'] ?? ''}"'}', '${a['text'] ?? ''}'),
     'app_navigate' => StepInfo(Icons.open_in_new_rounded, 'Opened ${a['to'] ?? ''}', ''),
     'app_setting' => StepInfo(Icons.tune_rounded, 'Changed a setting', '${a['name'] ?? ''} → ${a['value'] ?? ''}', mono: true),
     _ when t.startsWith('phone_') => StepInfo(_phoneIcon(t), engine.describePhone({...a, 'tool': t}), it.meta ?? ''),
@@ -948,7 +948,9 @@ class _ThinkingViewState extends State<ThinkingView> with SingleTickerProviderSt
               ),
               child: AnimatedSwitcher(
                 duration: const Duration(milliseconds: 260),
-                transitionBuilder: (w, a) => FadeTransition(opacity: a, child: SizeTransition(sizeFactor: a, axis: Axis.horizontal, axisAlignment: -1, child: w)),
+                layoutBuilder: (cur, prev) => Stack(alignment: Alignment.centerLeft, children: [...prev, ?cur]),
+                transitionBuilder: (w, a) => FadeTransition(opacity: a, child: SlideTransition(
+                    position: Tween(begin: const Offset(0, .35), end: Offset.zero).animate(a), child: w)),
                 child: Text(activity ?? what, key: ValueKey(activity ?? what), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSmall),
               ),
             )),

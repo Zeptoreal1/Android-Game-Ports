@@ -196,6 +196,7 @@ public class NativeBridge {
     @JavascriptInterface public void liveClear() { io.chatfusion.flutter.live.LiveSession.clear(); }
     @JavascriptInterface public void liveStatusText(String text) { io.chatfusion.flutter.live.LiveSession.status(text); }
     @JavascriptInterface public void liveSay(String text) { io.chatfusion.flutter.live.LiveSession.say(text); }
+    @JavascriptInterface public void liveCaption(String text) { io.chatfusion.flutter.live.LiveSession.caption(text); }
     @JavascriptInterface public void liveStopSpeaking() { io.chatfusion.flutter.live.LiveSession.stopSpeaking(); }
     @JavascriptInterface public void liveConfirm(String question, int seconds, String cb) { io.chatfusion.flutter.live.LiveSession.confirm(question, seconds, liveReply(cb)); }
     @JavascriptInterface public String liveStats() { return io.chatfusion.flutter.live.LiveSession.stats(); }
@@ -216,7 +217,7 @@ public class NativeBridge {
     @JavascriptInterface public void phoneScreenshotLegacy(String cb) { phoneAsync(cb, (p, d) -> p.screenshot(d, true, 0)); }
     @JavascriptInterface public void phoneTap(double x, double y, int ms, String cb) { phoneAsync(cb, (p, d) -> p.tap(x, y, ms, d)); }
     @JavascriptInterface public void phoneSwipe(double x1, double y1, double x2, double y2, int ms, String cb) { phoneAsync(cb, (p, d) -> p.swipe(x1, y1, x2, y2, ms, d)); }
-    @JavascriptInterface public void phoneClickText(String text, String cb) { phoneAsync(cb, (p, d) -> d.done(p.clickText(text))); }
+    @JavascriptInterface public void phoneClickText(String text, String cb) { phoneAsync(cb, (p, d) -> p.clickTextVisibly(text, d)); }
     @JavascriptInterface public void phoneType(String text, boolean append, boolean enter, String cb) { phoneAsync(cb, (p, d) -> d.done(p.type(text, append, enter))); }
     @JavascriptInterface public void phoneKey(String key, String cb) { phoneAsync(cb, (p, d) -> d.done(p.key(key))); }
     @JavascriptInterface public void phoneListApps(String cb) { phoneAsync(cb, (p, d) -> d.done(p.listApps())); }
@@ -226,8 +227,10 @@ public class NativeBridge {
             act.reply(cb, "{\"ok\":true,\"opened\":\"Chat Fusion\"}");
             return;
         }
-        phoneAsync(cb, (p, d) -> d.done(p.openApp(name)));
+        phoneAsync(cb, (p, d) -> p.openAppVisibly(name, d));
     }
+    /** Launches an app at once, without going through its icon. */
+    @JavascriptInterface public void phoneOpenAppDirect(String name, String cb) { phoneAsync(cb, (p, d) -> d.done(p.openApp(name))); }
     @JavascriptInterface public void phoneDoubleTap(double x, double y, String cb) { phoneAsync(cb, (p, d) -> p.doubleTap(x, y, d)); }
     @JavascriptInterface public void phoneDrag(double x1, double y1, double x2, double y2, int hold, int move, String cb) { phoneAsync(cb, (p, d) -> p.drag(x1, y1, x2, y2, hold, move, d)); }
     @JavascriptInterface public void phoneFind(String query, int limit, String cb) { phoneAsync(cb, (p, d) -> d.done(p.findElements(query, limit))); }

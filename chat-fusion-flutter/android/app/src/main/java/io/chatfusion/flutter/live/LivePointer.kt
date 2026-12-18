@@ -174,7 +174,16 @@ internal class LivePointer(context: Context) : FrameLayout(context) {
         greetingPending = !bubble.show(context.getString(text), persistent = connecting)
     }
 
-    fun point(x: Float, y: Float, press: Boolean = false, travelMs: Long = 100) {
+    /** How long a glide from where the cursor is now to (x, y) takes: 0.28 to 0.75 s, so it is
+     *  easy to follow. A hidden cursor appears at the middle of the screen and travels from there. */
+    fun travelMs(x: Float, y: Float): Long {
+        val from = destination ?: PointF(width / 2f, height * .55f)
+        val dist = Math.hypot((x - from.x).toDouble(), (y - from.y).toDouble())
+        if (destination != null && cursor.alpha > 0f && dist < 4 * d) return 0 // already there
+        return (dist / d * 1.4).toLong().coerceIn(280, 750)
+    }
+
+        fun point(x: Float, y: Float, press: Boolean = false, travelMs: Long = 100) {
         if (!available) return
         dismissGreeting()
         move(x, y, press, travelMs)
@@ -197,11 +206,17 @@ internal class LivePointer(context: Context) : FrameLayout(context) {
             cursor.animate().cancel()
             cursor.scaleX = sx
             cursor.scaleY = sy
-            if (cursor.alpha == 0f) {
+            if (cursor.alpha == 0f && travelMs <= 0) {
                 cursor.translationX = left
                 cursor.translationY = top
                 cursor.alpha = 1f
             } else {
+                if (cursor.alpha == 0f) {
+                    // Appear at the middle of the screen and glide to the point.
+                    cursor.translationX = width / 2f - cursor.pivotX
+                    cursor.translationY = height * .55f - cursor.pivotY
+                    cursor.alpha = 1f
+                }
                 cursor.animate().translationX(left).translationY(top)
                     .setDuration(travelMs).setInterpolator(glide).start()
             }

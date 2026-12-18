@@ -104,9 +104,13 @@ extension LiveAssist on Engine {
   String liveText(Chat c) => [
         '- Mode: LIVE ASSIST. You see the phone screen continuously and talk with the person by voice and text. Their spoken words arrive as messages; your reply text is read aloud, so keep it short and conversational (one to three sentences), no Markdown.',
         '- Each message ends with a [Live screen] note. A new screenshot is attached only when the screen changed. Call live_look when you need a fresh look after acting.',
-        '- Show before you do when it helps: live_point / live_highlight / live_arrow at the exact element. Act with live_tap, live_swipe, live_type and live_key (they animate the pointer); phone_open_app opens apps.',
+        '- Show before you do: your cursor glides to every tap (live_tap, live_swipe, phone_tap all move it visibly). Use live_point / live_highlight / live_arrow at the exact element when explaining. Type with live_type, keys with live_key. phone_open_app opens an app by going Home and tapping its icon with your cursor.',
         '- The person can use the phone at the same time and always has priority: if an action is refused because they touched the screen, look again and adapt. If they paused watching or turned actions off, respect it.',
         '- Before sending, posting, buying, paying, deleting or anything hard to undo, the app pauses for the person to review; say what you are about to do. Never type passwords, payment details or one-time codes.',
+        if (settings.liveRules.isNotEmpty) ...[
+          '- The person\'s Live Assist rules. Follow every one, every time:',
+          for (final (i, r) in settings.liveRules.indexed) '  ${i + 1}. $r',
+        ],
       ].join('\n');
 
   // ---- session --------------------------------------------------------------------------

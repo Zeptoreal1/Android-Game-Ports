@@ -235,6 +235,70 @@ class _HighlightTargetState extends State<HighlightTarget> {
   Widget build(BuildContext context) => KeyedSubtree(key: _key, child: widget.child);
 }
 
+/// The control showing [query] on screen now: the visible text (or tooltip) that matches best,
+/// exact words first, then the shortest text containing them, and around it the nearest button,
+/// switch, tile, chip or card. Hidden tabs (IndexedStack) and offstage widgets are skipped.
+BuildContext? findControl(String query) {
+  final q = query.trim().toLowerCase();
+  if (q.isEmpty) return null;
+  final root = WidgetsBinding.instance.rootElement;
+  if (root == null) return null;
+  Element? best;
+  var bestScore = 1 << 30;
+  void consider(Element e, String text) {
+    final t = text.trim().toLowerCase();
+    if (t.isEmpty || !t.contains(q)) return;
+    final ro = e.renderObject;
+    if (ro is! RenderBox || !ro.attached || !ro.hasSize || ro.size.isEmpty) return;
+    final score = t == q ? 0 : 1 + t.length - q.length;
+    if (score < bestScore) { bestScore = score; best = e; }
+  }
+  void visit(Element e) {
+    final w = e.widget;
+    if (w is Offstage && w.offstage) return;
+    if (w is Visibility && !w.visible) return;
+    if (w is HighlightLayer) return;
+    if (w is Text) consider(e, w.data ?? w.textSpan?.toPlainText() ?? '');
+    if (w is RichText) consider(e, w.text.toPlainText());
+    if (w is Tooltip) consider(e, w.message ?? '');
+    if (w is IndexedStack) {
+      final kids = <Element>[];
+      e.visitChildElements(kids.add);
+      // IndexedStack has one child (its internal stack); the shown page is the index-th below it.
+      void shownOnly(Element x) {
+        final inner = <Element>[];
+        x.visitChildElements(inner.add);
+        if (inner.length > 1) {
+          final i = (w.index ?? 0).clamp(0, inner.length - 1);
+          visit(inner[i]);
+        } else {
+          for (final c in inner) { shownOnly(c); }
+        }
+      }
+      for (final k in kids) { shownOnly(k); }
+      return;
+    }
+    e.visitChildElements(visit);
+  }
+  visit(root);
+  final hit = best;
+  if (hit == null) return null;
+  Element target = hit;
+  var depth = 0;
+  hit.visitAncestorElements((a) {
+    final w = a.widget;
+    if (w is ListTile || w is SwitchListTile || w is CheckboxListTile || w is RadioListTile || w is ButtonStyleButton ||
+        w is IconButton || w is ChoiceChip || w is FilterChip || w is ActionChip || w is InputChip || w is Chip ||
+        w is FloatingActionButton || w is Card || w is InkWell || w is SegmentedButton) {
+      final ro = a.renderObject;
+      if (ro is RenderBox && ro.hasSize && ro.size.height < 220) target = a;
+      return false;
+    }
+    return ++depth < 40;
+  });
+  return target;
+}
+
 /// Draws the ring and label for engine.highlight, over the whole app. It switches to the
 /// target's tab, scrolls it into view, and reports back whether it was found.
 class HighlightLayer extends StatefulWidget {
@@ -269,11 +333,11 @@ class _HighlightLayerState extends State<HighlightLayer> with SingleTickerProvid
     if (req == null) return;
     // A tab button is always visible in the pill: ring it where it is. Anything else lives on
     // a tab, which opens first.
-    final tabIndex = appTargets[req.target];
+    final tabIndex = req.find.isNotEmpty ? req.tab : appTargets[req.target];
     if (tabIndex != null && !req.target.startsWith('tab.')) widget.onTab(tabIndex);
     // Let the tab switch paint, then find the target and bring it into view.
     await Future<void>.delayed(const Duration(milliseconds: 350));
-    final ctx = _targets[req.target]?.currentContext;
+    final ctx = req.find.isNotEmpty ? findControl(req.find) : _targets[req.target]?.currentContext;
     if (ctx == null || !ctx.mounted) {
       if (!req.done.isCompleted) req.done.complete(false);
       return;

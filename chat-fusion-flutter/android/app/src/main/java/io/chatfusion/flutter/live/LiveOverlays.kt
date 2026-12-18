@@ -65,6 +65,7 @@ internal class LiveOverlays(private val ax: AccessibilityService, announcementMs
     }
 
     fun point(x: Float, y: Float, press: Boolean, travelMs: Long = 100) = pointer.point(x, y, press, travelMs)
+    fun travelMs(x: Float, y: Float) = pointer.travelMs(x, y)
 
     fun clear() {
         ink.clear()

@@ -82,6 +82,7 @@ class SettingsScreen extends StatelessWidget {
                     value: s.liveVoice, onChanged: (v) => engine.update((x) => x.liveVoice = v)),
                 slider('End a session automatically after', s.liveMinutes == 0 ? 'Never' : '${s.liveMinutes} min', s.liveMinutes.toDouble(), 0, 120, 24,
                     (v) => engine.update((x) => x.liveMinutes = v.round())),
+                HighlightTarget(id: 'settings.live_rules', child: const _LiveRules()),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
                   child: Text(
@@ -139,20 +140,20 @@ class SettingsScreen extends StatelessWidget {
                 SwitchListTile(title: const Text('Session finish'), subtitle: const Text('ChatGPT says when a task is done (needed for Persistent)'), value: s.finish, onChanged: (v) => engine.update((x) => x.finish = v)),
               ])),
               HighlightTarget(id: 'settings.appearance', child: Group(title: 'Appearance', icon: Icons.palette_outlined, children: [
-                SwitchListTile(title: const Text('Dark theme'), value: s.dark, onChanged: (v) => engine.update((x) => x.dark = v)),
-                SwitchListTile(title: const Text('Wallpaper colours'), subtitle: const Text("Material You: match your phone's colours"),
-                    value: s.dynamicColor, onChanged: (v) => engine.update((x) => x.dynamicColor = v)),
+                HighlightTarget(id: 'settings.dark', child: SwitchListTile(title: const Text('Dark theme'), value: s.dark, onChanged: (v) => engine.update((x) => x.dark = v))),
+                HighlightTarget(id: 'settings.wallpaper', child: SwitchListTile(title: const Text('Wallpaper colours'), subtitle: const Text("Material You: match your phone's colours"),
+                    value: s.dynamicColor, onChanged: (v) => engine.update((x) => x.dynamicColor = v))),
                 AnimatedSize(
                   duration: const Duration(milliseconds: 380),
                   curve: springDefault,
                   child: s.dynamicColor
                       ? const SizedBox(width: double.infinity)
-                      : Padding(
+                      : HighlightTarget(id: 'settings.accent', child: Padding(
                           padding: const EdgeInsets.all(16),
                           child: Wrap(spacing: 10, runSpacing: 10, children: [
                             for (final c in seeds) _Swatch(color: Color(c), selected: s.seed == c, onTap: () => engine.update((x) => x.seed = c)),
                           ]),
-                        ),
+                        )),
                 ),
               ])),
               HighlightTarget(id: 'settings.customize', child: Group(title: 'Customise', icon: Icons.format_paint_outlined, children: [
@@ -236,6 +237,76 @@ String _lookSummary(Map<String, dynamic> look) {
   if (look['colors'] is Map && (look['colors'] as Map).isNotEmpty) parts.add('${(look['colors'] as Map).length} custom colours');
   if (look['bubble'] != null) parts.add('bubble #${(look['bubble'] as int).toRadixString(16).padLeft(8, '0').substring(2)}');
   return parts.join(' · ');
+}
+
+/// The rules the AI follows in Live Assist: edit, remove, add, or go back to the defaults.
+class _LiveRules extends StatelessWidget {
+  const _LiveRules();
+
+  Future<String?> _edit(BuildContext context, String start) {
+    final c = TextEditingController(text: start);
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(start.isEmpty ? 'New rule' : 'Edit rule'),
+        content: TextField(controller: c, autofocus: true, minLines: 2, maxLines: 5, textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(hintText: 'e.g. Always tell me which app you are opening')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('Save')),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme, t = Theme.of(context).textTheme;
+    final rules = engine.settings.liveRules;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: Text('Live rules', style: t.titleMedium)),
+          TextButton(
+            onPressed: () => engine.update((x) => x.liveRules = List.of(defaultLiveRules)),
+            child: const Text('Defaults'),
+          ),
+        ]),
+        Text('The AI follows these every time in Live Assist. Tap a rule to change it.', style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+        const SizedBox(height: 8),
+        for (final (i, r) in rules.indexed)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: ListTile(
+              tileColor: cs.surfaceContainerHigh,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              dense: true,
+              leading: CircleAvatar(radius: 13, backgroundColor: cs.primaryContainer,
+                  child: Text('${i + 1}', style: t.labelMedium?.copyWith(color: cs.onPrimaryContainer))),
+              title: Text(r, style: t.bodyMedium),
+              onTap: () async {
+                final v = await _edit(context, r);
+                if (v != null && v.isNotEmpty) engine.update((x) => x.liveRules = [...x.liveRules]..[i] = v);
+              },
+              trailing: IconButton(
+                tooltip: 'Remove rule',
+                icon: const Icon(Icons.close_rounded, size: 20),
+                onPressed: () => engine.update((x) => x.liveRules = [...x.liveRules]..removeAt(i)),
+              ),
+            ),
+          ),
+        FilledButton.tonalIcon(
+          onPressed: () async {
+            final v = await _edit(context, '');
+            if (v != null && v.isNotEmpty) engine.update((x) => x.liveRules = [...x.liveRules, v]);
+          },
+          icon: const Icon(Icons.add_rounded),
+          label: const Text('Add a rule'),
+        ),
+      ]),
+    );
+  }
 }
 
 /// Name and version as the installed package reports them, not a hard-coded string.

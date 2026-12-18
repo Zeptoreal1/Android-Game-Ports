@@ -72,6 +72,18 @@ class PlanStep {
 
 /// Execution modes (Chat On Steroids' Normal / Goal / Steer / Workers / Plan, adapted).
 const modes = ['normal', 'live', 'always', 'steer', 'parallel', 'plan'];
+/// The Live Assist rules a new install starts with.
+const defaultLiveRules = [
+  'Before every tap, glide your cursor to the exact thing and say in a few words what it is.',
+  'Open apps the way I would: go Home and tap the app icon with your cursor (phone_open_app does this), so I can watch. Only launch directly if I ask.',
+  'One step at a time: act, then look at the screen again to check it worked before the next step.',
+  'When I ask where something is, point at it or highlight it. Do not tap it unless I ask you to.',
+  'Keep spoken replies to one or two short sentences.',
+  'If I touch the screen or say stop, stop at once and wait for me.',
+  'Ask before sending, posting, buying, paying, deleting or anything hard to undo.',
+  'Never type passwords, one-time codes or payment details.',
+];
+
 const modeLabels = {'normal': 'Normal', 'live': 'Live Assist', 'always': 'Persistent', 'steer': 'Steer', 'parallel': 'Parallel', 'plan': 'Plan'};
 
 class Chat {
@@ -281,6 +293,8 @@ class Settings {
   /// Live Assist: listen and speak, and an optional session limit in minutes (0 = none).
   bool liveVoice = true;
   int liveMinutes = 0;
+  /// Rules the AI follows in Live Assist, editable in Settings → Live Assist.
+  List<String> liveRules = List.of(defaultLiveRules);
   /// App customization by the user or the AI (app_customize): background, font scale,
   /// corner radius, chat bubble colour. Empty = the stock look. See ui/look.dart.
   Map<String, dynamic> look = {};
@@ -298,7 +312,7 @@ class Settings {
         'mcpOn': mcpOn, 'mcpPort': mcpPort, 'mcpAskAll': mcpAskAll, 'tunnelUrl': tunnelUrl, 'persistent': persistent, 'returnToApp': returnToApp,
         'checkinMin': checkinMin, 'speakReplies': speakReplies, 'bubble': bubble, 'defaultMode': defaultMode,
         'alwaysBudget': alwaysBudget, 'retryLimit': retryLimit, 'taskMinutes': taskMinutes, 'githubUser': githubUser, 'customTools': customTools,
-        'provider': provider, 'apiBase': apiBase, 'apiModel': apiModel, 'apiVision': apiVision, 'liveVoice': liveVoice, 'liveMinutes': liveMinutes,
+        'provider': provider, 'apiBase': apiBase, 'apiModel': apiModel, 'apiVision': apiVision, 'liveVoice': liveVoice, 'liveMinutes': liveMinutes, 'liveRules': liveRules,
         'look': look, 'mods': mods, 'appControl': appControl, 'fileFont': fileFont,
       };
   void load(Map<String, dynamic> j) {
@@ -314,6 +328,7 @@ class Settings {
     alwaysBudget = v('alwaysBudget', alwaysBudget); retryLimit = v('retryLimit', retryLimit); taskMinutes = v('taskMinutes', taskMinutes); githubUser = v('githubUser', githubUser);
     provider = v('provider', provider); apiBase = v('apiBase', apiBase); apiModel = v('apiModel', apiModel); apiVision = v('apiVision', apiVision);
     liveVoice = v('liveVoice', liveVoice); liveMinutes = v('liveMinutes', liveMinutes);
+    liveRules = j['liveRules'] is List ? [for (final r in j['liveRules'] as List) if ('$r'.trim().isNotEmpty) '$r'.trim()] : List.of(defaultLiveRules);
     customTools = [for (final t in (j['customTools'] as List? ?? [])) if (t is Map) Map<String, dynamic>.from(t)];
     look = j['look'] is Map ? Map<String, dynamic>.from(j['look']) : {};
     mods = [for (final m in (j['mods'] as List? ?? [])) if (m is Map) Map<String, dynamic>.from(m)];

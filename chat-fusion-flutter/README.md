@@ -1,8 +1,19 @@
-# Chat Fusion 4.6.1 (Flutter, Material 3 Expressive)
+# Chat Fusion 4.7.0 (Flutter, Material 3 Expressive)
 
 A native Flutter rewrite of Chat Fusion. It sits next to the web-view app in `chat-fusion-android/`, which keeps working. It uses its own package name, `io.chatfusion.flutter`, so both can be installed side by side.
 
 ![Chat Fusion 4.2](../docs/flutter/promo-4.2.png)
+
+## 4.7.0
+
+- **Cursor you can follow:** every tap, swipe and text tap glides the cursor to the spot first, taking 0.28 to 0.75 s depending on distance, then presses there. Live Assist and phone control share one cursor.
+- **Opening apps:** phone_open_app goes Home, glides the cursor to the app's icon and taps it. If the icon is not on the home screen it opens the app drawer. It launches the app directly only if the icon is not found, the tap did not open it, or `direct: true` was asked for.
+- **Live pill:** rebuilt in Material 3 Expressive style. Status text is never cut off: the pill opens to show it, along with live captions of what the AI says and what it heard, then settles back. There is one pill: the phone pill stays hidden while Live runs.
+- **Live rules:** Settings → Live Assist → Live rules. They are sent to the AI in every Live turn. You can edit, add or remove them, or go back to the defaults.
+- **Replies:** fixed "ChatGPT said:ChatGPT" and stray "fusion-tool ``" from ChatGPT's newer page layout, both in the page reader and in the app. Replies now have a name label and a tonal bubble that stays readable on custom backgrounds.
+- **Highlights:** app_highlight can find any control by the words on it (`find`, `tab`) and rings that control, not its section. There are new targets for the accent swatches, Dark theme, Wallpaper colours and Live rules.
+
+![Live rules](../docs/flutter/13d-live-rules.png) ![Highlight by text](../docs/flutter/18b-highlight-find.png) ![Accent](../docs/flutter/18c-highlight-accent.png)
 
 ## 4.6.1
 
