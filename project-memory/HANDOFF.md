@@ -255,4 +255,4 @@ Codex reads this file and CI.json at the start of repository work. The scheduled
 
 - `run_code` (`lib/engine/coderun.dart`, `assets/bridge/coderun.html`): Pyodide v0.27.7 from cdn.jsdelivr.net plus JavaScript in a hidden WebViewController; read-only (no approval). The HTML was checked in headless Chromium (JS, numpy import, a Python traceback). Not checked in an Android WebView, where the controller is not attached to a view.
 - Decision: no native python/node binaries (Android 10+ blocks running files from app storage; they would have to ship as jniLibs).
-
+- 4.10.1: `run_code {files, save}` copies files into the Pyodide FS (project files under /project/) and back (the save step asks the user; 60 MB cap). Round trip checked in headless Chromium only.

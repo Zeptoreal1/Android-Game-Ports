@@ -1,8 +1,12 @@
-# Chat Fusion 4.10.0 (Flutter, Material 3 Expressive)
+# Chat Fusion 4.10.1 (Flutter, Material 3 Expressive)
 
 A native Flutter rewrite of Chat Fusion. It sits next to the web-view app in `chat-fusion-android/`, which keeps working. It uses its own package name, `io.chatfusion.flutter`, so both can be installed side by side.
 
 ![Chat Fusion 4.2](../docs/flutter/promo-4.2.png)
+
+## 4.10.1
+
+- **Python on your files:** `run_code {files, save}` copies phone files (`/sdcard/...`) or project files into Python at the same paths, so `open()` reads them. Files the code writes and lists in `save` are copied back after you approve.
 
 ## 4.10.0
 

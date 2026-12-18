@@ -21,12 +21,12 @@ class CodeRunner {
     return c;
   }
 
-  Future<Map<String, dynamic>> run(String language, String code, {Duration timeout = const Duration(seconds: 120)}) async {
+  Future<Map<String, dynamic>> run(String language, String code, {Duration timeout = const Duration(seconds: 120), Map<String, String> files = const {}, List<String> save = const []}) async {
     final lang = language.toLowerCase().startsWith('py') ? 'python' : 'javascript';
     final c = await _page();
     if (!_loaded) return {'ok': false, 'error': 'The code sandbox did not start'};
     final id = 'r${_n++}';
-    await c.runJavaScript('__run(${jsonEncode(id)}, ${jsonEncode(lang)}, ${jsonEncode(code)})');
+    await c.runJavaScript('__run(${jsonEncode(id)}, ${jsonEncode(lang)}, ${jsonEncode(code)}, ${jsonEncode(files)}, ${jsonEncode(save)})');
     final end = DateTime.now().add(timeout);
     while (DateTime.now().isBefore(end)) {
       await Future.delayed(const Duration(milliseconds: 200));
@@ -37,7 +37,7 @@ class CodeRunner {
       if (v is Map && v['done'] == true) {
         String clip(Object? s) { final t = '${s ?? ''}'; return t.length > 20000 ? '${t.substring(0, 20000)}… (cut)' : t; }
         final err = clip(v['stderr']);
-        return {'ok': err.isEmpty, 'language': lang, 'stdout': clip(v['stdout']), if (err.isNotEmpty) 'stderr': err, if (v['result'] != null) 'result': clip(v['result'])};
+        return {'ok': err.isEmpty, 'language': lang, 'stdout': clip(v['stdout']), if (err.isNotEmpty) 'stderr': err, if (v['result'] != null) 'result': clip(v['result']), if (v['files'] is Map) 'files': Map<String, dynamic>.from(v['files'] as Map)};
       }
     }
     // A runaway loop: start a fresh sandbox next time.

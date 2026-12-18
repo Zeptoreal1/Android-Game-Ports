@@ -2,7 +2,8 @@
 var R = {};
 var py = null;
 function out(id, k, s) { R[id][k] += s + '\n'; }
-window.__run = function (id, lang, code) {
+window.__run = function (id, lang, code, files, save) {
+  files = files || {}; save = save || [];
   R[id] = { done: false, stdout: '', stderr: '', result: null };
   var finish = function (v, e) { if (e) out(id, 'stderr', String(e && e.stack || e)); R[id].result = v === undefined ? null : String(v); R[id].done = true; };
   if (lang === 'javascript') {
@@ -14,8 +15,23 @@ window.__run = function (id, lang, code) {
   (py ? Promise.resolve(py) : loadPyodide().then(function (p) { py = p; return p; })).then(function (p) {
     p.setStdout({ batched: function (s) { out(id, 'stdout', s); } });
     p.setStderr({ batched: function (s) { out(id, 'stderr', s); } });
+    // The phone's files at their real paths, so open('/sdcard/x.csv') just works.
+    Object.keys(files).forEach(function (f) {
+      var dir = f.substring(0, f.lastIndexOf('/'));
+      if (dir) p.FS.mkdirTree(dir);
+      var b = atob(files[f]), u = new Uint8Array(b.length);
+      for (var i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
+      p.FS.writeFile(f, u);
+    });
+    save.forEach(function (f) { var d = f.substring(0, f.lastIndexOf('/')); if (d) p.FS.mkdirTree(d); });
     return p.loadPackagesFromImports(code).then(function () { return p.runPythonAsync(code); });
-  }).then(function (v) { finish(v); }, function (e) { finish(null, e); });
+  }).then(function (v) {
+    R[id].files = {};
+    save.forEach(function (f) {
+      try { var u = py.FS.readFile(f), s = ''; for (var i = 0; i < u.length; i += 32768) s += String.fromCharCode.apply(null, u.subarray(i, i + 32768)); R[id].files[f] = btoa(s); } catch (e) {}
+    });
+    finish(v);
+  }, function (e) { finish(null, e); });
   return 'started';
 };
 window.__take = function (id) { var r = R[id]; if (r && r.done) delete R[id]; return JSON.stringify(r || null); };

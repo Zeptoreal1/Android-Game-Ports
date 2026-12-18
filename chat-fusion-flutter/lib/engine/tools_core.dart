@@ -1,7 +1,7 @@
 part of 'engine.dart';
 
 const _readOnlyTools = {
-  'read', 'find', 'update_plan', 'run_code', 'phone_observe', 'phone_find', 'phone_state', 'phone_wait_for', 'phone_list_apps', 'phone_wait',
+  'read', 'find', 'update_plan', 'phone_observe', 'phone_find', 'phone_state', 'phone_wait_for', 'phone_list_apps', 'phone_wait',
   'tool_list', 'tool_inspect', 'tool_logs',
 };
 
@@ -9,6 +9,7 @@ bool readOnlyCall(Map<String, dynamic> call) {
   final t = '${call['tool']}';
   if (_readOnlyTools.contains(t)) return true;
   if (t == 'phone_media') return call['action'] != 'copy';
+  if (t == 'run_code') return true; // sandboxed; saving files back asks separately
   if (t == 'phone_files') return ['list', 'read', 'search', 'info'].contains(call['action']);
   if (t == 'agents') return ['read', 'list'].contains(call['action']);
   return false;
@@ -265,9 +266,41 @@ extension CoreTools on Engine {
           if (lang.isEmpty) lang = f.path.endsWith('.py') ? 'python' : 'javascript';
         }
         if (code.trim().isEmpty) return {'ok': false, 'error': 'Give code or file'};
+        // Phone or project files go into the sandbox at the same path; `save` paths come back.
+        String real(String f) => f.startsWith('/') ? f.replaceFirst(RegExp(r'^/sdcard'), '/storage/emulated/0') : _inProject(c, f);
+        final ins = <String, String>{};
+        var total = 0;
+        for (final f in (a['files'] as List? ?? const [])) {
+          final file = File(real('$f'));
+          if (!await file.exists()) return {'ok': false, 'error': 'No file $f (phone files need All files access on the Phone page)'};
+          final b = await file.readAsBytes();
+          total += b.length;
+          if (total > 60 << 20) return {'ok': false, 'error': 'files are limited to 60 MB in all'};
+          ins['$f'.startsWith('/') ? '$f' : '/project/$f'] = base64Encode(b);
+        }
+        final outs = [for (final f in (a['save'] as List? ?? const [])) '$f'.startsWith('/') ? '$f' : '/project/$f'];
         final sw = Stopwatch()..start();
-        final r = await codeRunner.run(lang.isEmpty ? 'python' : lang, code, timeout: Duration(seconds: ((num.tryParse('${a['timeout'] ?? 120}') ?? 120).toInt()).clamp(5, 600)));
+        final r = await codeRunner.run(lang.isEmpty ? 'python' : lang, code, files: ins, save: outs,
+            timeout: Duration(seconds: ((num.tryParse('${a['timeout'] ?? 120}') ?? 120).toInt()).clamp(5, 600)));
         card.meta = '${r['language'] ?? lang} · ${sw.elapsedMilliseconds} ms';
+        final made = r.remove('files');
+        if (made is Map && made.isNotEmpty) {
+          if (!await _approve(c, card, 'Save ${made.length} file${made.length == 1 ? '' : 's'} from the code: ${made.keys.join(', ')}', 'ask')) {
+            return {...r, 'saved': 'The user did not allow saving'};
+          }
+          final saved = <String>[];
+          for (final e in made.entries) {
+            final path = '${e.key}'.startsWith('/project/') ? _inProject(c, '${e.key}'.substring(9)) : real('${e.key}');
+            try {
+              await File(path).parent.create(recursive: true);
+              await File(path).writeAsBytes(base64Decode('${e.value}'));
+              saved.add('${e.key}');
+            } catch (err) {
+              r['stderr'] = '${r['stderr'] ?? ''}\nCould not save ${e.key}: $err';
+            }
+          }
+          r['saved'] = saved;
+        }
         return r;
       case 'ask_user_to_run':
         card.text = '${a['command'] ?? ''}';
