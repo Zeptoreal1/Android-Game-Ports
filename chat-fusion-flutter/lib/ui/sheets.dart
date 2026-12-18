@@ -16,7 +16,7 @@ const modeIcons = {
 };
 const modeBlurbs = {
   'normal': 'Answers and runs tools until the reply ends',
-  'always': 'Keeps going until the task is done, or for as long as you set',
+  'always': 'Works for hours: until the task is done, or for as long as you set (up to 24 h)',
   'steer': 'Keeps working; what you send redirects it at the next step',
   'parallel': 'Splits independent work across helper chats',
   'plan': 'Writes a plan first and waits for your approval',
@@ -181,7 +181,7 @@ class _ModeRow extends StatelessWidget {
   }
 }
 
-/// Always-On: keep working until done (budget) or for a set time, up to 24 hours.
+/// Persistent: keep working until done (budget) or for a set time, up to 24 hours.
 class _WorkFor extends StatelessWidget {
   const _WorkFor({required this.chat});
   final Chat chat;

@@ -97,6 +97,32 @@ final class ShizukuBridge {
         }
     }
 
+    /**
+     * A screenshot through Shizuku (`screencap -p` as the shell user): works without the
+     * accessibility service and on Android 10. Returns the PNG bytes; throws with a readable reason.
+     */
+    static byte[] screencap() throws Exception {
+        if (!Shizuku.pingBinder()) throw new IllegalStateException("Shizuku is not running");
+        if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) throw new IllegalStateException("Chat Fusion has no Shizuku permission");
+        Method m = Shizuku.class.getDeclaredMethod("newProcess", String[].class, String[].class, String.class);
+        m.setAccessible(true);
+        Process p = (Process) m.invoke(null, new String[]{"screencap", "-p"}, null, null);
+        p.getOutputStream().close();
+        final ByteArrayOutputStream out = new ByteArrayOutputStream(4 * 1024 * 1024);
+        Thread r = new Thread(() -> {
+            byte[] buf = new byte[65536];
+            int n;
+            try (InputStream in = p.getInputStream()) { while ((n = in.read(buf)) > 0 && out.size() < 40 * 1024 * 1024) out.write(buf, 0, n); }
+            catch (Exception ignored) { }
+        });
+        r.start();
+        r.join(15000);
+        if (r.isAlive()) { try { p.destroy(); } catch (Throwable ignored) { } throw new IllegalStateException("screencap timed out"); }
+        byte[] b = out.toByteArray();
+        if (b.length < 8 || (b[0] & 0xff) != 0x89 || b[1] != 'P') throw new IllegalStateException("screencap returned no image");
+        return b;
+    }
+
     private static Thread pump(InputStream in, ByteArrayOutputStream to) {
         Thread t = new Thread(() -> {
             byte[] buf = new byte[8192];

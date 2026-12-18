@@ -85,8 +85,14 @@ extension PhoneTools on Engine {
     if (t == 'phone_files') return _filesTool(c, card, a);
     if (t == 'shizuku_exec') return _shizukuTool(c, card, a);
     await refreshPhone();
-    if (phone['enabled'] != true) return {'ok': false, 'error': 'Phone control is off. The user must turn on Chat Fusion in Android Settings → Accessibility.'};
     final see = _seeTools.contains(t);
+    final shizukuShot = t == 'phone_observe' && a['screenshot'] != false && shz['granted'] == true;
+    if (phone['enabled'] != true && !shizukuShot) {
+      card.meta = 'needs-accessibility';
+      return {'ok': false, 'error': t == 'phone_observe'
+          ? 'Phone control is off, so no screenshot. The user must turn on "Chat Fusion 4 phone control" in Android Settings → Accessibility (or start Shizuku and allow Chat Fusion). Tell the user this in one sentence.'
+          : 'Phone control is off. The user must turn on "Chat Fusion 4 phone control" in Android Settings → Accessibility. Tell the user this in one sentence.'};
+    }
     final level = see ? settings.phoneSee : settings.phoneAct;
     if (level == 'off') return {'ok': false, 'error': '${see ? 'Seeing the screen' : 'Acting on the phone'} is turned off in Settings'};
     final what = describePhone(a);
@@ -100,17 +106,24 @@ extension PhoneTools on Engine {
     switch ('${a['tool']}') {
       case 'phone_observe':
         final sw = Stopwatch()..start();
-        final shotF = a['screenshot'] == false ? null : n('phoneScreenshot');
-        final tree = await n('phoneObserve', [_i(a['max_nodes'], 250).clamp(1, 600)]);
-        final shot = await shotF;
+        final a11y = phone['enabled'] == true;
+        final shotF = a['screenshot'] == false ? null : a11y ? n('phoneScreenshot') : n('shizukuScreenshot');
+        final tree = a11y ? await n('phoneObserve', [_i(a['max_nodes'], 250).clamp(1, 600)]) : {'ok': false, 'error': 'Phone control (accessibility) is off, so only the screenshot is available'};
+        var shot = await shotF;
+        // Accessibility screenshots fail in some apps and on some phones: try Shizuku, if allowed.
+        if (shot != null && shot['ok'] != true && a11y && shz['granted'] == true) {
+          final s2 = await n('shizukuScreenshot');
+          shot = s2['ok'] == true ? s2 : {'ok': false, 'error': '${shot['error']}; ${s2['error']}'};
+        }
         if (shot != null && shot['ok'] == true) {
           _rt(c).images.add('${shot['image']}');
           card.image = '${shot['thumb']}';
         }
         final nodes = (tree['nodes'] as List?) ?? [];
-        card.meta = '${nodes.length} elements${tree['app'] != null ? ' · ${tree['app']}' : ''} · ${sw.elapsedMilliseconds} ms';
+        card.meta = '${a11y ? '${nodes.length} elements' : 'screenshot via Shizuku'}${tree['app'] != null ? ' · ${tree['app']}' : ''} · ${sw.elapsedMilliseconds} ms';
+        if (shot != null && shot['ok'] != true && tree['ok'] == false) card.meta = 'needs-accessibility';
         return {
-          'ok': tree['ok'] != false, 'app': tree['app'], 'view': tree['view'],
+          'ok': tree['ok'] != false || shot?['ok'] == true, 'app': tree['app'], 'view': tree['view'],
           'screen': tree['ok'] == false ? tree['error'] : compactTree(nodes),
           'screenshot': shot == null ? 'not requested' : shot['ok'] == true ? 'attached to this message (${shot['width']}×${shot['height']}, ${shot['ms']} ms)' : shot['error'],
           if (shot != null && shot['ok'] == true) ...{'image': shot['image'], 'thumb': shot['thumb']},

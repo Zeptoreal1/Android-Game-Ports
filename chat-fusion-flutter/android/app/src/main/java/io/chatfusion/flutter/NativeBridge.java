@@ -355,6 +355,35 @@ public class NativeBridge {
     @JavascriptInterface public void shizukuExec(String command, int timeoutSec, String cb) {
         pool.execute(() -> act.reply(cb, ShizukuBridge.exec(command, timeoutSec <= 0 ? 60 : timeoutSec)));
     }
+    /** Screenshot through Shizuku, saved like the accessibility screenshots (shots/<id>.jpg + thumb). */
+    @JavascriptInterface public void shizukuScreenshot(String cb) {
+        pool.execute(() -> {
+            long t0 = android.os.SystemClock.elapsedRealtime();
+            try {
+                byte[] png = ShizukuBridge.screencap();
+                android.graphics.Bitmap src = android.graphics.BitmapFactory.decodeByteArray(png, 0, png.length);
+                if (src == null) throw new IOException("The screenshot could not be decoded");
+                int w = 720, h = Math.round(src.getHeight() * (720f / src.getWidth()));
+                android.graphics.Bitmap scaled = android.graphics.Bitmap.createScaledBitmap(src, w, h, true);
+                src.recycle();
+                String id = "shot-" + System.currentTimeMillis();
+                File dir = new File(act.getCacheDir(), "shots");
+                //noinspection ResultOfMethodCallIgnored
+                dir.mkdirs();
+                try (java.io.FileOutputStream o = new java.io.FileOutputStream(new File(dir, id + ".jpg"))) { scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 78, o); }
+                android.graphics.Bitmap thumb = android.graphics.Bitmap.createScaledBitmap(scaled, 180, Math.round(h * 180f / w), true);
+                java.io.ByteArrayOutputStream tb = new java.io.ByteArrayOutputStream();
+                thumb.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, tb);
+                scaled.recycle(); thumb.recycle();
+                act.reply(cb, new JSONObject().put("ok", true).put("image", id).put("width", w).put("height", h).put("via", "shizuku")
+                        .put("ms", android.os.SystemClock.elapsedRealtime() - t0)
+                        .put("thumb", "data:image/jpeg;base64," + android.util.Base64.encodeToString(tb.toByteArray(), android.util.Base64.NO_WRAP)).toString());
+            } catch (Throwable e) {
+                Throwable c = e.getCause() != null ? e.getCause() : e;
+                act.reply(cb, "{\"ok\":false,\"error\":" + JSONObject.quote("Shizuku screenshot failed: " + c.getMessage()) + "}");
+            }
+        });
+    }
     @JavascriptInterface public String packageName() { return act.getPackageName(); }
 
     // ---- phone storage (shared storage, opt-in "All files access") ------------------

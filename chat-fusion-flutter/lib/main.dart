@@ -55,13 +55,22 @@ class _ChatFusionAppState extends State<ChatFusionApp> {
     final s = engine.settings;
     final seed = Color(s.dynamicColor && wallpaper != null ? wallpaper! : s.seed);
     final scheme = ColorScheme.fromSeed(seedColor: seed, brightness: b, dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot);
-    final base = ThemeData(colorScheme: scheme, useMaterial3: true);
-    // M3 Expressive type: emphasized headline weights, a little tighter display tracking.
-    final text = base.textTheme.copyWith(
-      displaySmall: base.textTheme.displaySmall?.copyWith(fontWeight: FontWeight.w500, letterSpacing: -0.5),
-      headlineMedium: base.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w500),
-      headlineSmall: base.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w500),
-      titleLarge: base.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w500),
+    final base = ThemeData(colorScheme: scheme, useMaterial3: true, fontFamily: 'Inter');
+    // Inter, tuned for reading on a phone: semibold, slightly tighter headings; calm body text
+    // with a little more line height.
+    final b0 = base.textTheme;
+    final text = b0.copyWith(
+      displaySmall: b0.displaySmall?.copyWith(fontWeight: FontWeight.w600, letterSpacing: -1.0),
+      headlineMedium: b0.headlineMedium?.copyWith(fontWeight: FontWeight.w600, letterSpacing: -0.6),
+      headlineSmall: b0.headlineSmall?.copyWith(fontWeight: FontWeight.w600, letterSpacing: -0.4),
+      titleLarge: b0.titleLarge?.copyWith(fontWeight: FontWeight.w600, letterSpacing: -0.3),
+      titleMedium: b0.titleMedium?.copyWith(fontWeight: FontWeight.w600, letterSpacing: -0.1),
+      titleSmall: b0.titleSmall?.copyWith(fontWeight: FontWeight.w600, letterSpacing: 0),
+      bodyLarge: b0.bodyLarge?.copyWith(fontSize: 16, height: 1.5, letterSpacing: -0.1),
+      bodyMedium: b0.bodyMedium?.copyWith(height: 1.45, letterSpacing: -0.05),
+      bodySmall: b0.bodySmall?.copyWith(height: 1.4, letterSpacing: 0),
+      labelLarge: b0.labelLarge?.copyWith(fontWeight: FontWeight.w600, letterSpacing: 0),
+      labelMedium: b0.labelMedium?.copyWith(fontWeight: FontWeight.w500, letterSpacing: 0.1),
     );
     return base.copyWith(
       textTheme: text,

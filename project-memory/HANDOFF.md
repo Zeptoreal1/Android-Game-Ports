@@ -172,3 +172,9 @@ Codex reads this file and CI.json at the start of repository work. The scheduled
 - **GitHub (`lib/engine/github.dart`):** fine-grained token kept via `Secrets`; import via the contents API (1 MB/file, 1500 files, 40 MB); PR via blobs → tree → commit → ref `chat-fusion/<ts>` → pull. The `github_pr` tool always asks for approval. **Not tested against the real GitHub API.**
 - **Tested here:** `flutter analyze` with no errors or warnings, 12 engine/diff tests, 13 screen goldens (`docs/flutter`), release APK arm64 versionName 4.2.0 (code 102).
 - **Unverified:** device runs, real ChatGPT, GitHub calls, timed runs over hours, WebView file previews in `fusion-ui` web blocks.
+
+## Chat Fusion 4.2.1 Flutter (verified facts)
+- **Accessibility label clash:** the web-view app and the Flutter app both labelled their accessibility service "Chat Fusion phone control", so enabling the old one leaves the Flutter app with phone control off. The Flutter one is now "Chat Fusion 4 phone control". This is the likely cause of a reported screenshot failure; the user's actual error text was not seen.
+- **Shizuku screenshot fallback:** `NativeBridge.shizukuScreenshot` runs `screencap -p` through Shizuku and saves `shots/<id>.jpg` like the accessibility path. Compiled only; not run on a device.
+- **Fonts:** Inter 4.1 (converted from the `inter-ui` npm woff2 files with fontTools) and JetBrains Mono, both OFL, bundled with licence files.
+- **Naming:** mode id `always` is unchanged in stored data; only its label is now "Persistent".

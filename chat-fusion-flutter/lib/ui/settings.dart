@@ -60,7 +60,7 @@ class SettingsScreen extends StatelessWidget {
                     Text(modeBlurbs[s.defaultMode]!, style: t.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
                   ]),
                 ),
-                slider('Always-On continuations per task', '${s.alwaysBudget}', s.alwaysBudget.toDouble(), 1, 100, 99, (v) => engine.update((x) => x.alwaysBudget = v.round())),
+                slider('Persistent continuations per task', '${s.alwaysBudget}', s.alwaysBudget.toDouble(), 1, 100, 99, (v) => engine.update((x) => x.alwaysBudget = v.round())),
                 slider('Retries after a connection problem', '${s.retryLimit}', s.retryLimit.toDouble(), 0, 10, 10, (v) => engine.update((x) => x.retryLimit = v.round())),
                 slider('Time budget per task', s.taskMinutes == 0 ? 'None' : '${s.taskMinutes} min', s.taskMinutes.toDouble(), 0, 240, 48,
                     (v) => engine.update((x) => x.taskMinutes = v.round())),
@@ -78,7 +78,7 @@ class SettingsScreen extends StatelessWidget {
                 SwitchListTile(title: const Text('Helper chats'), subtitle: const Text('Let ChatGPT start parallel helpers'), value: s.workers, onChanged: (v) => engine.update((x) => x.workers = v)),
                 SwitchListTile(title: const Text('Build tools'), subtitle: const Text('Let ChatGPT create custom tools (you approve each)'), value: s.makeTools, onChanged: (v) => engine.update((x) => x.makeTools = v)),
                 SwitchListTile(title: const Text('Restyle the app'), subtitle: const Text('theme_set: ChatGPT may pick the accent colour'), value: s.themeTool, onChanged: (v) => engine.update((x) => x.themeTool = v)),
-                SwitchListTile(title: const Text('Session finish'), subtitle: const Text('ChatGPT says when a task is done (needed for Always-On)'), value: s.finish, onChanged: (v) => engine.update((x) => x.finish = v)),
+                SwitchListTile(title: const Text('Session finish'), subtitle: const Text('ChatGPT says when a task is done (needed for Persistent)'), value: s.finish, onChanged: (v) => engine.update((x) => x.finish = v)),
               ]),
               Group(title: 'Appearance', icon: Icons.palette_outlined, children: [
                 SwitchListTile(title: const Text('Dark theme'), value: s.dark, onChanged: (v) => engine.update((x) => x.dark = v)),

@@ -1,7 +1,7 @@
 name: chat_fusion
 description: "Chat Fusion — ChatGPT with tools on your phone (Flutter, Material 3 Expressive)."
 publish_to: 'none'
-version: 4.2.0+102
+version: 4.2.1+103
 
 environment:
   sdk: ^3.14.3
@@ -21,5 +21,22 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter-Regular.ttf
+        - asset: assets/fonts/Inter-Italic.ttf
+          style: italic
+        - asset: assets/fonts/Inter-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Inter-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Inter-Bold.ttf
+          weight: 700
+    - family: JetBrainsMono
+      fonts:
+        - asset: assets/fonts/JetBrainsMono-Regular.ttf
+        - asset: assets/fonts/JetBrainsMono-Bold.ttf
+          weight: 700
   assets:
     - assets/bridge/

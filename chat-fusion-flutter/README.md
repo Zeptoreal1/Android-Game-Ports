@@ -1,14 +1,20 @@
-# Chat Fusion 4.2 (Flutter, Material 3 Expressive)
+# Chat Fusion 4.2.1 (Flutter, Material 3 Expressive)
 
 A native Flutter rewrite of Chat Fusion. It sits next to the web-view app in `chat-fusion-android/`, which keeps working. It uses its own package name, `io.chatfusion.flutter`, so both can be installed side by side.
 
 ![Chat Fusion 4.2](../docs/flutter/promo-4.2.png)
 
-## 4.2 (this version)
+## 4.2.1
+- **Text:** Inter for the whole app and JetBrains Mono for code (both SIL Open Font License, bundled in `assets/fonts` with their licences); replies are a little larger with more line spacing.
+- **Diffs:** changed lines grouped into rounded green/red blocks with a little space between them, a file header with +/− badges, and section breaks as small pills.
+- **Screenshots:** the accessibility service is now called "Chat Fusion 4 phone control", so it can't be confused with the older web-view app's service of the same name. If phone control is off, a failed "look at the screen" step shows a "Turn on phone control" button. If Shizuku is allowed, screenshots fall back to `screencap` through Shizuku.
+- **Persistent mode:** the long-running mode (until done, or 30 min to 24 h) is now called Persistent (it was Always-On). The Phone page's keep-alive switch is now "Keep the app alive".
+
+## 4.2
 - **Chat:** "Chat" header with a frosted "???" pill; replies full width; tool calls shown as readable steps ("Ran a command", "Edited INDEX.md +8 −3") with inline diffs; a changes card after each turn with a full green/red diff view; visible reasoning while ChatGPT thinks; a round pause button and time left in timed runs.
 - **Fixes:** stale or repeated replies and endless "Thinking" (fresh-reply detection), raw code and tool JSON showing while streaming, laggy toggles (theme rebuilt only when the look changes, saves throttled). ChatGPT is told not to use emoji.
 - **UI in replies:** ChatGPT can answer with a `fusion-ui` JSON block (stats, lists, progress, tables, callouts, chips, buttons that send a message, code, images, web previews) and the app renders it.
-- **Timed Always-On:** work for 30 min to 24 h; each time ChatGPT stops, the app sends the continue prompt with a checkpoint until the time is up.
+- **Timed Persistent mode** (called Always-On in 4.2): work for 30 min to 24 h; each time ChatGPT stops, the app sends the continue prompt with a checkpoint until the time is up.
 - **GitHub:** connect with a fine-grained token, import a repository as a project, review changes, open a pull request (always with your approval).
 - **Model sheet:** current choice card, model cards with tags and a sliding reasoning track.
 - **Not verified yet:** GitHub calls against the real API, timed runs over hours, and everything on a device.

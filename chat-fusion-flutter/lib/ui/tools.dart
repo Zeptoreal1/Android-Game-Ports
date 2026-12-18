@@ -185,7 +185,7 @@ class _ConnectorCard extends StatelessWidget {
           if (url.isEmpty)
             Text('Start the server and a tunnel; the link appears here.', style: t.bodyMedium?.copyWith(color: cs.onSurfaceVariant))
           else ...[
-            SelectableText('${url.substring(0, url.lastIndexOf('/') + 1)}••••••', style: t.bodyMedium?.copyWith(fontFamily: 'monospace', color: cs.onSecondaryContainer)),
+            SelectableText('${url.substring(0, url.lastIndexOf('/') + 1)}••••••', style: t.bodyMedium?.copyWith(fontFamily: 'JetBrainsMono', color: cs.onSecondaryContainer)),
             const SizedBox(height: 4),
             Text('The secret path is the password — share it with no one.', style: t.bodySmall?.copyWith(color: cs.onSecondaryContainer)),
             const SizedBox(height: 10),
@@ -317,7 +317,7 @@ class _ToolSheetState extends State<ToolSheet> {
               controller: args,
               maxLines: 3,
               minLines: 1,
-              style: const TextStyle(fontFamily: 'monospace'),
+              style: const TextStyle(fontFamily: 'JetBrainsMono'),
               decoration: InputDecoration(labelText: 'Test arguments (JSON)', border: OutlineInputBorder(borderRadius: BorderRadius.circular(16))),
             ),
             const SizedBox(height: 12),

@@ -42,6 +42,7 @@ Chat sampleChat() {
     Item(kind: 'assistant', text: 'Done. The notes are sorted into three topics.\n\n```fusion-ui\n{"title":"Notes sorted","blocks":[{"type":"stats","items":[{"label":"Notes","value":"14"},{"label":"Folders","value":"3"},{"label":"Moved","value":"11"}]},{"type":"progress","label":"Indexed","value":0.8},{"type":"chips","items":["work","ideas","recipes"]},{"type":"buttons","items":[{"label":"Show the index","send":"Show me INDEX.md"},{"label":"Undo","send":"Undo the move"}]}]}\n```\n\nWant me to tag each note as well?'),
     Item(kind: 'changes', text: '2 files changed')..diffs = [write.diffs!.first, edit.diffs!.first],
     Item(kind: 'user', text: 'Yes, tag them, and check the recipes for duplicates'),
+    Item(kind: 'tool', tool: 'phone_observe', args: {}, status: 'Phone control is off', ok: false, meta: 'needs-accessibility'),
     Item(kind: 'tool', tool: 'exec', args: {'command': 'grep -l "^# " notes/recipes/*.md | sort | uniq -d'}, status: 'Running'),
   ];
   c.thinking = 'The user wants tags on each note.\nI should read the front matter of every file first so I do not overwrite existing tags.\nThen compare recipe titles to find duplicates.';
@@ -54,7 +55,8 @@ void main() {
   setUpAll(() async {
     await loadFont('Roboto', ['$fonts/Roboto-Regular.ttf', '$fonts/Roboto-Medium.ttf', '$fonts/Roboto-Bold.ttf']);
     await loadFont('MaterialIcons', ['$fonts/MaterialIcons-Regular.otf']);
-    await loadFont('monospace', ['/root/.pub-cache/hosted/pub.dev/provider-6.1.5+1/extension/devtools/build/assets/packages/devtools_app_shared/fonts/Roboto_Mono/RobotoMono-Regular.ttf']);
+    await loadFont('Inter', [for (final w in ['Regular', 'Italic', 'Medium', 'SemiBold', 'Bold']) 'assets/fonts/Inter-$w.ttf']);
+    await loadFont('JetBrainsMono', ['assets/fonts/JetBrainsMono-Regular.ttf', 'assets/fonts/JetBrainsMono-Bold.ttf']);
     Store.root = Directory.systemTemp.createTempSync('cf');
   });
 

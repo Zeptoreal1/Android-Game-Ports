@@ -50,7 +50,7 @@ class PlanStep {
 
 /// Execution modes (Chat On Steroids' Normal / Goal / Steer / Workers / Plan, adapted).
 const modes = ['normal', 'always', 'steer', 'parallel', 'plan'];
-const modeLabels = {'normal': 'Normal', 'always': 'Always-On', 'steer': 'Steer', 'parallel': 'Parallel', 'plan': 'Plan'};
+const modeLabels = {'normal': 'Normal', 'always': 'Persistent', 'steer': 'Steer', 'parallel': 'Parallel', 'plan': 'Plan'};
 
 class Chat {
   Chat({required this.id, this.title = 'New chat', this.model = 'current', this.effort = '', this.projectId = 'scratch', this.parent, this.workerName});

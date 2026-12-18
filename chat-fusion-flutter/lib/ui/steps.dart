@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../engine/diff.dart';
 import '../engine/engine.dart';
 import '../engine/models.dart';
+import '../engine/native.dart';
 import '../main.dart';
 import 'expressive.dart';
 import 'markdown.dart';
@@ -55,7 +56,9 @@ StepInfo stepInfo(Item it) {
         'read' => 'Read helper ${a['name'] ?? ''}',
         _ => 'Checked helpers',
       }, _one(a['task'] ?? a['message'] ?? '')),
-    'phone_observe' => StepInfo(Icons.screenshot_monitor_rounded, 'Looked at the screen', it.meta ?? ''),
+    'phone_observe' => StepInfo(Icons.screenshot_monitor_rounded,
+        running ? 'Looking at the screen' : it.ok == false ? "Couldn't see the screen" : 'Looked at the screen',
+        it.meta == 'needs-accessibility' ? '' : it.meta ?? ''),
     'phone_files' => StepInfo(Icons.folder_open_rounded, 'Phone files · ${a['action'] ?? 'list'}', '${a['path'] ?? ''}', mono: true),
     'github_pr' => StepInfo(Icons.merge_type_rounded, running ? 'Opening a pull request' : 'Pull request', it.meta ?? _one(a['title'])),
     'theme_set' => StepInfo(Icons.palette_outlined, 'Restyled the app', '${a['accent'] ?? ''}'),
@@ -82,6 +85,8 @@ String groupSummary(List<Item> items) {
   var created = 0, edited = 0, cmds = 0, looked = 0;
   for (final it in items) {
     final d = it.diffs?.firstOrNull;
+    // Count only finished, successful steps by kind; the rest fall into "more steps".
+    if (it.ok != true) continue;
     if (it.tool == 'write' && (d?.isNew ?? false)) {
       created++;
     } else if (it.tool == 'write' || it.tool == 'edit') {
@@ -209,7 +214,7 @@ class StepRow extends StatelessWidget {
     final info = stepInfo(it);
     final ap = engine.approvalFor(it);
     final running = it.ok == null && ap == null;
-    final mono = TextStyle(fontFamily: 'monospace', fontSize: 12.5, height: 1.4, color: cs.onSurfaceVariant);
+    final mono = TextStyle(fontFamily: 'JetBrainsMono', fontSize: 12.5, height: 1.4, color: cs.onSurfaceVariant);
     Widget dot;
     if (running) {
       dot = SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: cs.primary));
@@ -274,6 +279,18 @@ class StepRow extends StatelessWidget {
               ),
             if (it.tool == 'ask_user_to_run' && it.text.isNotEmpty)
               Padding(padding: const EdgeInsets.only(bottom: 8), child: CodeCard(code: it.text, lang: 'sh')),
+            if (it.meta == 'needs-accessibility')
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: FilledButton.tonalIcon(
+                    onPressed: () => Native.raw('openAccessibilitySettings'),
+                    icon: const Icon(Icons.accessibility_new_rounded, size: 18),
+                    label: const Text('Turn on phone control'),
+                  ),
+                ),
+              ),
             if (ap != null) Padding(padding: const EdgeInsets.only(bottom: 10), child: ApprovalBar(approval: ap)),
           ]),
         ),
@@ -295,7 +312,7 @@ class _LiveOutput extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       decoration: BoxDecoration(color: cs.surfaceContainerHigh, borderRadius: BorderRadius.circular(14)),
       child: Text(tail.join('\n'), maxLines: 6, overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontFamily: 'monospace', fontSize: 12, height: 1.4, color: cs.onSurfaceVariant)),
+          style: TextStyle(fontFamily: 'JetBrainsMono', fontSize: 12, height: 1.4, color: cs.onSurfaceVariant)),
     );
   }
 }
@@ -362,18 +379,75 @@ class DiffPreview extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final shown = diff.lines.where((l) => l.op != '@').take(lines).toList();
     if (shown.isEmpty) return const SizedBox.shrink();
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(color: cs.surfaceContainerLow, borderRadius: BorderRadius.circular(14), border: Border.all(color: cs.outlineVariant.withValues(alpha: .6))),
+    return Material(
+      color: cs.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(20),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
         child: ShaderMask(
           blendMode: BlendMode.dstIn,
           shaderCallback: (r) => LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
-              colors: [Colors.black, Colors.black, shown.length >= lines ? Colors.transparent : Colors.black], stops: const [0, .6, 1]).createShader(r),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [for (final l in shown) DiffLineRow(line: l, compact: true)]),
+              colors: [Colors.black, Colors.black, shown.length >= lines ? Colors.transparent : Colors.black], stops: const [0, .65, 1]).createShader(r),
+          child: Padding(padding: const EdgeInsets.all(6), child: DiffLines(lines: shown, compact: true)),
         ),
       ),
+    );
+  }
+}
+
+/// Diff lines with changed runs drawn as rounded blocks, a little air between them, and the
+/// line number and +/− marker in a quiet gutter.
+class DiffLines extends StatelessWidget {
+  const DiffLines({super.key, required this.lines, this.compact = false});
+  final List<DiffLine> lines;
+  final bool compact;
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final runs = <List<DiffLine>>[];
+    for (final l in lines) {
+      if (runs.isNotEmpty && runs.last.first.op == l.op) {
+        runs.last.add(l);
+      } else {
+        runs.add([l]);
+      }
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      for (final r in runs)
+        if (r.first.op == '@')
+          for (final l in r) _Hunk(text: l.text)
+        else if (r.first.op == ' ')
+          for (final l in r) DiffLineRow(line: l, compact: compact)
+        else
+          Container(
+            margin: const EdgeInsets.symmetric(vertical: 3),
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            decoration: BoxDecoration(color: r.first.op == '+' ? diffAddBg(cs) : diffDelBg(cs), borderRadius: BorderRadius.circular(12)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [for (final l in r) DiffLineRow(line: l, compact: compact)]),
+          ),
+    ]);
+  }
+}
+
+class _Hunk extends StatelessWidget {
+  const _Hunk({required this.text});
+  final String text;
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(color: cs.surfaceContainerHighest, borderRadius: BorderRadius.circular(10)),
+          child: Text(text.trim().isEmpty ? '⋯' : '⋯  ${text.trim()}',
+              style: TextStyle(fontFamily: 'JetBrainsMono', fontSize: 11.5, color: cs.onSurfaceVariant)),
+        ),
+        const SizedBox(width: 8),
+        Expanded(child: Divider(color: cs.outlineVariant.withValues(alpha: .5), height: 1)),
+      ]),
     );
   }
 }
@@ -385,50 +459,90 @@ class DiffLineRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final style = TextStyle(fontFamily: 'monospace', fontSize: compact ? 12 : 12.5, height: 1.45);
-    if (line.op == '@') {
-      return Container(
-        color: cs.surfaceContainerHigh,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        child: Text('⋯ ${line.text}', style: style.copyWith(color: cs.onSurfaceVariant)),
-      );
-    }
+    final style = TextStyle(fontFamily: 'JetBrainsMono', fontSize: compact ? 12 : 13, height: 1.55);
     final add = line.op == '+', del = line.op == '-';
     final no = add ? line.newNo : line.oldNo ?? line.newNo;
-    return Container(
-      color: add ? diffAddBg(cs) : del ? diffDelBg(cs) : null,
-      padding: const EdgeInsets.symmetric(vertical: 1),
+    final ink = add ? diffAddInk(cs) : del ? diffDelInk(cs) : cs.onSurface;
+    final quiet = cs.onSurfaceVariant.withValues(alpha: .55);
+    return Padding(
+      padding: EdgeInsets.symmetric(vertical: compact ? 0.5 : 1),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        SizedBox(
-          width: 42,
-          child: Text(add ? '+${no ?? ''}' : del ? '−${no ?? ''}' : '${no ?? ''}', textAlign: TextAlign.right,
-              style: style.copyWith(color: add ? diffAddInk(cs) : del ? diffDelInk(cs) : cs.onSurfaceVariant.withValues(alpha: .6))),
-        ),
-        const SizedBox(width: 10),
+        SizedBox(width: compact ? 32 : 38, child: Text('${no ?? ''}', textAlign: TextAlign.right, style: style.copyWith(color: add || del ? ink.withValues(alpha: .7) : quiet))),
+        SizedBox(width: 22, child: Text(add ? '+' : del ? '−' : '', textAlign: TextAlign.center, style: style.copyWith(color: ink, fontWeight: FontWeight.w700))),
         Expanded(
-          child: Text(line.text.isEmpty ? ' ' : line.text, softWrap: !compact, maxLines: compact ? 1 : null, overflow: compact ? TextOverflow.clip : null,
-              style: style.copyWith(color: add ? diffAddInk(cs) : del ? diffDelInk(cs) : cs.onSurface)),
+          child: Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: Text(line.text.isEmpty ? ' ' : line.text, softWrap: !compact, maxLines: compact ? 1 : null, overflow: compact ? TextOverflow.clip : null,
+                style: style.copyWith(color: add || del ? ink : cs.onSurface.withValues(alpha: .85))),
+          ),
         ),
       ]),
     );
   }
 }
 
-/// A whole file diff (used in the step sheet and the changes page).
+/// A whole file diff (used in the step sheet and the changes page): a header with the file and
+/// its counts, then the lines.
 class DiffView extends StatelessWidget {
-  const DiffView({super.key, required this.diff});
+  const DiffView({super.key, required this.diff, this.header = true});
   final FileDiff diff;
+  final bool header;
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final cs = Theme.of(context).colorScheme, t = Theme.of(context).textTheme;
+    final name = diff.path.split('/').last;
+    final dir = diff.path.length > name.length ? diff.path.substring(0, diff.path.length - name.length) : '';
     return Container(
       clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(color: cs.surfaceContainerLow, borderRadius: BorderRadius.circular(16), border: Border.all(color: cs.outlineVariant.withValues(alpha: .6))),
+      decoration: BoxDecoration(color: cs.surfaceContainerLow, borderRadius: BorderRadius.circular(24)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (diff.lines.isEmpty) const Padding(padding: EdgeInsets.all(14), child: Text('No line changes')),
-        for (final l in diff.lines) DiffLineRow(line: l),
+        if (header)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 14, 10),
+            child: Row(children: [
+              Container(
+                width: 34, height: 34,
+                decoration: BoxDecoration(color: cs.secondaryContainer, borderRadius: BorderRadius.circular(11)),
+                child: Icon(diff.isNew ? Icons.note_add_outlined : diff.deleted ? Icons.delete_outline_rounded : Icons.edit_note_rounded, size: 19, color: cs.onSecondaryContainer),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSmall),
+                  if (dir.isNotEmpty || diff.isNew || diff.deleted)
+                    Text('${diff.isNew ? 'New file · ' : diff.deleted ? 'Deleted · ' : ''}$dir', maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: t.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
+                ]),
+              ),
+              DiffCounts(added: diff.added, removed: diff.removed),
+            ]),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(6, 0, 6, 8),
+          child: diff.lines.isEmpty ? const Padding(padding: EdgeInsets.all(12), child: Text('No line changes')) : DiffLines(lines: diff.lines),
+        ),
       ]),
     );
+  }
+}
+
+/// "+8  −3" as two small rounded badges.
+class DiffCounts extends StatelessWidget {
+  const DiffCounts({super.key, required this.added, required this.removed});
+  final int added, removed;
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme, t = Theme.of(context).textTheme;
+    Widget b(String s, Color bg, Color fg) => Container(
+          margin: const EdgeInsets.only(left: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(8)),
+          child: Text(s, style: t.labelMedium?.copyWith(color: fg, fontWeight: FontWeight.w600)),
+        );
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      b('+$added', diffAddBg(cs), diffAddInk(cs)),
+      b('−$removed', diffDelBg(cs), diffDelInk(cs)),
+    ]);
   }
 }
 
@@ -447,7 +561,7 @@ class ChangesCard extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 8),
       clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(color: cs.surfaceContainerLow, borderRadius: BorderRadius.circular(22), border: Border.all(color: cs.outlineVariant.withValues(alpha: .6))),
+      decoration: BoxDecoration(color: cs.surfaceContainerLow, borderRadius: BorderRadius.circular(26)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
@@ -455,9 +569,7 @@ class ChangesCard extends StatelessWidget {
             Icon(Icons.difference_outlined, size: 20, color: cs.primary),
             const SizedBox(width: 10),
             Expanded(child: Text('${diffs.length} file${diffs.length == 1 ? '' : 's'} changed', style: t.titleSmall)),
-            Text('+$add', style: t.labelLarge?.copyWith(color: diffAddInk(cs))),
-            const SizedBox(width: 8),
-            Text('−$del', style: t.labelLarge?.copyWith(color: diffDelInk(cs))),
+            DiffCounts(added: add, removed: del),
           ]),
         ),
         for (final d in diffs.take(8))
@@ -468,10 +580,11 @@ class ChangesCard extends StatelessWidget {
               child: Row(children: [
                 Icon(d.isNew ? Icons.add_box_outlined : d.deleted ? Icons.indeterminate_check_box_outlined : Icons.edit_note_rounded, size: 18, color: cs.onSurfaceVariant),
                 const SizedBox(width: 10),
-                Expanded(child: Text(d.path, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontFamily: 'monospace', fontSize: 13))),
+                Expanded(child: Text(d.path, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontFamily: 'JetBrainsMono', fontSize: 13))),
                 Text('+${d.added}', style: t.labelMedium?.copyWith(color: diffAddInk(cs))),
-                const SizedBox(width: 6),
+                const SizedBox(width: 8),
                 Text('−${d.removed}', style: t.labelMedium?.copyWith(color: diffDelInk(cs))),
+                const SizedBox(width: 4),
                 Icon(Icons.chevron_right_rounded, size: 18, color: cs.onSurfaceVariant),
               ]),
             ),
@@ -540,20 +653,10 @@ class _DiffPageState extends State<DiffPage> {
                 ),
             ]),
           ),
-        if (cur != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-            child: Row(children: [
-              Expanded(child: Text(cur!.path, style: const TextStyle(fontFamily: 'monospace', fontSize: 13), maxLines: 2, overflow: TextOverflow.ellipsis)),
-              Text('+${cur!.added}', style: t.labelLarge?.copyWith(color: diffAddInk(cs))),
-              const SizedBox(width: 8),
-              Text('−${cur!.removed}', style: t.labelLarge?.copyWith(color: diffDelInk(cs))),
-            ]),
-          ),
         Expanded(
           child: cur == null
               ? const Center(child: Text('No changes'))
-              : ListView(padding: const EdgeInsets.fromLTRB(12, 0, 12, 32), children: [DiffView(diff: cur!)]),
+              : ListView(padding: const EdgeInsets.fromLTRB(14, 6, 14, 40), children: [DiffView(diff: cur!)]),
         ),
       ]),
     );
@@ -587,7 +690,7 @@ Future<void> showPullRequestSheet(BuildContext context, Project p) async {
           if (url != null) ...[
             Row(children: [Icon(Icons.check_circle_rounded, color: cs.primary), const SizedBox(width: 10), Expanded(child: Text('Opened', style: t.titleMedium))]),
             const SizedBox(height: 8),
-            SelectableText(url!, style: const TextStyle(fontFamily: 'monospace')),
+            SelectableText(url!, style: const TextStyle(fontFamily: 'JetBrainsMono')),
             const SizedBox(height: 12),
             FilledButton.icon(onPressed: () { Clipboard.setData(ClipboardData(text: url!)); engine.toast('Link copied'); }, icon: const Icon(Icons.copy_rounded), label: const Text('Copy link')),
           ] else ...[
@@ -658,18 +761,11 @@ void showStepSheet(BuildContext context, Chat chat, Item it) {
               Expanded(child: Text(info.title, style: t.titleLarge)),
             ]),
             const SizedBox(height: 8),
-            Text(running ? 'Running' : it.ok == false ? 'Failed${it.status != null ? ' · ${it.status}' : ''}' : 'Done${it.meta != null ? ' · ${it.meta}' : ''}',
+            Text(running ? 'Running' : it.ok == false ? 'Failed${it.status != null ? ' · ${it.status}' : ''}' : 'Done${it.meta != null && it.meta != 'needs-accessibility' ? ' · ${it.meta}' : ''}',
                 style: t.labelLarge?.copyWith(color: it.ok == false ? cs.error : cs.onSurfaceVariant)),
             const SizedBox(height: 16),
             if (it.image != null) ...[ImageThumb(data: it.image!, width: double.infinity), const SizedBox(height: 16)],
             if (it.diffs != null) for (final d in it.diffs!) ...[
-              Row(children: [
-                Expanded(child: Text(d.path, style: const TextStyle(fontFamily: 'monospace', fontSize: 13))),
-                Text('+${d.added}', style: t.labelLarge?.copyWith(color: diffAddInk(cs))),
-                const SizedBox(width: 8),
-                Text('−${d.removed}', style: t.labelLarge?.copyWith(color: diffDelInk(cs))),
-              ]),
-              const SizedBox(height: 8),
               DiffView(diff: d),
               const SizedBox(height: 16),
             ],
@@ -712,7 +808,7 @@ class _ArgTable extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(vertical: 5),
                 child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   SizedBox(width: 96, child: Text(e.key, style: t.labelLarge?.copyWith(color: cs.onSurfaceVariant))),
-                  Expanded(child: SelectableText('${e.value}', style: const TextStyle(fontFamily: 'monospace', fontSize: 13))),
+                  Expanded(child: SelectableText('${e.value}', style: const TextStyle(fontFamily: 'JetBrainsMono', fontSize: 13))),
                 ]),
               ),
           ]),

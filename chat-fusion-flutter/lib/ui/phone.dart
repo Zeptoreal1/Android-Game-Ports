@@ -69,7 +69,7 @@ class _PhoneScreenState extends State<PhoneScreen> {
                     title: on ? 'Phone control is on' : 'Phone control is off',
                     subtitle: on
                         ? 'ChatGPT can see the screen and act, within the permissions in Settings.'
-                        : 'Turn on "Chat Fusion" under Accessibility → Installed apps. Android shows its own warning; the service only acts while a chat asks it to.',
+                        : 'Turn on "Chat Fusion 4 phone control" under Accessibility → Installed apps (not the older Chat Fusion app entry). Android shows its own warning; the service only acts while a chat asks it to.',
                     ok: on,
                     action: on ? 'Settings' : 'Turn on',
                     onAction: () => Native.raw('openAccessibilitySettings'),
@@ -116,9 +116,9 @@ class _PhoneScreenState extends State<PhoneScreen> {
                     ]),
                   ),
                 ]),
-                Group(title: 'Always on', icon: Icons.bolt_rounded, children: [
+                Group(title: 'Background', icon: Icons.bolt_rounded, children: [
                   SwitchListTile(
-                    title: const Text('Persistent mode'),
+                    title: const Text('Keep the app alive'),
                     subtitle: const Text('A notification keeps Chat Fusion running so tasks and the MCP server continue with the screen off'),
                     value: s.persistent,
                     onChanged: (v) {
@@ -169,7 +169,7 @@ class _PhoneScreenState extends State<PhoneScreen> {
                 Group(title: 'Android permissions', icon: Icons.verified_user_outlined, children: [
                   for (final (key, icon, title, sub) in const [
                     ('mic', Icons.mic_none_rounded, 'Microphone', 'Voice input'),
-                    ('notifications', Icons.notifications_none_rounded, 'Notifications', 'Finished tasks, check-ins, persistent mode'),
+                    ('notifications', Icons.notifications_none_rounded, 'Notifications', 'Finished tasks, check-ins, keeping the app alive'),
                     ('battery', Icons.battery_saver_outlined, 'No battery limits', 'Keeps long tasks alive in the background'),
                   ])
                     StatusTile(

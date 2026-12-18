@@ -101,7 +101,7 @@ class CodeCard extends StatelessWidget {
     final dark = theme.brightness == Brightness.dark;
     final l = detectLang(code, lang);
     final label = lang.isNotEmpty ? lang : (_names[l] ?? 'Text');
-    final base = TextStyle(fontFamily: 'monospace', fontSize: 13, height: 1.55, color: cs.onSurface);
+    final base = TextStyle(fontFamily: 'JetBrainsMono', fontSize: 13, height: 1.55, color: cs.onSurface);
     var shown = code;
     if (maxLines != null) {
       final lines = code.split('\n');
@@ -170,14 +170,15 @@ class RichReply extends StatelessWidget {
     }
     _blocks(context, text.substring(last), parts);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      for (final p in parts) Padding(padding: const EdgeInsets.only(bottom: 10), child: p),
+      for (final p in parts) Padding(padding: const EdgeInsets.only(bottom: 12), child: p),
     ]);
   }
 
   void _blocks(BuildContext context, String src, List<Widget> out) {
     final t = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
-    final body = t.bodyLarge?.copyWith(height: 1.55);
+    // Replies read like an article: a touch larger, airy line height, softer than pure white.
+    final body = t.bodyLarge?.copyWith(fontSize: 16.5, height: 1.62, letterSpacing: -0.15, color: cs.onSurface.withValues(alpha: .92));
     final lines = src.trim().split('\n');
     final para = <String>[];
     void flush() {
@@ -195,7 +196,7 @@ class RichReply extends StatelessWidget {
       } else if (h != null) {
         flush();
         final style = h.group(1)!.length <= 1 ? t.headlineSmall : h.group(1)!.length == 2 ? t.titleLarge : t.titleMedium;
-        out.add(Padding(padding: const EdgeInsets.only(top: 4), child: SelectableText.rich(inline(context, h.group(2)!, style?.copyWith(fontWeight: FontWeight.w600)))));
+        out.add(Padding(padding: const EdgeInsets.only(top: 8), child: SelectableText.rich(inline(context, h.group(2)!, style?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.3)))));
       } else if (RegExp(r'^\s*(-{3,}|\*{3,})\s*$').hasMatch(l)) {
         flush();
         out.add(Divider(color: cs.outlineVariant));
@@ -219,7 +220,7 @@ class RichReply extends StatelessWidget {
               width: 22,
               child: num
                   ? Text(bullet.group(1)!, style: body?.copyWith(color: cs.primary, fontWeight: FontWeight.w600))
-                  : Padding(padding: const EdgeInsets.only(top: 10), child: Container(width: 6, height: 6, decoration: BoxDecoration(color: cs.primary, shape: BoxShape.circle))),
+                  : Padding(padding: const EdgeInsets.only(top: 11), child: Container(width: 6, height: 6, decoration: BoxDecoration(color: cs.primary, shape: BoxShape.circle))),
             ),
             Expanded(child: SelectableText.rich(inline(context, bullet.group(2)!, body))),
           ]),
@@ -241,11 +242,11 @@ TextSpan inline(BuildContext context, String s, TextStyle? base) {
   for (final m in re.allMatches(s)) {
     if (m.start > last) spans.add(TextSpan(text: s.substring(last, m.start)));
     if (m.group(1) != null) {
-      spans.add(TextSpan(text: m.group(1), style: const TextStyle(fontWeight: FontWeight.w700)));
+      spans.add(TextSpan(text: m.group(1), style: TextStyle(fontWeight: FontWeight.w600, color: cs.onSurface)));
     } else if (m.group(2) != null) {
       spans.add(TextSpan(
         text: ' ${m.group(2)} ',
-        style: TextStyle(fontFamily: 'monospace', fontSize: (base?.fontSize ?? 16) * .88, color: cs.onSecondaryContainer, backgroundColor: cs.secondaryContainer.withValues(alpha: .7)),
+        style: TextStyle(fontFamily: 'JetBrainsMono', fontSize: (base?.fontSize ?? 16) * .85, letterSpacing: 0, color: cs.primary, backgroundColor: cs.surfaceContainerHighest),
       ));
     } else if (m.group(3) != null) {
       spans.add(TextSpan(text: m.group(3), style: const TextStyle(fontStyle: FontStyle.italic)));

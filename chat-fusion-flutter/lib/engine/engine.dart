@@ -282,11 +282,11 @@ class Engine extends ChangeNotifier {
         if (settings.githubUser.isNotEmpty && projectOf(c).repo != null)
           'github_pr {title, body?, branch?} — open a pull request on ${projectOf(c).repo} with every change in this project since it was imported (the user sees the diff and approves)',
         if (settings.themeTool) 'theme_set {accent: "#hex", dark?: bool} — restyle Chat Fusion: one accent colour builds the whole Material palette',
-        if (settings.finish) 'session_finish {summary} — say the WHOLE task is complete and verified (ends Always-On)',
+        if (settings.finish) 'session_finish {summary} — say the WHOLE task is complete and verified (ends Persistent mode)',
       ];
 
   String _modeText(Chat c) => switch (c.mode) {
-        'always' => '- Mode: ALWAYS-ON. Keep working until the task is complete and verified, then call session_finish. If you stop early the app asks you to continue.',
+        'always' => '- Mode: PERSISTENT. Keep working until the task is complete and verified, then call session_finish. If you stop early the app asks you to continue.',
         'steer' => '- Mode: STEER. The user may redirect you mid-task; follow the newest steering message and keep finished work.',
         'parallel' => '- Mode: PARALLEL. Split independent parts of the task into helper chats with agents {action:"spawn"}, then agents {action:"wait"}, review their results and combine them. Do dependent work yourself.',
         'plan' => c.planApproved
@@ -543,7 +543,7 @@ class Engine extends ChangeNotifier {
           }
           final keepGoing = c.mode == 'always' || c.mode == 'steer' || c.mode == 'parallel' || (c.mode == 'plan' && c.planApproved) || c.parent != null;
           if (!keepGoing || !settings.finish) break;
-          if (rt.denied) { push(c, Item(kind: 'note', text: 'Always-On stopped: an action was denied, so it needs you.')); break; }
+          if (rt.denied) { push(c, Item(kind: 'note', text: 'Persistent stopped: an action was denied, so it needs you.')); break; }
           if (c.timed) {
             if (!_timeLeft(c)) {
               push(c, Item(kind: 'note', text: 'Work session over: ${fmtMinutes(c.workMinutes)} done after ${c.continuations} continuations.', status: 'finished'));
@@ -566,16 +566,16 @@ class Engine extends ChangeNotifier {
           }
           if (c.finished != null) break;
           if (c.continuations >= settings.alwaysBudget) {
-            push(c, Item(kind: 'note', text: 'Always-On stopped: ${settings.alwaysBudget} continuations used (the budget in Settings).'));
+            push(c, Item(kind: 'note', text: 'Persistent stopped: ${settings.alwaysBudget} continuations used (the budget in Settings).'));
             break;
           }
           if (settings.taskMinutes > 0 && DateTime.now().difference(rt.started).inMinutes >= settings.taskMinutes) {
-            push(c, Item(kind: 'note', text: 'Always-On stopped: the ${settings.taskMinutes}-minute task budget is used.'));
+            push(c, Item(kind: 'note', text: 'Persistent stopped: the ${settings.taskMinutes}-minute task budget is used.'));
             break;
           }
           final norm = stripTools(text).replaceAll(RegExp(r'\s+'), ' ').trim();
           if (norm.isNotEmpty && norm == rt.lastReply) {
-            push(c, Item(kind: 'note', text: 'Always-On stopped: ChatGPT gave the same answer twice without progress.'));
+            push(c, Item(kind: 'note', text: 'Persistent stopped: ChatGPT gave the same answer twice without progress.'));
             break;
           }
           rt.lastReply = norm;
