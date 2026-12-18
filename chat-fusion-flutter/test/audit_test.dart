@@ -6,6 +6,7 @@ import 'package:chat_fusion/engine/diff.dart';
 import 'package:chat_fusion/engine/engine.dart';
 import 'package:chat_fusion/engine/models.dart';
 import 'package:chat_fusion/ui/look.dart';
+import 'package:chat_fusion/ui/gallery.dart';
 import 'package:chat_fusion/ui/markdown.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -210,7 +211,7 @@ void main() {
       const roles = {'primary', 'onPrimary', 'primaryContainer', 'onPrimaryContainer', 'secondary', 'secondaryContainer',
         'onSecondaryContainer', 'tertiary', 'tertiaryContainer', 'onTertiaryContainer', 'surface', 'surfaceContainerHighest',
         'surfaceContainerHigh', 'surfaceContainer', 'surfaceContainerLow', 'onSurface', 'onSurfaceVariant', 'outlineVariant',
-        'outline', 'error', 'pill', 'pillAccent'};
+        'outline', 'error', 'pill', 'pillAccent', 'reply'};
       for (final r in colorAliases.values) { expect(roles, contains(r)); }
     });
 
@@ -237,6 +238,44 @@ void main() {
       final e = Engine()..settings.liveRules = ['Always say the app name'];
       final c = Chat(id: 'lr', title: 'x', model: 'auto')..mode = 'live';
       expect(e.liveText(c), contains('1. Always say the app name'));
+    });
+  
+    test('reply bubbles take a tint of the bubble colour, or the colour set for replies', () {
+      final cs = ColorScheme.fromSeed(seedColor: Colors.green, brightness: Brightness.dark);
+      final pink = Look({'bubble': 0xFFE91E63});
+      final tinted = pink.replyFill(cs);
+      expect(tinted, isNot(cs.surfaceContainerLow));
+      expect(tinted.r, greaterThan(cs.surfaceContainerLow.r)); // pinker, not grey
+      expect(Look({'colors': {'reply': 0xFF123456}}).replyFill(cs), const Color(0xFF123456));
+      expect(const Look({}).bubbleRadius, 22);
+    });
+
+    test('bubble shape has a tail on the chosen side and room for it', () {
+      const r = BubbleBorder(radius: 22);
+      expect(r.dimensions, const EdgeInsets.only(right: BubbleBorder.tailWidth));
+      final path = r.getOuterPath(const Rect.fromLTWH(0, 0, 200, 60));
+      expect(path.contains(const Offset(199, 59.5)), isTrue); // the tail tip
+      expect(path.contains(const Offset(1, 59)), isFalse); // the rounded bottom-left
+      final left = const BubbleBorder(tailRight: false).getOuterPath(const Rect.fromLTWH(0, 0, 200, 60));
+      expect(left.contains(const Offset(1, 59.5)), isTrue);
+    });
+
+    test('photo and video backgrounds are told apart', () async {
+      expect(isVideoPath('/x/clip.MP4'), isTrue);
+      expect(isVideoPath('a.webm'), isTrue);
+      expect(isVideoPath('a.jpg'), isFalse);
+      final e = Engine();
+      e.setBackgroundFile('/data/media/clip.mov', dim: .4);
+      expect(e.settings.look['background'], {'type': 'video', 'path': '/data/media/clip.mov', 'dim': .4});
+      e.setBackgroundFile('/data/media/p.png');
+      expect(e.settings.look['background'], {'type': 'image', 'path': '/data/media/p.png'});
+    });
+
+    test('phone_media copies need approval; listing is read-only', () {
+      expect(readOnlyCall({'tool': 'phone_media', 'action': 'list'}), isTrue);
+      expect(readOnlyCall({'tool': 'phone_media', 'action': 'copy', 'id': 'image:1'}), isFalse);
+      expect(GalleryTile.length(65000), '1:05');
+      expect(GalleryTile.length(null), '');
     });
   });
 }

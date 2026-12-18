@@ -239,9 +239,51 @@ extension Mcp on Engine {
     speech.value = '';
   }
 
+  // ---- photos and videos ------------------------------------------------------------------
+
+  /// The phone's newest photos and/or videos (kind: image | video | any).
+  Future<Map<String, dynamic>> mediaList({String kind = 'any', int limit = 120, String query = ''}) =>
+      Native.async('mediaList', [kind, limit, query], const Duration(seconds: 20));
+
+  /// A cached thumbnail for a gallery item.
+  Future<Uint8List?> mediaThumb(String id) async {
+    final have = _thumbs[id];
+    if (have != null) return have;
+    final r = await Native.async('mediaThumb', [id, 256], const Duration(seconds: 15));
+    if (r['ok'] != true) return null;
+    final b = base64Decode('${r['data']}');
+    if (_thumbs.length > 400) _thumbs.remove(_thumbs.keys.first);
+    return _thumbs[id] = b;
+  }
+
+  /// Attaches gallery items to the next message, like picked files.
+  Future<List<Map<String, dynamic>>> mediaAttach(List<String> ids) async {
+    final r = await Native.async('mediaAttach', [jsonEncode(ids)], const Duration(minutes: 3));
+    return _pickedFiles(r);
+  }
+
+  /// Copies one gallery item ("image:12") into [dest] (default: the app's media folder).
+  Future<Map<String, dynamic>> mediaCopy(String id, [String dest = '']) =>
+      Native.async('mediaCopy', [id, dest], const Duration(minutes: 5));
+
+  /// Opens the system picker for one photo or video, kept in the app's media folder.
+  Future<Map<String, dynamic>> pickMedia([String kind = 'any']) => Native.async('pickMedia', [kind], const Duration(minutes: 30));
+
+  /// Sets a photo or video file as the app background.
+  void setBackgroundFile(String path, {double? dim}) {
+    settings.look = {...settings.look, 'background': {'type': isVideoPath(path) ? 'video' : 'image', 'path': path, 'dim': ?dim}};
+    touch();
+  }
+
+  /// Takes a photo with the phone's camera app and attaches it.
+  Future<List<Map<String, dynamic>>> takePhoto() async => _pickedFiles(await Native.async('takePhoto', const [], const Duration(minutes: 30)));
+
   Future<List<Map<String, dynamic>>> pickFiles() async {
-    final r = await Native.async('pickFiles');
-    if (r['ok'] != true) { toast('${r['error'] ?? 'Could not pick files'}'); return []; }
+    return _pickedFiles(await Native.async('pickFiles'));
+  }
+
+  List<Map<String, dynamic>> _pickedFiles(Map<String, dynamic> r) {
+    if (r['ok'] != true) { if (r['cancelled'] != true) toast('${r['error'] ?? 'Could not pick files'}'); return []; }
     final out = <Map<String, dynamic>>[];
     for (final f in (r['files'] as List? ?? [])) {
       final m = Map<String, dynamic>.from(f as Map);
@@ -254,6 +296,7 @@ extension Mcp on Engine {
   }
 }
 
+final Map<String, Uint8List> _thumbs = {};
 final Map<String, Chat> _mcpCalls = {};
 final Set<String> _bubbleChats = {};
 var _lastCheckin = DateTime.now();

@@ -125,6 +125,21 @@ public class NativeBridge {
     @JavascriptInterface public boolean hasSession() { return MainActivity.hasSession(); }
 
     @JavascriptInterface public void pickFiles(String cb) { act.pickFiles(cb); }
+    /** One photo or video (kind: image | video | any), copied into the app's media folder. */
+    @JavascriptInterface public void pickMedia(String kind, String cb) { act.pickMedia(kind, cb); }
+    /** The phone's newest photos / videos (needs the media permission). */
+    @JavascriptInterface public void mediaList(String kind, int limit, String query, String cb) { pool.execute(() -> act.reply(cb, MediaAccess.list(act, kind, limit, query))); }
+    /** Opens the camera; the photo comes back attached like a picked file. */
+    @JavascriptInterface public void takePhoto(String cb) { act.takePhoto(cb); }
+    @JavascriptInterface public void mediaThumb(String id, int px, String cb) { pool.execute(() -> act.reply(cb, MediaAccess.thumb(act, id, px))); }
+    @JavascriptInterface public void mediaAttach(String idsJson, String cb) {
+        pool.execute(() -> {
+            try { act.reply(cb, act.attachMedia(new org.json.JSONArray(idsJson))); }
+            catch (Exception e) { act.reply(cb, "{\"ok\":false,\"error\":\"bad ids\"}"); }
+        });
+    }
+    /** Copies one photo / video ("image:123") into a folder inside the app's storage. */
+    @JavascriptInterface public void mediaCopy(String id, String dest, String cb) { pool.execute(() -> act.reply(cb, MediaAccess.copy(act, id, dest))); }
 
     // ---- voice and the floating bubble
     @JavascriptInterface public void listen(String cb) { act.listen(cb); }
@@ -388,7 +403,8 @@ public class NativeBridge {
                     .put("notifications", android.os.Build.VERSION.SDK_INT < 33 || act.checkSelfPermission("android.permission.POST_NOTIFICATIONS") == g)
                     .put("files", android.os.Build.VERSION.SDK_INT >= 30 && android.os.Environment.isExternalStorageManager())
                     .put("battery", pm != null && pm.isIgnoringBatteryOptimizations(act.getPackageName()))
-                    .put("termux", act.checkSelfPermission("com.termux.permission.RUN_COMMAND") == g));
+                    .put("termux", act.checkSelfPermission("com.termux.permission.RUN_COMMAND") == g)
+                    .put("media", MediaAccess.granted(act, "any")));
         } catch (Exception e) { return err(e); }
     }
 
@@ -397,6 +413,7 @@ public class NativeBridge {
             try {
                 switch (which) {
                     case "mic": act.requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 8); break;
+                    case "media": act.requestPermissions(MediaAccess.permissions(), 16); break;
                     case "notifications": if (android.os.Build.VERSION.SDK_INT >= 33) act.requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 15); break;
                     case "battery":
                         act.startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:" + act.getPackageName())));

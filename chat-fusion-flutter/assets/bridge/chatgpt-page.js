@@ -12,8 +12,9 @@
     'form textarea', 'textarea[placeholder]'
   ].join(', ');
   var COMPOSER_LIST = COMPOSER.split(', ');
-  var SEND = '[data-testid="send-button"], #composer-submit-button, button[aria-label="Send prompt" i], button[aria-label="Send message" i], form button[type="submit"]';
-  var STOP = '[data-testid="stop-button"], button[aria-label*="Stop" i]';
+  var SEND = '[data-testid="send-button"], #composer-submit-button, button[data-testid*="send" i]:not([data-testid*="voice" i]), button[aria-label="Send prompt" i], button[aria-label="Send message" i], button[aria-label="Send" i], button[aria-label="Submit" i], form button[type="submit"]';
+  // Stop generating, not "Stop dictation" / "Stop voice" / "Stop sharing", which are not replies.
+  var STOP = '[data-testid="stop-button"], button[aria-label*="Stop" i]:not([aria-label*="dictat" i]):not([aria-label*="voice" i]):not([aria-label*="record" i]):not([aria-label*="shar" i]):not([aria-label*="listen" i])';
   var TURN = '[data-testid^="conversation-turn-"]:not([data-turn-key] *), [data-turn-id-container]';
   // The mobile web layout (2026) uses li[data-message-role] in an ol[data-conversation-transcript].
   var ASSISTANT = '[data-message-author-role="assistant"], [data-message-role="assistant"], [data-turn="assistant"]';
@@ -548,7 +549,7 @@
       return {
         ok: true, url: location.href, title: document.title,
         composer: !!composer, signedIn: !!composer && !loginBtn,
-        busy: busy(), assistantCount: msgs.length, userCount: userMessages().length, fresh: fresh(last), thinking: thinkingText(),
+        busy: busy(), pending: composer ? textOf(composer).length : 0, assistantCount: msgs.length, userCount: userMessages().length, fresh: fresh(last), thinking: thinkingText(),
         lastComplete: !!(last && ((last.hasAttribute('data-message-complete') && last.getAttribute('data-message-complete') !== 'false') || (last.closest(TURN) && last.closest(TURN).querySelector(COMPLETE)) || (last.parentElement && last.parentElement.parentElement && last.parentElement.parentElement.querySelector(COMPLETE)))),
         limit: limitText(),
         last: readMessage(last), model: modelBtn ? (modelBtn.innerText || '').trim() : '',
@@ -580,7 +581,10 @@
     resend: function (text, usersBefore) {
       if (busy()) return { ok: true, skipped: 'busy' };
       if (userMessages().length > usersBefore) return { ok: true, skipped: 'already sent' };
-      if (state.lastSend && state.lastSend.status === 'sent' && !textOf(composerEl() || document.createElement('i')).trim()) return { ok: true, skipped: 'already sent' };
+      // An empty box after Send only proves the message went when user messages can't be
+      // counted on this layout; where they can, no new one means it never went, so type it again.
+      var countable = usersBefore > 0 || userMessages().length > 0;
+      if (!countable && state.lastSend && state.lastSend.status === 'sent' && !textOf(composerEl() || document.createElement('i')).trim()) return { ok: true, skipped: 'already sent' };
       var ed = composerEl();
       if (!ed) return { ok: false, error: 'composer not found' };
       var have = textOf(ed).trim();

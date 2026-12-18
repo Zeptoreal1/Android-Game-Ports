@@ -47,9 +47,9 @@ class NativeLogicTest {
         dir.deleteRecursively()
     }
 
-    @Test fun cursorGlideIsVisibleButNotSlow() {
+    @Test fun cursorGlideIsQuickAndVisible() {
         assertEquals(0L, TapCursor.travelMs(2.0, 3f)) // already there: no wait (double taps)
-        assertEquals(280L, TapCursor.travelMs(60.0, 3f)) // short trips still take long enough to see
-        assertEquals(750L, TapCursor.travelMs(5000.0, 3f)) // long trips are capped
+        assertEquals(160L, TapCursor.travelMs(60.0, 3f)) // short trips still take long enough to see
+        assertEquals(300L, TapCursor.travelMs(5000.0, 3f)) // long trips are capped
     }
 }

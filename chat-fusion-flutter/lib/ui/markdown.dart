@@ -174,7 +174,8 @@ class RichReply extends StatelessWidget {
       }
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      for (final p in parts) Padding(padding: const EdgeInsets.only(bottom: 12), child: p),
+      // Space between blocks only, so a one-line reply sits evenly in its bubble.
+      for (var i = 0; i < parts.length; i++) Padding(padding: EdgeInsets.only(bottom: i == parts.length - 1 ? 0 : 12), child: parts[i]),
     ]);
   }
 

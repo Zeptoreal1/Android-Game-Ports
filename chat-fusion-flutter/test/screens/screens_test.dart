@@ -298,6 +298,27 @@ void main() {
         // Colours set by app_customize {colors}: buttons, chips, nav bar and composer.
     engine.settings.look = {'colors': {'primary': 0xFFFF6D00, 'secondaryContainer': 0xFF5D2A00, 'surfaceContainerHighest': 0xFF2A1400, 'surfaceContainerHigh': 0xFF3A1E05}};
     await shot(t, '19-colours');
+    // Rounded bubbles with a tail; replies take a tint of the (pink) bubble colour.
+    final bub = Chat(id: 'bub', title: 'K', model: 'auto')
+      ..items = [
+        Item(kind: 'user', text: 'K'),
+        Item(kind: 'assistant', text: 'What are we doing next?'),
+        Item(kind: 'user', text: 'open up gpt and make me a workout plan'),
+        Item(kind: 'assistant', text: 'On it. I will open ChatGPT on your phone first.\n\nThen I will write the plan into **workout.md**.'),
+      ];
+    engine.chats.add(bub);
+    engine.currentId = bub.id;
+    tab.value = 0;
+    engine.settings.look = {'bubble': 0xFFF48FB1};
+    await shot(t, '20-bubbles');
+    engine.settings.look = {};
+    await shot(t, '20b-bubbles-default');
+    await shot(t, '21-attach-menu', act: (t) async {
+      await t.tap(find.byTooltip('Attach a photo, video or file'));
+      for (var i = 0; i < 6; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+    });
     engine.settings.look = {};
     tab.value = 0;
     c.status = 'idle';

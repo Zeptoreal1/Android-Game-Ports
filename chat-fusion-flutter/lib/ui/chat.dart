@@ -8,6 +8,7 @@ import '../engine/engine.dart';
 import '../engine/models.dart';
 import '../main.dart';
 import 'expressive.dart';
+import 'gallery.dart';
 import 'live.dart';
 import 'genui.dart';
 import 'markdown.dart';
@@ -157,9 +158,22 @@ class _ChatScreenState extends State<ChatScreen> {
     if (text != null && text.isNotEmpty) _setDictation(text);
   }
 
-  Future<void> _attach() async {
+  /// The + button: a rounded menu with Camera, Photos (Chat Fusion's own gallery) and Files.
+  Future<void> _attach(BuildContext button) async {
     final forChat = _draftFor;
-    final f = await engine.pickFiles();
+    final choice = await showAttachMenu(button);
+    if (!mounted || choice == null) return;
+    var f = <Map<String, dynamic>>[];
+    switch (choice) {
+      case 'camera':
+        f = await engine.takePhoto();
+      case 'photos':
+        final pick = await showGallery(context);
+        if (pick == null) return;
+        f = pick.browse ? await engine.pickFiles() : await engine.mediaAttach(pick.ids);
+      case 'files':
+        f = await engine.pickFiles();
+    }
     if (!mounted || f.isEmpty) return;
     setState(() {
       if (forChat == _draftFor) {
@@ -424,7 +438,7 @@ class _UserBubble extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final t = Theme.of(context).textTheme;
     final look = Look.current;
-    final r = look.radius ?? 26;
+    final r = look.bubbleRadius;
     final fill = steer ? cs.secondaryContainer : look.bubble ?? cs.primaryContainer;
     // A custom bubble colour picks its own readable ink.
     final ink = steer ? cs.onSecondaryContainer : look.bubble == null ? cs.onPrimaryContainer
@@ -433,11 +447,12 @@ class _UserBubble extends StatelessWidget {
       alignment: Alignment.centerRight,
       child: Container(
         margin: const EdgeInsets.only(left: 48, top: 10, bottom: 6),
-        padding: const EdgeInsets.fromLTRB(18, 13, 18, 13),
-        decoration: BoxDecoration(
+        padding: const EdgeInsets.fromLTRB(17, 12, 17, 12),
+        // Rounded, with the little tail at the bottom right.
+        decoration: ShapeDecoration(
           color: fill,
-          boxShadow: const [BoxShadow(color: Color(0x1F000000), blurRadius: 12, offset: Offset(0, 2))],
-          borderRadius: BorderRadius.only(topLeft: Radius.circular(r), topRight: Radius.circular(r), bottomLeft: Radius.circular(r), bottomRight: Radius.circular(r < 8 ? r : 8)),
+          shadows: const [BoxShadow(color: Color(0x1A000000), blurRadius: 10, offset: Offset(0, 2))],
+          shape: BubbleBorder(radius: r),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (steer)
@@ -481,7 +496,7 @@ class _Reply extends StatelessWidget {
     if (text.isEmpty) return const SizedBox.shrink();
     final cs = Theme.of(context).colorScheme, t = Theme.of(context).textTheme;
     final look = Look.current;
-    final r = look.radius ?? 26;
+    final r = look.bubbleRadius;
     var writing = 0; // which writing block of this reply (blocks are built in document order)
     final name = engine.useApi ? (engine.settings.apiModel.isEmpty ? 'AI' : engine.settings.apiModel) : 'ChatGPT';
     return Padding(
@@ -503,9 +518,9 @@ class _Reply extends StatelessWidget {
         // A soft tonal bubble, so replies stay readable on any background the look sets.
         Container(
           width: double.infinity,
-          padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
+          padding: const EdgeInsets.fromLTRB(17, 11, 17, 11),
           decoration: BoxDecoration(
-            color: look.hasBackground ? cs.surfaceContainerLow.withValues(alpha: .9) : cs.surfaceContainerLow,
+            color: look.replyFill(cs),
             borderRadius: BorderRadius.only(topLeft: Radius.circular(head ? 8 : r), topRight: Radius.circular(r),
                 bottomLeft: Radius.circular(r), bottomRight: Radius.circular(r)),
             border: Border.all(color: cs.outlineVariant.withValues(alpha: .35)),
@@ -694,7 +709,8 @@ class _Composer extends StatelessWidget {
   final TextEditingController input;
   final List<Map<String, dynamic>> files;
   final bool listening, redirect;
-  final VoidCallback onSend, onMic, onAttach, onRedirect;
+  final VoidCallback onSend, onMic, onRedirect;
+  final ValueChanged<BuildContext> onAttach;
   final ValueChanged<Map<String, dynamic>> onRemoveFile;
 
   @override
@@ -726,7 +742,7 @@ class _Composer extends StatelessWidget {
           child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
             // Every control is 56 tall, so icons, text and the send button share one centre line.
             HighlightTarget(id: 'mode', child: _Slot(IconButton(tooltip: 'Mode', onPressed: c == null ? null : () => showModeSheet(context, c), icon: Icon(modeIcons[c?.mode ?? 'normal'], color: cs.primary)))),
-            HighlightTarget(id: 'attach', child: _Slot(IconButton(tooltip: running ? 'Attach to the steering message' : 'Attach files', onPressed: onAttach, icon: const Icon(Icons.add_circle_outline_rounded)))),
+            HighlightTarget(id: 'attach', child: _Slot(Builder(builder: (bc) => IconButton(tooltip: running ? 'Attach to the steering message' : 'Attach a photo, video or file', onPressed: () => onAttach(bc), icon: const Icon(Icons.add_circle_outline_rounded))))),
             Expanded(
               child: TextField(
                 controller: input,

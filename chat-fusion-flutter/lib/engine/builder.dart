@@ -12,7 +12,7 @@ final _tbName = RegExp(r'^[a-z][a-z0-9_]{2,39}$');
 const _tbMaxSteps = 30, _tbMaxCode = 30000, _tbMaxVersions = 20, _tbMaxDepth = 3, _tbMaxLogs = 60;
 const _builtinExtra = ['shizuku_exec', 'read', 'find', 'write', 'edit', 'exec', 'ask_user_to_run', 'update_plan', 'agents', 'session_finish',
   'phone_observe', 'phone_list_apps', 'phone_tap', 'phone_long_press', 'phone_swipe', 'phone_type', 'phone_key', 'phone_open_app', 'phone_wait',
-  'phone_double_tap', 'phone_drag', 'phone_sequence', 'phone_find', 'phone_wait_for', 'phone_state', 'phone_files', 'theme_set'];
+  'phone_double_tap', 'phone_drag', 'phone_sequence', 'phone_find', 'phone_wait_for', 'phone_state', 'phone_files', 'phone_media', 'theme_set'];
 
 String _clip(String s, int n) => s.length > n ? '${s.substring(0, n)}…' : s;
 

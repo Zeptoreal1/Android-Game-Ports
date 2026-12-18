@@ -312,9 +312,8 @@ object LiveSession {
     @JvmStatic fun glide(x: Float, y: Float, arrived: Runnable): Boolean {
         val o = overlays ?: return false
         if (!active) return false
-        val ms = o.travelMs(x, y)
-        o.point(x, y, false, ms)
-        main.postDelayed(arrived, ms + 40)
+        o.point(x, y, false, o.travelMs(x, y))
+        arrived.run() // the touch is instant; the pointer catches up visibly
         return true
     }
     @JvmStatic fun press(x: Float, y: Float): Boolean {

@@ -8,6 +8,7 @@ const _readOnlyTools = {
 bool readOnlyCall(Map<String, dynamic> call) {
   final t = '${call['tool']}';
   if (_readOnlyTools.contains(t)) return true;
+  if (t == 'phone_media') return call['action'] != 'copy';
   if (t == 'phone_files') return ['list', 'read', 'search', 'info'].contains(call['action']);
   if (t == 'agents') return ['read', 'list'].contains(call['action']);
   return false;
@@ -25,12 +26,13 @@ const toolArgTypes = <String, Map<String, String>>{
   'read': {'from': 'number', 'to': 'number', 'path': 'string'},
   'live_arrow': {'from': 'array', 'to': 'array', 'label': 'string'},
   'live_highlight': {'bounds': 'array', 'label': 'string', 'color': 'string'},
+  'phone_media': {'id': 'string', 'to': 'string', 'query': 'string', 'limit': 'integer'},
   'phone_files': {'to': 'string', 'path': 'string', 'name': 'string', 'text': 'string', 'content': 'string'},
   'phone_tap': {'text': 'string'},
   'tool_test': {'args': 'object'},
   'tool_execute': {'args': 'object'},
   'tool_rollback': {'version': 'number'},
-  'app_customize': {'colors': 'object', 'background': 'string', 'bubble': 'string', 'accent': 'string', 'font': 'string', 'reset': 'boolean', 'font_scale': 'number', 'radius': 'number', 'dark': 'boolean'},
+  'app_customize': {'colors': 'object', 'background': 'string', 'dim': 'number', 'bubble': 'string', 'accent': 'string', 'font': 'string', 'reset': 'boolean', 'font_scale': 'number', 'radius': 'number', 'dark': 'boolean'},
   'app_mod': {'html': 'string', 'css': 'string', 'js': 'string'},
   'app_highlight': {'seconds': 'number', 'target': 'string', 'text': 'string', 'find': 'string', 'tab': 'string'},
   'app_navigate': {'to': 'string'},

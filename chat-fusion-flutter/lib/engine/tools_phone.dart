@@ -56,6 +56,9 @@ extension PhoneTools on Engine {
     if (s.files != 'off' && files['granted'] == true) {
       out.add("phone_files {action: list|read|write|mkdir|move|search|info|delete, path, content?, to?, name?, text?} — the phone's shared storage (/sdcard). search takes a glob name and/or regex text. delete always asks the user.");
     }
+    if (s.files != 'off') {
+      out.add('phone_media {action: list|copy|allow, kind?: image|video|any, limit?: 60, query?, id?, to?} — the phone gallery (photos and videos). list gives ids such as "image:123" with name, size, date, width/height and video length (query filters by name); copy {id, to?} copies one into the project (to: a folder or file path; default media/), so you can read it, edit it or use it as a background with app_customize {background: "<path or id>"}; allow shows Android\'s permission dialog to the user if the gallery is not allowed yet.');
+    }
     if (s.shizuku != 'off' && shz['granted'] == true) {
       out.add("shizuku_exec {command, timeout?: 60} — run a shell command as Android's ${shz['as'] ?? 'shell'} user through Shizuku: input tap/swipe/text, screencap, am start, pm list packages, pm grant, settings, cmd, dumpsys. Destructive commands only when the user asked for exactly that.");
     }
@@ -78,11 +81,13 @@ extension PhoneTools on Engine {
         'phone_find' => 'Find “${c['text']}” on screen',
         'phone_wait_for' => 'Wait for “${c['text']}”',
         'phone_state' => 'Read the phone state',
+        'phone_media' => c['action'] == 'copy' ? 'Copy ${c['id']} from the gallery' : 'Look through the gallery',
         _ => '${c['tool']}',
       };
 
   Future<Map<String, dynamic>> phoneTool(Chat c, Item card, String t, Map<String, dynamic> a) async {
     if (t == 'phone_files') return _filesTool(c, card, a);
+    if (t == 'phone_media') return _mediaTool(c, card, a);
     if (t == 'shizuku_exec') return _shizukuTool(c, card, a);
     await refreshPhone();
     final see = _seeTools.contains(t);
@@ -191,6 +196,43 @@ extension PhoneTools on Engine {
       default:
         return {'ok': false, 'error': 'Unknown phone tool ${a['tool']}'};
     }
+  }
+
+  Future<Map<String, dynamic>> _mediaTool(Chat c, Item card, Map<String, dynamic> a) async {
+    if (settings.files == 'off') return {'ok': false, 'error': 'Phone files and media are turned off in Settings'};
+    final act = '${a['action'] ?? 'list'}';
+    switch (act) {
+      case 'allow':
+        if ((await Native.json('permStatus'))['media'] == true) return {'ok': true, 'allowed': true};
+        await Native.raw('permRequest', ['media']);
+        for (var i = 0; i < 40; i++) {
+          await Future.delayed(const Duration(milliseconds: 500));
+          if ((await Native.json('permStatus'))['media'] == true) return {'ok': true, 'allowed': true};
+        }
+        return {'ok': false, 'error': 'The user has not allowed photos and videos (Android asked them).'};
+      case 'list':
+        final r = await mediaList(kind: '${a['kind'] ?? 'any'}', limit: _i(a['limit'], 60).clamp(1, 300), query: '${a['query'] ?? ''}');
+        if (r['needs'] == 'media') {
+          return {'ok': false, 'error': 'Photos and videos are not allowed yet. Call phone_media {action: "allow"} to show Android\'s dialog, or ask the user to open + → Photos and tap Allow access.'};
+        }
+        card.meta = '${(r['items'] as List?)?.length ?? 0} items';
+        return r;
+      case 'copy':
+        final id = '${a['id'] ?? ''}'.replaceFirst('gallery:', '');
+        if (!RegExp(r'^(image|video):\d+$').hasMatch(id)) return {'ok': false, 'error': 'id must be one from phone_media list, such as "image:123"'};
+        final to = '${a['to'] ?? 'media'}';
+        final dest = _inProject(c, to);
+        if (!await _approve(c, card, 'Copy $id from your gallery to $to', settings.files)) return {'ok': false, 'error': 'The user denied this'};
+        final r = await mediaCopy(id, dest);
+        if (r['ok'] == true) {
+          final ws = Store.workspace.path;
+          final p = '${r['path']}';
+          card.meta = p.startsWith(ws) ? p.substring(ws.length + 1) : p;
+          return {...r, 'path': card.meta};
+        }
+        return r;
+    }
+    return {'ok': false, 'error': 'action must be list, copy or allow'};
   }
 
   Future<Map<String, dynamic>> _filesTool(Chat c, Item card, Map<String, dynamic> a) async {

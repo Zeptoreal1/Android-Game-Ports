@@ -89,6 +89,9 @@ class _Run {
   HttpClient? http; // the API provider's open request, closed on Stop or redirect
 }
 
+/// Whether [path] is a video the background can play.
+bool isVideoPath(String path) => RegExp(r'\.(mp4|webm|mkv|mov|3gp|m4v)$', caseSensitive: false).hasMatch(path);
+
 class Engine extends ChangeNotifier {
   final settings = Settings();
   final List<Chat> chats = [];
@@ -1174,10 +1177,13 @@ class Engine extends ChangeNotifier {
       final busy = st['busy'] == true || rt.mcpInFlight > 0;
       final confirmed = send['status'] == 'sent' && send['sentAt'] != null && DateTime.now().millisecondsSinceEpoch - (send['sentAt'] as num) > 2500;
       final isNew = st.containsKey('fresh') ? st['fresh'] == true : assistantCount > baseline;
-      final went = item != null || busy || confirmed || userCount > usersBefore || isNew;
+      // A pressed Send button alone is not proof: where user messages can be counted, the
+      // message went only once a new one shows up (or the reply starts).
+      final countable = userCount > 0 || usersBefore > 0;
+      final went = item != null || busy || userCount > usersBefore || isNew || (confirmed && !countable);
       if (went) markSent();
       final stuck = send['status'] == 'failed' || send['status'] == 'stuck';
-      if (!went && (stuck || DateTime.now().difference(sentAt).inSeconds > 12)) {
+      if (!went && (stuck || DateTime.now().difference(sentAt).inSeconds > (confirmed && countable ? 6 : 12))) {
         if (resends >= 3) throw Exception("ChatGPT didn't accept the message after 4 tries (page).");
         resends++;
         if (resends == 3) {

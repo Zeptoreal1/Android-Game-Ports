@@ -232,3 +232,13 @@ Codex reads this file and CI.json at the start of repository work. The scheduled
 - Live pill: `live/LiveControls.kt` rewritten (caption(), expanding detail). `LiveSession.say` and final heard text also show as captions.
 - Live rules: `Settings.liveRules` (defaults `defaultLiveRules`), appended to `liveText`.
 - Not verified on a device: icon finding on real launchers (labels and descriptions vary by launcher; the drawer gesture is assumed to be a swipe up), glide timings, pill layout on narrow screens.
+
+## Chat Fusion 4.8.0 Flutter (verified facts)
+
+- Version 4.8.0+110; release arm64 APK (22.2 MB) builds and passes apksigner verify (test keystore). `flutter analyze` shows no errors; Dart 52 tests and Kotlin/JVM 31 tests pass; 35 goldens (new 20-bubbles, 20b-bubbles-default, 21-attach-menu).
+- Media: `MediaAccess.java` (MediaStore list/thumb/copy; ids `image:N`/`video:N`; copies must stay inside the app data dir), `CameraOutput.java` (private FileProvider-like ContentProvider for ACTION_IMAGE_CAPTURE), and in MainActivity `pickMedia`/`takePhoto`/`attachMedia`. Permissions: READ_MEDIA_IMAGES/VIDEO (33+), READ_EXTERNAL_STORAGE (≤32), requested only from the user's tap or `phone_media allow` (Android's own dialog).
+- UI: `lib/ui/gallery.dart` (showGallery, showAttachMenu); `BubbleBorder` and `Look.replyFill`/`bubbleRadius` in `look.dart`; `VideoBackdrop` (video_player) for `background.type == video`, with `dim`.
+- Send fix (`engine._sendAndWait` + `chatgpt-page.js resend`): where user messages are countable, `status: sent` alone is not proof; after 6 s without a new user message the text is retyped and resent once per try. Checked in headless Chromium with a mock composer that drops the first send (it resent once, with no duplicate). Not checked against live chatgpt.com. The user's report ("msgs don't send sometimes", composer placeholder "Work with ChatGPT") is not reproduced here.
+- Cursor: taps fire immediately; glide is visual only (`travelMs` 0 or 160–300 ms).
+- Not verified on a device: camera capture, MediaStore listing and thumbnails, video background playback, the media permission flow, and the new send behaviour on the real page.
+

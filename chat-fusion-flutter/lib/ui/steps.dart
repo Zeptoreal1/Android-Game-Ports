@@ -61,6 +61,7 @@ StepInfo stepInfo(Item it) {
     'phone_observe' => StepInfo(Icons.screenshot_monitor_rounded,
         running ? 'Looking at the screen' : it.ok == false ? "Couldn't see the screen" : 'Looked at the screen',
         it.meta == 'needs-accessibility' ? '' : it.meta ?? ''),
+    'phone_media' => StepInfo(Icons.photo_library_outlined, a['action'] == 'copy' ? 'Gallery · copy' : 'Gallery', '${a['id'] ?? a['query'] ?? a['kind'] ?? ''}'),
     'phone_files' => StepInfo(Icons.folder_open_rounded, 'Phone files · ${a['action'] ?? 'list'}', '${a['path'] ?? ''}', mono: true),
     'github_pr' => StepInfo(Icons.merge_type_rounded, running ? 'Opening a pull request' : 'Pull request', it.meta ?? _one(a['title'])),
     'theme_set' => StepInfo(Icons.palette_outlined, 'Restyled the app', '${a['accent'] ?? ''}'),

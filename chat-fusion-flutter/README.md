@@ -1,8 +1,20 @@
-# Chat Fusion 4.7.0 (Flutter, Material 3 Expressive)
+# Chat Fusion 4.8.0 (Flutter, Material 3 Expressive)
 
 A native Flutter rewrite of Chat Fusion. It sits next to the web-view app in `chat-fusion-android/`, which keeps working. It uses its own package name, `io.chatfusion.flutter`, so both can be installed side by side.
 
 ![Chat Fusion 4.2](../docs/flutter/promo-4.2.png)
+
+## 4.8.0
+
+- **Attach menu:** the + button opens a rounded menu with Camera, Photos and Files. Camera takes a photo with the phone's camera app and attaches it. Photos opens Chat Fusion's own gallery.
+- **Gallery:** a rounded sheet with All, Photos and Videos tabs. It shows the newest items first, with video lengths and numbered multi-select (up to 10). It also has Browse files and a card asking for photo and video access on first use.
+- **Photo and video backgrounds:** Settings → Customise → Background photo or video, with a Dim slider and a remove button. Videos play muted on a loop and pause while the app is in the background. app_customize accepts video paths, gallery ids (`image:123`, `video:45`) and `dim`.
+- **Gallery for the AI:** the new `phone_media` tool does three things. `list` reads photos and videos by kind or name. `copy` copies one into the project and asks you first. `allow` shows Android's own permission dialog.
+- **Bubbles:** your messages are rounded (22 by default) with a small tail at the bottom right. Replies take a soft tint of your bubble colour (pink bubbles give pink-tinted replies, not grey). `colors: {replies: "#…"}` now really colours them. Short replies no longer have extra space under the text.
+- **Sending:** a pressed Send button no longer counts as sent by itself. If no new message appears on ChatGPT within 6 s, the message is typed again and sent once more, without duplicates. The Send button is also found in ChatGPT's newer composer, and "Stop dictation"/voice buttons are no longer mistaken for a running reply.
+- **Cursor taps are instant:** the tap happens right away and the cursor glide (0.16 to 0.3 s) is only visual.
+
+![Bubbles](../docs/flutter/20-bubbles.png) ![Attach menu](../docs/flutter/21-attach-menu.png)
 
 ## 4.7.0
 

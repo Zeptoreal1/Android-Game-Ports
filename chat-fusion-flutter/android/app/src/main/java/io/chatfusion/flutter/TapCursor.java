@@ -82,10 +82,11 @@ final class TapCursor {
     /** Glide time for a trip of [px] pixels: slow enough to follow with the eye. */
     static long travelMs(double px, float density) {
         if (px < 4 * density) return 0; // already there
-        return (long) Math.max(280, Math.min(750, px / density * 1.4));
+        return (long) Math.max(160, Math.min(300, px / density * 0.6));
     }
 
-    /** Glides to (x, y) in screen pixels, then runs [arrived]. Trips take 0.28 to 0.75 s. */
+    /** Glides to (x, y) in screen pixels (0.16 to 0.3 s, so the eye can follow it) and runs
+     *  [arrived] at once: the touch never waits for the animation. */
     void moveTo(float x, float y, Runnable arrived) {
         main.removeCallbacks(fade);
         if (!ensure()) { arrived.run(); return; }
@@ -102,7 +103,8 @@ final class TapCursor {
         float dx = left - cursor.getTranslationX(), dy = top - cursor.getTranslationY();
         long ms = travelMs(Math.hypot(dx, dy), d);
         cursor.animate().alpha(1f).translationX(left).translationY(top).setDuration(ms).setInterpolator(glide)
-                .withEndAction(() -> { main.postDelayed(arrived, 60); main.postDelayed(fade, IDLE_MS); }).start();
+                .withEndAction(() -> main.postDelayed(fade, IDLE_MS)).start();
+        arrived.run();
     }
 
     /** The press: the cursor squashes and a ring spreads from the tip. */

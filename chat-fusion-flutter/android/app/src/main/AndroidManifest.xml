@@ -11,6 +11,9 @@
     <!-- Opt-in "All files access" for phone_files; only granted if the user turns it on. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <!-- Lets the MCP page start cloudflared in Termux. -->
     <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
@@ -50,6 +53,11 @@
                 <data android:scheme="chatfusion" android:host="tunnel" />
             </intent-filter>
         </activity>
+        <provider
+            android:name=".CameraOutput"
+            android:authorities="io.chatfusion.flutter.camera"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="io.chatfusion.flutter.shizuku"
@@ -98,6 +106,7 @@
 
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
     <queries>
+        <intent><action android:name="android.media.action.IMAGE_CAPTURE" /></intent>
         <package android:name="com.termux" />
         <package android:name="moe.shizuku.privileged.api" />
         <intent><action android:name="android.speech.RecognitionService" /></intent>

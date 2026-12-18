@@ -7,6 +7,7 @@ import '../main.dart';
 import 'chat.dart' show modeIcons, modeBlurbs;
 import 'expressive.dart';
 import 'look.dart';
+import 'gallery.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -168,6 +169,7 @@ class SettingsScreen extends StatelessWidget {
                   title: const Text('Current look'),
                   subtitle: Text(_lookSummary(s.look)),
                 ),
+                const _BackgroundPicker(),
                 for (final m in s.mods)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
@@ -230,7 +232,14 @@ String _lookSummary(Map<String, dynamic> look) {
   if (look.isEmpty) return 'Stock';
   final parts = <String>[];
   final bg = look['background'];
-  if (bg is Map) parts.add('background: ${bg['type']}${bg['type'] == 'mod' ? ' ${bg['id']}' : ''}');
+  if (bg is Map) {
+    parts.add(switch (bg['type']) {
+      'video' => 'video background',
+      'image' => 'photo background',
+      'mod' => 'background: mod ${bg['id']}',
+      _ => 'background: ${bg['type']}',
+    });
+  }
   if (look['font'] != null) parts.add('font: ${look['font']}');
   if (look['fontScale'] != null) parts.add('text ×${(look['fontScale'] as num).toStringAsFixed(2)}');
   if (look['radius'] != null) parts.add('radius ${(look['radius'] as num).round()}');
@@ -415,5 +424,63 @@ class _ApiFieldsState extends State<_ApiFields> {
         ),
       ]),
     );
+  }
+}
+
+/// Settings → Customise: a photo or video from the gallery (or files) behind the app, how
+/// dark to make it, and a way to remove it.
+class _BackgroundPicker extends StatelessWidget {
+  const _BackgroundPicker();
+
+  Future<void> _choose(BuildContext context) async {
+    final pick = await showGallery(context, multi: false, action: 'Use');
+    if (pick == null) return;
+    Map<String, dynamic> r;
+    if (pick.browse) {
+      r = await engine.pickMedia();
+    } else if (pick.ids.isNotEmpty) {
+      r = await engine.mediaCopy(pick.ids.first);
+    } else {
+      return;
+    }
+    if (r['ok'] != true) {
+      if (r['cancelled'] != true) engine.toast('${r['error']}');
+      return;
+    }
+    engine.setBackgroundFile('${r['path']}', dim: .25);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = engine.settings.look['background'];
+    final media = bg is Map && (bg['type'] == 'image' || bg['type'] == 'video');
+    final dim = media ? ((bg['dim'] as num?)?.toDouble() ?? .25) : .25;
+    return Column(children: [
+      ListTile(
+        leading: Icon(media && bg['type'] == 'video' ? Icons.movie_outlined : Icons.photo_library_outlined),
+        title: const Text('Background photo or video'),
+        subtitle: Text(media ? '${bg['path']}'.split('/').last : 'Pick one from your gallery; videos play muted on a loop'),
+        trailing: media
+            ? IconButton(tooltip: 'Remove background', icon: const Icon(Icons.close_rounded), onPressed: () {
+                engine.update((x) => x.look = {...x.look}..remove('background'));
+              })
+            : const Icon(Icons.chevron_right_rounded),
+        onTap: () => _choose(context),
+      ),
+      if (media)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Row(children: [
+            const Icon(Icons.brightness_6_outlined, size: 20),
+            const SizedBox(width: 8),
+            const Text('Dim'),
+            Expanded(child: Slider(
+              value: dim.clamp(0, .8), max: .8, divisions: 16,
+              label: '${(dim * 100).round()}%',
+              onChanged: (v) => engine.update((x) => x.look = {...x.look, 'background': {...bg, 'dim': v}}),
+            )),
+          ]),
+        ),
+    ]);
   }
 }

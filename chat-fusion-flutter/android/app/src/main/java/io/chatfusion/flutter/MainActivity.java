@@ -154,6 +154,35 @@ public class MainActivity extends FlutterActivity {
 
     @Override
     public void onActivityResult(int req, int res, Intent data) {
+        if (req == TAKE_PHOTO) {
+            String cb = pendingPhoto; pendingPhoto = null;
+            java.io.File f = photoFile; photoFile = null;
+            if (cb == null) return;
+            if (res != RESULT_OK || f == null || !f.exists() || f.length() == 0) {
+                if (f != null) //noinspection ResultOfMethodCallIgnored
+                    f.delete();
+                reply(cb, "{\"ok\":false,\"cancelled\":true,\"error\":\"No photo was taken\"}");
+                return;
+            }
+            try {
+                pool.execute(() -> {
+                    String r = copyPicked(java.util.Collections.singletonList(CameraOutput.uriFor(f.getName())));
+                    //noinspection ResultOfMethodCallIgnored
+                    f.delete();
+                    reply(cb, r);
+                });
+            } catch (java.util.concurrent.RejectedExecutionException e) { reply(cb, "{\"ok\":false,\"error\":\"The app is closing\"}"); }
+            return;
+        }
+        if (req == PICK_MEDIA) {
+            String cb = pendingMedia; pendingMedia = null;
+            if (cb == null) return;
+            Uri u = res == RESULT_OK && data != null ? data.getData() : null;
+            if (u == null) { reply(cb, "{\"ok\":false,\"cancelled\":true,\"error\":\"Nothing was picked\"}"); return; }
+            try { pool.execute(() -> reply(cb, MediaAccess.copyUri(this, u, MediaAccess.mediaDir(this)))); }
+            catch (java.util.concurrent.RejectedExecutionException e) { reply(cb, "{\"ok\":false,\"error\":\"The app is closing\"}"); }
+            return;
+        }
         if (req == PICK_FILES) {
             String cb = pendingPick; pendingPick = null;
             if (cb == null) return;
@@ -167,6 +196,47 @@ public class MainActivity extends FlutterActivity {
             return;
         }
         super.onActivityResult(req, res, data);
+    }
+
+    // ---- camera: a new photo, attached like a picked file ----
+    static final int TAKE_PHOTO = 15;
+    private String pendingPhoto;
+    private java.io.File photoFile;
+
+    void takePhoto(String cb) {
+        runOnMain(() -> {
+            if (pendingPhoto != null) { reply(cb, "{\"ok\":false,\"busy\":true,\"error\":\"The camera is already open\"}"); return; }
+            String name = "cam-" + System.currentTimeMillis() + ".jpg";
+            java.io.File f = new java.io.File(CameraOutput.dir(this), name);
+            Uri out = CameraOutput.uriFor(name);
+            Intent i = new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE);
+            i.putExtra(android.provider.MediaStore.EXTRA_OUTPUT, out);
+            i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            i.setClipData(android.content.ClipData.newRawUri("photo", out));
+            pendingPhoto = cb;
+            photoFile = f;
+            try { startActivityForResult(i, TAKE_PHOTO); }
+            catch (ActivityNotFoundException | SecurityException e) { pendingPhoto = null; photoFile = null; reply(cb, "{\"ok\":false,\"error\":\"No camera app is available\"}"); }
+        });
+    }
+
+    // ---- photo / video picker: one file, kept in the app's media folder (backgrounds etc.) ----
+    static final int PICK_MEDIA = 14;
+    private String pendingMedia;
+
+    /** kind: image | video | any (photos and videos). */
+    void pickMedia(String kind, String cb) {
+        runOnMain(() -> {
+            if (pendingMedia != null) { reply(cb, "{\"ok\":false,\"busy\":true,\"error\":\"A picker is already open\"}"); return; }
+            pendingMedia = cb;
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            if ("image".equals(kind)) i.setType("image/*");
+            else if ("video".equals(kind)) i.setType("video/*");
+            else { i.setType("*/*"); i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"}); }
+            try { startActivityForResult(i, PICK_MEDIA); }
+            catch (ActivityNotFoundException e) { pendingMedia = null; reply(cb, "{\"ok\":false,\"error\":\"No picker on this phone\"}"); }
+        });
     }
 
     // ---- file picker: copies picked files into the app cache so they can go to ChatGPT ----
@@ -186,6 +256,14 @@ public class MainActivity extends FlutterActivity {
             try { startActivityForResult(i, PICK_FILES); }
             catch (ActivityNotFoundException e) { pendingPick = null; reply(cb, "{\"ok\":false,\"error\":\"No file picker on this phone\"}"); }
         });
+    }
+
+    /** Attaches photos / videos chosen in the in-app gallery ("image:123"), like picked files. */
+    String attachMedia(org.json.JSONArray ids) {
+        java.util.List<Uri> uris = new java.util.ArrayList<>();
+        try { for (int i = 0; i < ids.length(); i++) uris.add(MediaAccess.uriOf(ids.getString(i))); }
+        catch (Exception e) { return "{\"ok\":false,\"error\":\"bad id\"}"; }
+        return copyPicked(uris);
     }
 
     static final int MAX_PICK = 10;

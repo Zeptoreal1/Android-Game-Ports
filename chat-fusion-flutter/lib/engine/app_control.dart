@@ -43,7 +43,7 @@ const colorAliases = <String, String>{
   'tertiary': 'tertiary', 'highlights': 'tertiaryContainer', 'tertiary_container': 'tertiaryContainer', 'on_tertiary_container': 'onTertiaryContainer',
   'surface': 'surface', 'screens': 'surface',
   'nav': 'surfaceContainerHighest', 'tab_bar': 'surfaceContainerHighest',
-  'composer': 'surfaceContainerHigh', 'input': 'surfaceContainerHigh', 'replies': 'surfaceContainer',
+  'composer': 'surfaceContainerHigh', 'input': 'surfaceContainerHigh', 'replies': 'reply', 'reply_bubble': 'reply', 'reply_bubbles': 'reply',
   'cards': 'surfaceContainerLow', 'sheets': 'surfaceContainerLow',
   'text': 'onSurface', 'muted_text': 'onSurfaceVariant',
   'borders': 'outlineVariant', 'outline': 'outline', 'error': 'error',
@@ -61,7 +61,7 @@ int? parseHex(Object? v) {
 extension AppControl on Engine {
   List<String> appToolLines() => [
         if (settings.appControl) ...[
-          'app_customize {background?, colors?, font_scale?, font?, radius?, bubble?, accent?, dark?, reset?} — restyle Chat Fusion itself. colors: {name: "#rrggbb" or "none"} paints any part directly (text on it gets a readable colour automatically): buttons (send, filled buttons, switches, selected tab), button_text, tonal_buttons, chips (selected chips and the tab indicator), chip_text, highlights, screens, nav (the bottom tab bar), composer, replies, cards (and sheets), text, muted_text, borders, error, pill and pill_accent (the floating pill shown over other apps). background: "none", "#rrggbb", "#a,#b[,#c]" (a gradient, top to bottom), an image path in the project, or "mod:<id>" for an HTML mod; font_scale 0.8–1.6; font: inter|serif|mono|rounded; radius 4–40 (message bubbles); bubble: "#rrggbb" (your messages); reset: true puts everything back',
+          'app_customize {background?, dim?, colors?, font_scale?, font?, radius?, bubble?, accent?, dark?, reset?} — restyle Chat Fusion itself. colors: {name: "#rrggbb" or "none"} paints any part directly (text on it gets a readable colour automatically): buttons (send, filled buttons, switches, selected tab), button_text, tonal_buttons, chips (selected chips and the tab indicator), chip_text, highlights, screens, nav (the bottom tab bar), composer, replies (the reply bubbles; by default they take a soft tint of your bubble colour), cards (and sheets), text, muted_text, borders, error, pill and pill_accent (the floating pill shown over other apps). background: "none", "#rrggbb", "#a,#b[,#c]" (a gradient, top to bottom), a photo or video path in the project (mp4, webm, mov, mkv, 3gp and m4v play muted on a loop), a gallery item such as "image:123" or "video:45" (ids from phone_media list), or "mod:<id>" for an HTML mod; dim 0–0.8 darkens a photo or video background (default 0.25); font_scale 0.8–1.6; font: inter|serif|mono|rounded; radius 4–40 (message bubble corners, default 22); bubble: "#rrggbb" (your messages); reset: true puts everything back',
           'app_mod {action: add|update|remove|list, id?, title?, place?: panel|background|chats, html?, css?, js?} — add HTML/CSS/JavaScript to the app. It runs in a sandboxed web view with no access to the app, files or the phone. panel = a card in Settings → Customise (tap to open full screen), chats = a card on top of the Chats tab, background = behind the whole app',
           'app_highlight {target?, find?, tab?, text?, seconds?: 6} — ring ONE specific control with a short label so the user sees exactly where it is. Ring the most specific thing asked about, never a whole section when a control was asked for. Use a named target (${appTargets.keys.join(', ')}; settings.accent = the accent colour swatches) or find: words shown on the control, e.g. {"find": "Reset appearance", "tab": "settings"} (any button, switch, tile or chip on that tab)',
           'app_navigate {to: ${appTabs.keys.join('|')}} — switch the app to a tab',
@@ -73,7 +73,7 @@ extension AppControl on Engine {
     if (!settings.appControl) return {'ok': false, 'error': 'App control is turned off in Settings → Customise'};
     switch (t) {
       case 'app_customize':
-        return _customize(a);
+        return await _customize(a);
       case 'app_mod':
         return _mod(a);
       case 'app_navigate':
@@ -113,7 +113,7 @@ extension AppControl on Engine {
     return {'ok': false, 'error': 'Unknown tool "$t"'};
   }
 
-  Map<String, dynamic> _customize(Map<String, dynamic> a) {
+  Future<Map<String, dynamic>> _customize(Map<String, dynamic> a) async {
     final look = Map<String, dynamic>.from(settings.look);
     final changed = <String>[];
     if (a['reset'] == true) {
@@ -132,12 +132,23 @@ extension AppControl on Engine {
         final cols = [for (final p in b.split(',')) parseHex(p)];
         if (cols.isEmpty || cols.any((x) => x == null)) return {'ok': false, 'error': 'background colours must be #rrggbb, separated by commas'};
         look['background'] = cols.length == 1 ? {'type': 'color', 'colors': cols} : {'type': 'gradient', 'colors': cols};
+      } else if (RegExp(r'^(gallery:)?(image|video):\d+$').hasMatch(b)) {
+        // A photo or video straight from the phone's gallery (ids from phone_media list).
+        final r = await mediaCopy(b.replaceFirst('gallery:', ''));
+        if (r['ok'] != true) return {'ok': false, 'error': '${r['error'] ?? 'Could not copy $b from the gallery'}', if (r['needs'] != null) 'needs': r['needs']};
+        look['background'] = {'type': isVideoPath('${r['path']}') || b.contains('video:') ? 'video' : 'image', 'path': '${r['path']}'};
       } else {
         final f = File(b.startsWith('/') ? b : '${Store.workspace.path}/$b');
-        if (!f.existsSync()) return {'ok': false, 'error': 'No image at $b'};
-        look['background'] = {'type': 'image', 'path': f.path};
+        if (!f.existsSync()) return {'ok': false, 'error': 'No photo or video at $b'};
+        look['background'] = {'type': isVideoPath(f.path) ? 'video' : 'image', 'path': f.path};
       }
       changed.add('background');
+    }
+    if (a.containsKey('dim')) {
+      final v = num.tryParse('${a['dim']}');
+      if (v == null) return {'ok': false, 'error': 'dim must be a number from 0 to 0.8'};
+      if (look['background'] is Map) look['background'] = {...look['background'] as Map, 'dim': v.toDouble().clamp(0, .8)};
+      changed.add('dim');
     }
     if (a['colors'] is Map) {
       final cols = Map<String, dynamic>.from(look['colors'] is Map ? look['colors'] as Map : const {});
@@ -192,7 +203,7 @@ extension AppControl on Engine {
       changed.add('accent');
     }
     if (a['dark'] is bool) { settings.dark = a['dark']; changed.add('dark'); }
-    if (changed.isEmpty) return {'ok': false, 'error': 'Nothing to change: give background, colors, font_scale, font, radius, bubble, accent, dark or reset'};
+    if (changed.isEmpty) return {'ok': false, 'error': 'Nothing to change: give background, dim, colors, font_scale, font, radius, bubble, accent, dark or reset'};
     settings.look = look;
     touch();
     syncNativeLook();

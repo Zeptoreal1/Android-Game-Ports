@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:video_player/video_player.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
@@ -34,6 +35,75 @@ class Look {
           for (final e in (m['colors'] as Map).entries) if (e.value is int) '${e.key}': e.value as int,
       };
   String get key => jsonEncode(m);
+
+  /// Bubble corner radius: rounded, not a pill.
+  double get bubbleRadius => radius ?? 22;
+
+  /// The reply bubble: the colour set for replies, else a soft tint of the user's bubble colour
+  /// (or the theme's), so a pink look gives pink-tinted replies rather than grey ones.
+  Color replyFill(ColorScheme cs) {
+    final set = colors['reply'];
+    if (set != null) return Color(set);
+    final base = Color.lerp(cs.surfaceContainerLow, bubble ?? cs.primaryContainer, .22)!;
+    return hasBackground ? base.withValues(alpha: .92) : base;
+  }
+}
+
+/// A message bubble: rounded corners with a small curled tail at the bottom corner on
+/// [tailRight]'s side (no tail when [tail] is false).
+class BubbleBorder extends ShapeBorder {
+  const BubbleBorder({this.radius = 22, this.tailRight = true, this.tail = true, this.side = BorderSide.none});
+  final double radius;
+  final bool tailRight, tail;
+  final BorderSide side;
+  static const tailWidth = 7.0;
+
+  @override
+  EdgeInsetsGeometry get dimensions => tail ? (tailRight ? const EdgeInsets.only(right: tailWidth) : const EdgeInsets.only(left: tailWidth)) : EdgeInsets.zero;
+
+  Path _path(Rect rect) {
+    final r = radius.clamp(0, rect.shortestSide / 2).toDouble();
+    if (!tail) return Path()..addRRect(RRect.fromRectAndRadius(rect, Radius.circular(r)));
+    final body = tailRight
+        ? Rect.fromLTRB(rect.left, rect.top, rect.right - tailWidth, rect.bottom)
+        : Rect.fromLTRB(rect.left + tailWidth, rect.top, rect.right, rect.bottom);
+    final p = Path()..addRRect(RRect.fromRectAndRadius(body, Radius.circular(r)));
+    final b = rect.bottom;
+    final t = Path();
+    if (tailRight) {
+      final x = body.right;
+      t
+        ..moveTo(x - 2, b - 18)
+        ..quadraticBezierTo(x, b - 4, rect.right, b) // the tip
+        ..quadraticBezierTo(x - 6, b + .5, x - 16, b - 4)
+        ..close();
+    } else {
+      final x = body.left;
+      t
+        ..moveTo(x + 2, b - 18)
+        ..quadraticBezierTo(x, b - 4, rect.left, b)
+        ..quadraticBezierTo(x + 6, b + .5, x + 16, b - 4)
+        ..close();
+    }
+    return Path.combine(PathOperation.union, p, t);
+  }
+
+  @override
+  Path getOuterPath(Rect rect, {TextDirection? textDirection}) => _path(rect);
+  @override
+  Path getInnerPath(Rect rect, {TextDirection? textDirection}) => _path(rect.deflate(side.width));
+  @override
+  void paint(Canvas canvas, Rect rect, {TextDirection? textDirection}) {
+    if (side.style == BorderStyle.none || side.width == 0) return;
+    canvas.drawPath(_path(rect.deflate(side.width / 2)), side.toPaint());
+  }
+
+  @override
+  ShapeBorder scale(double t) => BubbleBorder(radius: radius * t, tailRight: tailRight, tail: tail, side: side.scale(t));
+  @override
+  bool operator ==(Object o) => o is BubbleBorder && o.radius == radius && o.tailRight == tailRight && o.tail == tail && o.side == side;
+  @override
+  int get hashCode => Object.hash(radius, tailRight, tail, side);
 }
 
 /// Text colour that reads on [c].
@@ -95,6 +165,8 @@ class AppBackdrop extends StatelessWidget {
         layer = f.existsSync()
             ? Image.file(f, fit: BoxFit.cover, errorBuilder: (_, _, _) => const SizedBox.shrink())
             : const SizedBox.shrink();
+      case 'video':
+        layer = VideoBackdrop(key: ValueKey('vid-${bg['path']}'), path: '${bg['path']}');
       case 'mod':
         final mod = engine.settings.mods.where((x) => x['id'] == bg['id']).firstOrNull;
         layer = mod == null ? const SizedBox.shrink() : IgnorePointer(child: ModView(key: ValueKey('bg-${mod['id']}-${mod.hashCode}'), mod: mod));
@@ -104,6 +176,9 @@ class AppBackdrop extends StatelessWidget {
     return Stack(children: [
       Positioned.fill(child: ColoredBox(color: Theme.of(context).colorScheme.surface)),
       Positioned.fill(child: layer),
+      // A photo or video is dimmed a little (or as much as the look says) so text stays readable.
+      if ((bg['dim'] as num?) != 0 && (bg['type'] == 'image' || bg['type'] == 'video' || bg['dim'] != null))
+        Positioned.fill(child: IgnorePointer(child: ColoredBox(color: Colors.black.withValues(alpha: ((bg['dim'] as num?)?.toDouble() ?? .25).clamp(0, .8))))),
       Positioned.fill(child: child),
     ]);
   }
@@ -440,4 +515,63 @@ class _Ring extends CustomPainter {
 
   @override
   bool shouldRepaint(_Ring old) => old.t != t || old.color != color;
+}
+
+
+/// A video file playing behind the app: muted, looping, covering the screen. It pauses while
+/// the app is in the background, and a file that cannot play shows nothing.
+class VideoBackdrop extends StatefulWidget {
+  const VideoBackdrop({super.key, required this.path});
+  final String path;
+  @override
+  State<VideoBackdrop> createState() => _VideoBackdropState();
+}
+
+class _VideoBackdropState extends State<VideoBackdrop> with WidgetsBindingObserver {
+  VideoPlayerController? _c;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final f = File(widget.path);
+    if (!f.existsSync()) { _failed = true; return; }
+    final c = VideoPlayerController.file(f, videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true));
+    _c = c;
+    c.initialize().then((_) async {
+      await c.setVolume(0);
+      await c.setLooping(true);
+      await c.play();
+      if (mounted) setState(() {});
+    }).catchError((Object _) {
+      if (mounted) setState(() => _failed = true);
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState s) {
+    final c = _c;
+    if (c == null || !c.value.isInitialized) return;
+    if (s == AppLifecycleState.resumed) { c.play(); } else if (s == AppLifecycleState.paused) { c.pause(); }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _c?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = _c;
+    if (_failed || c == null || !c.value.isInitialized) return const SizedBox.shrink();
+    return ClipRect(
+      child: FittedBox(
+        fit: BoxFit.cover,
+        child: SizedBox(width: c.value.size.width, height: c.value.size.height, child: VideoPlayer(c)),
+      ),
+    );
+  }
 }
