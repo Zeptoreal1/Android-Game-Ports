@@ -1,0 +1,47 @@
+name: Axiom Geode mod (Android64)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "axiom/**"
+      - ".github/workflows/axiom-build.yml"
+
+jobs:
+  build:
+    name: Build axiom.performance.geode
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the mod
+        id: build
+        uses: geode-sdk/build-geode-mod@main
+        with:
+          path: axiom
+          target: Android64
+          build-config: Release
+
+      - name: Check the package contains an arm64 Android library
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="${{ steps.build.outputs.build-output }}"
+          ls -la "$out"
+          pkg=$(ls "$out"/*.geode | head -1)
+          mkdir -p /tmp/axiom-check
+          unzip -o -q "$pkg" -d /tmp/axiom-check
+          find /tmp/axiom-check -type f | sort
+          so=$(find /tmp/axiom-check -name '*.android64.so' | head -1)
+          test -n "$so"
+          file "$so"
+          file "$so" | grep -q "ARM aarch64"
+          echo "Exported/needed symbols check:"
+          readelf -d "$so" | grep NEEDED
+          ls -la "$so"
+          sha256sum "$pkg"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: axiom.performance.geode
+          path: ${{ steps.build.outputs.build-output }}

@@ -1,0 +1,189 @@
+// Axiom: measurement-first performance mod for Geometry Dash 2.2091 on Android.
+//
+// Every hook below calls the original function exactly once, with the original arguments,
+// on the original thread. Axiom only times the calls, counts things the game already
+// counts, and (when frame pacing is on) changes the renderer's frame cap. No gameplay,
+// trigger, physics, visibility or rendering logic is replaced.
+
+#include "Clock.hpp"
+#include "Config.hpp"
+#include "Device.hpp"
+#include "Diagnostics.hpp"
+#include "FramePacing.hpp"
+#include "FrameStats.hpp"
+#include "Overlay.hpp"
+#include "TriggerRegistry.hpp"
+#include "WorkerPool.hpp"
+
+#include <Geode/Geode.hpp>
+#include <Geode/modify/AppDelegate.hpp>
+#include <Geode/modify/CCDirector.hpp>
+#include <Geode/modify/GJBaseGameLayer.hpp>
+#include <Geode/modify/LevelEditorLayer.hpp>
+#include <Geode/modify/PlayLayer.hpp>
+#include <dlfcn.h>
+
+using namespace geode::prelude;
+using namespace axiom;
+
+namespace {
+    // Per-frame accumulators. Main thread only.
+    struct FrameAccum {
+        int64_t updateNs = 0, visibilityNs = 0, visitNs = 0;
+    } g_accum;
+
+    int64_t g_lastFrameStart = 0;
+    int64_t g_lastSecondTick = 0;
+    int64_t g_lastFlush = 0;
+    bool g_started = false;
+
+    // Level session tracking. The pointer is only compared, never dereferenced.
+    void* g_sessionLayer = nullptr;
+    int g_sessionObjects = 0;
+    int g_sessionTriggers = 0;
+
+    // cocos2d's own draw counter, resolved at runtime so a missing symbol cannot stop the
+    // mod from loading. Counts glDrawArrays/glDrawElements issued through cocos2d.
+    unsigned int* drawCounter() {
+        static unsigned int* ptr = [] {
+            auto p = reinterpret_cast<unsigned int*>(dlsym(RTLD_DEFAULT, "g_uNumberOfDraws"));
+            if (!p) log::warn("Axiom: g_uNumberOfDraws not found, draw-call count disabled");
+            return p;
+        }();
+        return ptr;
+    }
+
+    struct ScopedTimer {
+        int64_t& target;
+        int64_t start;
+        explicit ScopedTimer(int64_t& t) : target(t), start(nowNs()) {}
+        ~ScopedTimer() { target += nowNs() - start; }
+    };
+
+    void beginLevelSession(GJBaseGameLayer* layer, GJGameLevel* level, char const* kind) {
+        if (!Config::get().enabled) return;
+        TriggerRegistry::get().buildFromGame();
+        auto census = TriggerRegistry::get().census(layer->m_objects);
+        g_sessionLayer = layer;
+        g_sessionObjects = layer->m_objects ? int(layer->m_objects->count()) : 0;
+        g_sessionTriggers = census.triggers;
+        std::string label = fmt::format("{} {} ({})", kind, level ? level->m_levelName : std::string("?"),
+            level ? level->m_levelID.value() : 0);
+        FramePacing::get().apply("level start");
+        FrameStats::get().beginSession(label, g_sessionObjects, census.text);
+    }
+}
+
+$on_mod(Loaded) {
+    Config::get().reload();
+    Config::get().listen();
+    Diagnostics::get().init(Mod::get()->getSaveDir().string());
+    WorkerPool::get().configure();
+    log::info("Axiom loaded (enabled: {}, compatibility: {}, frame pacing: {})",
+        Config::get().enabled.load(), Config::get().compatibility.load(), Config::get().framePacing.load());
+}
+
+class $modify(AxiomDirector, CCDirector) {
+    void drawScene() {
+        if (!Config::get().enabled) {
+            CCDirector::drawScene();
+            return;
+        }
+        auto start = nowNs();
+        if (!g_started) {
+            g_started = true;
+            Device::get().queryGL(); // GL context is current here
+            FramePacing::get().apply("startup");
+        }
+
+        auto counter = drawCounter();
+        unsigned int drawsBefore = counter ? *counter : 0;
+        g_accum = {};
+
+        CCDirector::drawScene();
+
+        auto end = nowNs();
+        unsigned int drawsAfter = counter ? *counter : 0;
+
+        auto layer = GJBaseGameLayer::get();
+        if (g_sessionLayer && layer != g_sessionLayer) {
+            FrameStats::get().endSession("left level");
+            g_sessionLayer = nullptr;
+            FramePacing::get().apply("level end");
+        }
+
+        FrameSample s{};
+        s.startNs = start;
+        s.intervalUs = g_lastFrameStart ? int32_t((start - g_lastFrameStart) / 1000) : 0;
+        s.cpuUs = int32_t((end - start) / 1000);
+        s.updateUs = int32_t(g_accum.updateNs / 1000);
+        s.visibilityUs = int32_t(g_accum.visibilityNs / 1000);
+        s.visitUs = int32_t(g_accum.visitNs / 1000);
+        // cocos2d resets the counter inside showStats; a smaller value means it was reset.
+        s.draws = counter ? int32_t(drawsAfter >= drawsBefore ? drawsAfter - drawsBefore : drawsAfter) : -1;
+        s.activeObjects = layer ? layer->m_activeObjectsCount : 0;
+        s.inLevel = layer && layer == g_sessionLayer ? 1 : 0;
+        g_lastFrameStart = start;
+        // Ignore the first frame and frames after a long pause (backgrounding).
+        if (s.intervalUs > 0 && s.intervalUs < 5'000'000) FrameStats::get().push(s);
+
+        FrameStats::get().maybeDispatch(end);
+        Device::get().maybeSample(end);
+        if (end - g_lastSecondTick > 1'000'000'000LL) {
+            g_lastSecondTick = end;
+            WorkerPool::get().tick(end);
+        }
+        if (end - g_lastFlush > 2'000'000'000LL) {
+            g_lastFlush = end;
+            Diagnostics::get().flush();
+        }
+        Overlay::get().update(end, layer ? g_sessionObjects : 0, layer ? g_sessionTriggers : 0);
+    }
+};
+
+class $modify(AxiomBaseLayer, GJBaseGameLayer) {
+    void update(float dt) {
+        ScopedTimer t(g_accum.updateNs);
+        GJBaseGameLayer::update(dt);
+    }
+    void visit() {
+        ScopedTimer t(g_accum.visitNs);
+        GJBaseGameLayer::visit();
+    }
+};
+
+class $modify(AxiomPlayLayer, PlayLayer) {
+    // GD 2.2 creates level objects over several frames; setupHasCompleted runs once they
+    // all exist, so the census and session start see the complete level.
+    void setupHasCompleted() {
+        PlayLayer::setupHasCompleted();
+        beginLevelSession(this, m_level, "level");
+    }
+    void updateVisibility(float dt) {
+        ScopedTimer t(g_accum.visibilityNs);
+        PlayLayer::updateVisibility(dt);
+    }
+};
+
+class $modify(AxiomEditorLayer, LevelEditorLayer) {
+    bool init(GJGameLevel* level, bool noUI) {
+        if (!LevelEditorLayer::init(level, noUI)) return false;
+        beginLevelSession(this, level, "editor");
+        return true;
+    }
+    void updateVisibility(float dt) {
+        ScopedTimer t(g_accum.visibilityNs);
+        LevelEditorLayer::updateVisibility(dt);
+    }
+};
+
+class $modify(AxiomAppDelegate, AppDelegate) {
+    void applicationWillEnterForeground() {
+        AppDelegate::applicationWillEnterForeground();
+        if (!Config::get().enabled) return;
+        // The GL context may have been recreated and Android may have reset the display mode.
+        g_lastFrameStart = 0;
+        Device::get().queryGL(true);
+        FramePacing::get().apply("resume");
+    }
+};
