@@ -65,6 +65,7 @@ public class MainActivity extends FlutterActivity {
             if (!"call".equals(call.method)) { result.notImplemented(); return; }
             String name = call.argument("m");
             List<Object> args = call.argument("a");
+            if (pool.isShutdown()) { result.error("native", "The app is closing", null); return; }
             pool.execute(() -> {
                 try {
                     Object r = invoke(name, args);
@@ -161,7 +162,8 @@ public class MainActivity extends FlutterActivity {
                 if (data.getClipData() != null) for (int i = 0; i < data.getClipData().getItemCount(); i++) uris.add(data.getClipData().getItemAt(i).getUri());
                 else if (data.getData() != null) uris.add(data.getData());
             }
-            new Thread(() -> reply(cb, copyPicked(uris))).start();
+            try { pool.execute(() -> reply(cb, copyPicked(uris))); }
+            catch (java.util.concurrent.RejectedExecutionException e) { reply(cb, "{\"ok\":false,\"error\":\"The app is closing\"}"); }
             return;
         }
         super.onActivityResult(req, res, data);
@@ -173,7 +175,9 @@ public class MainActivity extends FlutterActivity {
 
     void pickFiles(String cb) {
         runOnMain(() -> {
-            if (pendingPick != null) reply(pendingPick, "{\"ok\":true,\"files\":[]}");
+            // One picker at a time: a second request is refused instead of taking over the
+            // first one's result slot.
+            if (pendingPick != null) { reply(cb, "{\"ok\":false,\"busy\":true,\"error\":\"A file picker is already open\"}"); return; }
             pendingPick = cb;
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
@@ -184,52 +188,93 @@ public class MainActivity extends FlutterActivity {
         });
     }
 
+    static final int MAX_PICK = 10;
+    static final long MAX_FILE = 25L * 1024 * 1024;
+
+    /**
+     * Copies each picked file on its own: one unreadable file is reported and skipped, the
+     * others still go. More than MAX_PICK files are listed as skipped, never dropped silently.
+     */
     private String copyPicked(java.util.List<Uri> uris) {
-        try {
-            java.io.File dir = new java.io.File(getCacheDir(), "attach");
-            //noinspection ResultOfMethodCallIgnored
-            dir.mkdirs();
-            org.json.JSONArray out = new org.json.JSONArray();
-            long ts = System.currentTimeMillis();
-            int n = 0;
-            for (Uri u : uris) {
-                if (n >= 10) break;
-                String name = "file", mime = getContentResolver().getType(u);
+        java.io.File dir = new java.io.File(getCacheDir(), "attach");
+        //noinspection ResultOfMethodCallIgnored
+        dir.mkdirs();
+        NativeUtil.evictAttachments(dir);
+        org.json.JSONArray out = new org.json.JSONArray(), skipped = new org.json.JSONArray();
+        long ts = System.currentTimeMillis();
+        int n = 0;
+        for (int k = 0; k < uris.size(); k++) {
+            Uri u = uris.get(k);
+            String name = "file";
+            if (n >= MAX_PICK) {
+                try { skipped.put(new JSONObject().put("name", displayName(u)).put("error", "more than " + MAX_PICK + " files at once")); } catch (Exception ignored) { }
+                continue;
+            }
+            String id = "file-" + ts + "-" + k;
+            java.io.File f = new java.io.File(dir, id + ".bin"), tmp = new java.io.File(dir, id + ".part");
+            try {
+                String mime = getContentResolver().getType(u);
                 long size = -1;
                 try (android.database.Cursor c = getContentResolver().query(u, null, null, null, null)) {
                     if (c != null && c.moveToFirst()) {
                         int ni = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME), si = c.getColumnIndex(android.provider.OpenableColumns.SIZE);
-                        if (ni >= 0) name = c.getString(ni);
+                        if (ni >= 0 && c.getString(ni) != null) name = c.getString(ni);
                         if (si >= 0) size = c.getLong(si);
                     }
                 }
-                if (size > 25L * 1024 * 1024) { out.put(new JSONObject().put("ok", false).put("name", name).put("error", "larger than 25 MB")); continue; }
-                String id = "file-" + ts + "-" + n++;
-                java.io.File f = new java.io.File(dir, id + ".bin");
-                try (InputStream in = getContentResolver().openInputStream(u); java.io.FileOutputStream o = new java.io.FileOutputStream(f)) {
+                if (size > MAX_FILE) throw new IOException("larger than 25 MB");
+                try (InputStream in = getContentResolver().openInputStream(u); java.io.FileOutputStream o = new java.io.FileOutputStream(tmp)) {
+                    if (in == null) throw new IOException("could not be opened");
                     byte[] buf = new byte[65536]; int r; long total = 0;
-                    while ((r = in.read(buf)) > 0) { total += r; if (total > 25L * 1024 * 1024) throw new IOException("larger than 25 MB"); o.write(buf, 0, r); }
+                    while ((r = in.read(buf)) > 0) { total += r; if (total > MAX_FILE) throw new IOException("larger than 25 MB"); o.write(buf, 0, r); }
                 }
+                if (!tmp.renameTo(f)) throw new IOException("could not be saved");
                 JSONObject meta = new JSONObject().put("id", id).put("name", name).put("type", mime == null ? "application/octet-stream" : mime).put("size", f.length());
                 try (java.io.FileOutputStream o = new java.io.FileOutputStream(new java.io.File(dir, id + ".json"))) { o.write(meta.toString().getBytes(StandardCharsets.UTF_8)); }
                 if (mime != null && mime.startsWith("image/")) {
-                    android.graphics.BitmapFactory.Options op = new android.graphics.BitmapFactory.Options();
-                    op.inSampleSize = 8;
-                    android.graphics.Bitmap bm = android.graphics.BitmapFactory.decodeFile(f.getPath(), op);
-                    if (bm != null) {
-                        ByteArrayOutputStream tb = new ByteArrayOutputStream();
-                        android.graphics.Bitmap t = android.graphics.Bitmap.createScaledBitmap(bm, 160, Math.max(1, Math.round(bm.getHeight() * 160f / bm.getWidth())), true);
-                        t.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, tb);
-                        meta.put("thumb", "data:image/jpeg;base64," + android.util.Base64.encodeToString(tb.toByteArray(), android.util.Base64.NO_WRAP));
-                    }
+                    String thumb = thumbOf(f);
+                    if (thumb != null) meta.put("thumb", thumb);
                 }
                 out.put(meta.put("ok", true));
+                n++;
+            } catch (Exception e) {
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+                //noinspection ResultOfMethodCallIgnored
+                f.delete();
+                try { skipped.put(new JSONObject().put("name", name).put("error", String.valueOf(e.getMessage()))); } catch (Exception ignored) { }
             }
-            return new JSONObject().put("ok", true).put("files", out).toString();
-        } catch (Exception e) {
-            try { return new JSONObject().put("ok", false).put("error", String.valueOf(e.getMessage())).toString(); } catch (Exception x) { return "{\"ok\":false}"; }
+        }
+        try {
+            JSONObject r = new JSONObject().put("ok", true).put("files", out);
+            if (skipped.length() > 0) r.put("skipped", skipped);
+            return r.toString();
+        } catch (Exception e) { return "{\"ok\":false}"; }
+    }
+
+    private String displayName(Uri u) {
+        try (android.database.Cursor c = getContentResolver().query(u, new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst() && c.getString(0) != null) return c.getString(0);
+        } catch (Exception ignored) { }
+        return String.valueOf(u.getLastPathSegment());
+    }
+
+    private static String thumbOf(java.io.File f) {
+        android.graphics.BitmapFactory.Options op = new android.graphics.BitmapFactory.Options();
+        op.inSampleSize = 8;
+        android.graphics.Bitmap bm = android.graphics.BitmapFactory.decodeFile(f.getPath(), op), t = null;
+        if (bm == null) return null;
+        try {
+            ByteArrayOutputStream tb = new ByteArrayOutputStream();
+            t = android.graphics.Bitmap.createScaledBitmap(bm, 160, Math.max(1, Math.round(bm.getHeight() * 160f / bm.getWidth())), true);
+            t.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, tb);
+            return "data:image/jpeg;base64," + android.util.Base64.encodeToString(tb.toByteArray(), android.util.Base64.NO_WRAP);
+        } finally {
+            if (t != null && t != bm) t.recycle();
+            bm.recycle();
         }
     }
+
 
     // ---- voice: speech-to-text for the composer, text-to-speech for replies ----------
     private android.webkit.PermissionRequest pendingWebMic;
@@ -238,9 +283,17 @@ public class MainActivity extends FlutterActivity {
     private boolean ttsReady;
     private android.speech.SpeechRecognizer recognizer;
 
-    boolean ensureMic(Runnable then) {
+    private Runnable onMicDenied;
+
+    boolean ensureMic(Runnable then) { return ensureMic(then, null); }
+
+    /** Asks for the microphone once; [denied] runs if the person says no, so no request hangs. */
+    boolean ensureMic(Runnable then, Runnable denied) {
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) return true;
+        Runnable prev = onMicDenied;
+        if (prev != null) prev.run(); // an earlier request that never got an answer
         afterMicGrant = then;
+        onMicDenied = denied;
         requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 8);
         return false;
     }
@@ -254,9 +307,10 @@ public class MainActivity extends FlutterActivity {
             pendingWebMic = null;
         }
         if (code == 8) {
-            Runnable r = afterMicGrant; afterMicGrant = null;
+            Runnable r = afterMicGrant, d = onMicDenied;
+            afterMicGrant = null; onMicDenied = null;
             if (granted && r != null) r.run();
-            else if (!granted) emit("micDenied", "{}");
+            else if (!granted) { if (d != null) d.run(); emit("micDenied", "{}"); }
         }
         if (code == 14 && !granted) {
             // No dialog was shown (or it was refused): App info lists it under Additional permissions.
@@ -269,13 +323,15 @@ public class MainActivity extends FlutterActivity {
     /** One utterance; the result goes to the app UI as callback {ok, text}. */
     void listen(String cb) {
         runOnMain(() -> {
-            if (!ensureMic(() -> listen(cb))) return;
+            if (!ensureMic(() -> listen(cb), () -> reply(cb, "{\"ok\":false,\"denied\":true,\"error\":\"Microphone permission denied\"}"))) return;
             if (!android.speech.SpeechRecognizer.isRecognitionAvailable(this)) { reply(cb, "{\"ok\":false,\"error\":\"No speech recognition on this phone\"}"); return; }
             if (recognizer != null) recognizer.destroy();
+            if (listenCb != null && !listenCb.equals(cb)) reply(listenCb, "{\"ok\":false,\"cancelled\":true,\"error\":\"Listening restarted\"}");
             recognizer = android.speech.SpeechRecognizer.createSpeechRecognizer(this);
+            listenCb = cb;
             recognizer.setRecognitionListener(new android.speech.RecognitionListener() {
                 boolean done;
-                private void finish(String json) { if (done) return; done = true; reply(cb, json); }
+                private void finish(String json) { if (done) return; done = true; if (cb.equals(listenCb)) listenCb = null; reply(cb, json); }
                 @Override public void onReadyForSpeech(Bundle b) { emit("listening", "{\"state\":\"ready\"}"); }
                 @Override public void onBeginningOfSpeech() { }
                 @Override public void onRmsChanged(float v) { }
@@ -301,36 +357,80 @@ public class MainActivity extends FlutterActivity {
         });
     }
 
-    void stopListening() { runOnMain(() -> { if (recognizer != null) { recognizer.destroy(); recognizer = null; } }); }
+    private String listenCb;
 
-    /** Speaks text; then runs onDone (on the main thread). */
-    void speak(String text, Runnable onDone) {
+    /** Stops the recognizer and answers the pending listen request, so the composer never stays stuck. */
+    void stopListening() {
         runOnMain(() -> {
-            Runnable go = () -> {
-                String id = "u" + System.nanoTime();
-                tts.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
-                    @Override public void onStart(String u) { }
-                    @Override public void onDone(String u) { if (id.equals(u)) { emit("spoke", "{}"); if (onDone != null) runOnMain(onDone); } }
-                    @Override public void onError(String u) { if (id.equals(u)) { emit("spoke", "{}"); if (onDone != null) runOnMain(onDone); } }
-                });
-                String t = text.length() > 3800 ? text.substring(0, 3800) : text;
-                tts.speak(t, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, id);
-            };
-            if (tts != null && ttsReady) { go.run(); return; }
-            tts = new android.speech.tts.TextToSpeech(this, st -> {
-                ttsReady = st == android.speech.tts.TextToSpeech.SUCCESS;
-                if (ttsReady) runOnMain(go); else if (onDone != null) runOnMain(onDone);
-            });
+            if (recognizer != null) { recognizer.destroy(); recognizer = null; }
+            String cb = listenCb; listenCb = null;
+            if (cb != null) reply(cb, "{\"ok\":false,\"cancelled\":true,\"error\":\"Stopped listening\"}");
         });
     }
 
-    void stopSpeaking() { runOnMain(() -> { if (tts != null) tts.stop(); }); }
+    /**
+     * Speaks text; then runs onDone (on the main thread). Long text is split at sentence ends
+     * into pieces the engine accepts, so nothing is cut off. Policy: a new request replaces the
+     * one playing; the replaced request still gets its onDone, exactly once.
+     */
+    private Runnable speakingDone;
+    private String speakingLast;
+
+    void speak(String text, Runnable onDone) {
+        runOnMain(() -> {
+            Runnable go = () -> {
+                Runnable prev = speakingDone;
+                speakingDone = null;
+                if (prev != null) prev.run();
+                java.util.List<String> parts = NativeUtil.chunks(text == null ? "" : text, Math.min(3800, android.speech.tts.TextToSpeech.getMaxSpeechInputLength() - 1));
+                if (parts.isEmpty()) { if (onDone != null) onDone.run(); return; }
+                String base = "u" + System.nanoTime() + "-";
+                String last = base + (parts.size() - 1);
+                speakingLast = last;
+                speakingDone = () -> { emit("spoke", "{}"); if (onDone != null) onDone.run(); };
+                tts.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
+                    @Override public void onStart(String u) { }
+                    @Override public void onDone(String u) { if (u.equals(speakingLast)) runOnMain(MainActivity.this::finishSpeaking); }
+                    @Override public void onError(String u) { if (u.startsWith(base)) runOnMain(MainActivity.this::finishSpeaking); }
+                    @Override public void onStop(String u, boolean interrupted) { }
+                });
+                for (int i = 0; i < parts.size(); i++)
+                    tts.speak(parts.get(i), i == 0 ? android.speech.tts.TextToSpeech.QUEUE_FLUSH : android.speech.tts.TextToSpeech.QUEUE_ADD, null, base + i);
+            };
+            if (tts != null && ttsReady) { go.run(); return; }
+            if (tts != null) { // still starting: replace the queued request
+                pendingSpeak = go;
+                return;
+            }
+            pendingSpeak = go;
+            tts = new android.speech.tts.TextToSpeech(this, st -> runOnMain(() -> {
+                ttsReady = st == android.speech.tts.TextToSpeech.SUCCESS;
+                Runnable g = pendingSpeak; pendingSpeak = null;
+                if (ttsReady && g != null) g.run();
+                else if (!ttsReady) { tts = null; if (onDone != null) onDone.run(); }
+            }));
+        });
+    }
+    private Runnable pendingSpeak;
+
+    private void finishSpeaking() {
+        Runnable d = speakingDone;
+        speakingDone = null;
+        speakingLast = null;
+        if (d != null) d.run();
+    }
+
+
+    void stopSpeaking() { runOnMain(() -> { pendingSpeak = null; if (tts != null) tts.stop(); finishSpeaking(); }); }
 
     @Override
     protected void onDestroy() {
         if (current == this) current = null;
         if (tts != null) tts.shutdown();
         if (recognizer != null) recognizer.destroy();
+        // Close the workers: nothing new starts, and running calls finish on their own.
+        pool.shutdown();
+        if (bridge != null) bridge.shutdown();
         super.onDestroy();
     }
 }

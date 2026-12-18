@@ -1,10 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../engine/engine.dart';
 import '../engine/models.dart';
 import '../engine/native.dart';
 import '../main.dart';
 import 'chat.dart' show modeIcons, modeBlurbs;
 import 'expressive.dart';
+import 'look.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -25,11 +27,12 @@ class SettingsScreen extends StatelessWidget {
               ]),
             );
         return Scaffold(
-          backgroundColor: cs.surface,
+          backgroundColor: surfaceOf(context),
           body: CustomScrollView(slivers: [
-            SliverAppBar.large(title: const Text('Settings'), backgroundColor: cs.surface),
-            SliverList.list(children: [
-              Group(title: 'ChatGPT account', icon: Icons.account_circle_outlined, children: [
+            SliverAppBar.large(title: const Text('Settings'), backgroundColor: surfaceOf(context)),
+            // Built in full (not lazily), so app_highlight can scroll to any section.
+            SliverToBoxAdapter(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              HighlightTarget(id: 'settings.account', child: Group(title: 'ChatGPT account', icon: Icons.account_circle_outlined, children: [
                 StatusTile(
                   icon: Icons.login_rounded,
                   title: s.signedIn ? 'Signed in' : 'Not signed in',
@@ -38,10 +41,20 @@ class SettingsScreen extends StatelessWidget {
                   action: s.signedIn ? 'Open' : 'Sign in',
                   onAction: () => engine.showPage(null),
                 ),
+                if (s.signedIn)
+                  ListTile(
+                    leading: const Icon(Icons.sync_problem_outlined),
+                    title: const Text('Sign in again'),
+                    subtitle: const Text('If ChatGPT signed you out, mark the account as signed out and open the sign-in page'),
+                    onTap: () {
+                      engine.update((x) => x.signedIn = false);
+                      engine.showPage(null);
+                    },
+                  ),
                 SwitchListTile(title: const Text('Switch to Instant at the usage limit'), subtitle: const Text('And back when your usage returns'),
                     value: s.autoInstant, onChanged: (v) => engine.update((x) => x.autoInstant = v)),
-              ]),
-              Group(title: 'AI provider', icon: Icons.hub_outlined, children: [
+              ])),
+              HighlightTarget(id: 'settings.provider', child: Group(title: 'AI provider', icon: Icons.hub_outlined, children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                   child: SegmentedButton<String>(
@@ -63,8 +76,8 @@ class SettingsScreen extends StatelessWidget {
                     style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                   ),
                 ),
-              ]),
-              Group(title: 'Live Assist', icon: Icons.screen_share_outlined, children: [
+              ])),
+              HighlightTarget(id: 'settings.live', child: Group(title: 'Live Assist', icon: Icons.screen_share_outlined, children: [
                 SwitchListTile(title: const Text('Talk and listen'), subtitle: const Text('Continuous voice; you can interrupt it at any time'),
                     value: s.liveVoice, onChanged: (v) => engine.update((x) => x.liveVoice = v)),
                 slider('End a session automatically after', s.liveMinutes == 0 ? 'Never' : '${s.liveMinutes} min', s.liveMinutes.toDouble(), 0, 120, 24,
@@ -78,8 +91,8 @@ class SettingsScreen extends StatelessWidget {
                     style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                   ),
                 ),
-              ]),
-              Group(title: 'How tasks run', icon: Icons.all_inclusive_rounded, children: [
+              ])),
+              HighlightTarget(id: 'settings.tasks', child: Group(title: 'How tasks run', icon: Icons.all_inclusive_rounded, children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -105,8 +118,8 @@ class SettingsScreen extends StatelessWidget {
                     (v) => engine.update((x) => x.taskMinutes = v.round())),
                 slider('Tool rounds per message', s.maxRounds == 0 ? 'No limit' : '${s.maxRounds}', s.maxRounds.toDouble(), 0, 100, 20,
                     (v) => engine.update((x) => x.maxRounds = v.round())),
-              ]),
-              Group(title: 'What ChatGPT may do', icon: Icons.shield_outlined, children: [
+              ])),
+              HighlightTarget(id: 'settings.permissions', child: Group(title: 'What ChatGPT may do', icon: Icons.shield_outlined, children: [
                 SwitchListTile(title: const Text('Read files'), subtitle: const Text('Read and search the project folder'), value: s.read, onChanged: (v) => engine.update((x) => x.read = v)),
                 AskAutoOff(title: 'Write files', subtitle: 'Create and change files in the project', value: s.write, onChanged: (v) => engine.update((x) => x.write = v)),
                 AskAutoOff(title: 'Run commands', subtitle: 'Android shell, no root', value: s.exec, onChanged: (v) => engine.update((x) => x.exec = v)),
@@ -124,8 +137,8 @@ class SettingsScreen extends StatelessWidget {
                 SwitchListTile(title: const Text('Build tools'), subtitle: const Text('Let ChatGPT create custom tools (you approve each)'), value: s.makeTools, onChanged: (v) => engine.update((x) => x.makeTools = v)),
                 SwitchListTile(title: const Text('Restyle the app'), subtitle: const Text('theme_set: ChatGPT may pick the accent colour'), value: s.themeTool, onChanged: (v) => engine.update((x) => x.themeTool = v)),
                 SwitchListTile(title: const Text('Session finish'), subtitle: const Text('ChatGPT says when a task is done (needed for Persistent)'), value: s.finish, onChanged: (v) => engine.update((x) => x.finish = v)),
-              ]),
-              Group(title: 'Appearance', icon: Icons.palette_outlined, children: [
+              ])),
+              HighlightTarget(id: 'settings.appearance', child: Group(title: 'Appearance', icon: Icons.palette_outlined, children: [
                 SwitchListTile(title: const Text('Dark theme'), value: s.dark, onChanged: (v) => engine.update((x) => x.dark = v)),
                 SwitchListTile(title: const Text('Wallpaper colours'), subtitle: const Text("Material You: match your phone's colours"),
                     value: s.dynamicColor, onChanged: (v) => engine.update((x) => x.dynamicColor = v)),
@@ -141,18 +154,112 @@ class SettingsScreen extends StatelessWidget {
                           ]),
                         ),
                 ),
-              ]),
-              const Group(title: 'About', icon: Icons.info_outline_rounded, children: [
-                ListTile(
-                  title: Text('Chat Fusion 4.5'),
-                  subtitle: Text("Merges Chat On Steroids and Codex ChatGPT Web (both MIT). Independent and unofficial; not affiliated with OpenAI. Use it within your ChatGPT plan's terms and limits. Live Assist reuses parts of Joyride (MIT, Thomas Dimson and contributors)."),
+              ])),
+              HighlightTarget(id: 'settings.customize', child: Group(title: 'Customise', icon: Icons.format_paint_outlined, children: [
+                SwitchListTile(
+                  title: const Text('Let ChatGPT control the app'),
+                  subtitle: const Text('Change the look, add HTML/CSS/JS mods, point at things, switch tabs and change settings (widening a permission always asks you)'),
+                  value: s.appControl,
+                  onChanged: (v) => engine.update((x) => x.appControl = v),
                 ),
-              ]),
+                ListTile(
+                  leading: const Icon(Icons.wallpaper_rounded),
+                  title: const Text('Current look'),
+                  subtitle: Text(_lookSummary(s.look)),
+                ),
+                for (final m in s.mods)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                    child: Row(children: [
+                      Expanded(child: m['place'] == 'panel' ? ModCard(mod: m, height: 140) : ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(Icons.html_rounded, color: cs.primary),
+                        title: Text('${m['title'] ?? m['id']}'),
+                        subtitle: Text(m['place'] == 'background' ? 'Behind the app' : 'On the Chats tab'),
+                      )),
+                      IconButton(tooltip: 'Remove mod', icon: const Icon(Icons.delete_outline_rounded), onPressed: () => engine.removeMod('${m['id']}')),
+                    ]),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                  child: Wrap(spacing: 8, runSpacing: 8, children: [
+                    FilledButton.tonalIcon(
+                      onPressed: s.look.isEmpty && s.dynamicColor ? null : () {
+                        engine.resetAppearance(mods: false);
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Appearance reset')));
+                      },
+                      icon: const Icon(Icons.restart_alt_rounded),
+                      label: const Text('Reset appearance'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: s.mods.isEmpty && s.look.isEmpty ? null : () async {
+                        final ok = await showDialog<bool>(context: context, builder: (c) => AlertDialog(
+                          title: const Text('Reset everything?'),
+                          content: const Text('Removes every mod and the custom look, and goes back to wallpaper colours.'),
+                          actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+                            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Reset'))],
+                        ));
+                        if (ok == true) engine.resetAppearance();
+                      },
+                      icon: const Icon(Icons.layers_clear_outlined),
+                      label: const Text('Remove all mods'),
+                    ),
+                  ]),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  child: Text(
+                    'Mods are HTML, CSS and JavaScript only. They run in a sandboxed web view with no access to the app, your files, your chats or the phone. '
+                    'Android apps cannot load new Java or Kotlin code while running, so mods cannot change native behaviour.',
+                    style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                  ),
+                ),
+              ])),
+              const HighlightTarget(id: 'settings.about', child: Group(title: 'About', icon: Icons.info_outline_rounded, children: [_About()])),
               const SizedBox(height: 120),
-            ]),
+            ])),
           ]),
         );
       },
+    );
+  }
+}
+
+String _lookSummary(Map<String, dynamic> look) {
+  if (look.isEmpty) return 'Stock';
+  final parts = <String>[];
+  final bg = look['background'];
+  if (bg is Map) parts.add('background: ${bg['type']}${bg['type'] == 'mod' ? ' ${bg['id']}' : ''}');
+  if (look['font'] != null) parts.add('font: ${look['font']}');
+  if (look['fontScale'] != null) parts.add('text ×${(look['fontScale'] as num).toStringAsFixed(2)}');
+  if (look['radius'] != null) parts.add('radius ${(look['radius'] as num).round()}');
+  if (look['bubble'] != null) parts.add('bubble #${(look['bubble'] as int).toRadixString(16).padLeft(8, '0').substring(2)}');
+  return parts.join(' · ');
+}
+
+/// Name and version as the installed package reports them, not a hard-coded string.
+class _About extends StatefulWidget {
+  const _About();
+  @override
+  State<_About> createState() => _AboutState();
+}
+
+class _AboutState extends State<_About> {
+  static Map<String, dynamic>? _info;
+  @override
+  void initState() {
+    super.initState();
+    if (_info == null) {
+      Native.json('appInfo').then((r) { if (mounted) setState(() => _info = r); }).catchError((_) {});
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final v = _info?['version'];
+    return ListTile(
+      title: Text(v == null ? 'Chat Fusion' : 'Chat Fusion $v (${_info?['build']})'),
+      subtitle: const Text("Merges Chat On Steroids and Codex ChatGPT Web (both MIT). Independent and unofficial; not affiliated with OpenAI. Use it within your ChatGPT plan's terms and limits. Live Assist reuses parts of Joyride (MIT, Thomas Dimson and contributors)."),
     );
   }
 }

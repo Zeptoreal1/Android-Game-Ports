@@ -66,25 +66,31 @@ public class NativeBridge {
     @JavascriptInterface public void attachData(String imageIdsJson, String cb) {
         pool.execute(() -> {
             try {
-                JSONArray ids = new JSONArray(imageIdsJson), files = new JSONArray();
+                JSONArray ids = new JSONArray(imageIdsJson), files = new JSONArray(), missing = new JSONArray();
                 for (int i = 0; i < ids.length(); i++) {
                     String img = ids.getString(i);
-                    if (img.matches("file-\\d+-\\d+")) {
-                        File dir = new File(act.getCacheDir(), "attach");
-                        File bin = new File(dir, img + ".bin"), meta = new File(dir, img + ".json");
-                        if (!bin.exists() || !meta.exists()) continue;
-                        JSONObject m = new JSONObject(new String(readBytes(meta, 65536), java.nio.charset.StandardCharsets.UTF_8));
-                        files.put(new JSONObject().put("name", m.optString("name", img)).put("type", m.optString("type", "application/octet-stream"))
-                                .put("data", android.util.Base64.encodeToString(readBytes(bin, 25 * 1024 * 1024), android.util.Base64.NO_WRAP)));
-                        continue;
-                    }
-                    if (!img.matches("shot-\\d+")) continue;
-                    File f = new File(new File(act.getCacheDir(), "shots"), img + ".jpg");
-                    if (!f.exists()) continue;
-                    files.put(new JSONObject().put("name", img + ".jpg").put("type", "image/jpeg")
-                            .put("data", android.util.Base64.encodeToString(readBytes(f, 8 * 1024 * 1024), android.util.Base64.NO_WRAP)));
+                    try {
+                        if (img.matches("file-\\d+-\\d+")) {
+                            File dir = new File(act.getCacheDir(), "attach");
+                            File bin = new File(dir, img + ".bin"), meta = new File(dir, img + ".json");
+                            if (!bin.exists() || !meta.exists()) { missing.put(img); continue; }
+                            JSONObject m = new JSONObject(new String(readBytes(meta, 65536), java.nio.charset.StandardCharsets.UTF_8));
+                            files.put(new JSONObject().put("id", img).put("name", m.optString("name", img)).put("type", m.optString("type", "application/octet-stream"))
+                                    .put("data", android.util.Base64.encodeToString(readBytes(bin, 25 * 1024 * 1024), android.util.Base64.NO_WRAP)));
+                            // Touch it so eviction keeps a file that is being sent.
+                            //noinspection ResultOfMethodCallIgnored
+                            bin.setLastModified(System.currentTimeMillis());
+                            continue;
+                        }
+                        if (!img.matches("shot-\\d+")) { missing.put(img); continue; }
+                        File f = new File(new File(act.getCacheDir(), "shots"), img + ".jpg");
+                        if (!f.exists()) { missing.put(img); continue; }
+                        files.put(new JSONObject().put("id", img).put("name", img + ".jpg").put("type", "image/jpeg")
+                                .put("data", android.util.Base64.encodeToString(readBytes(f, 8 * 1024 * 1024), android.util.Base64.NO_WRAP)));
+                    } catch (Exception e) { missing.put(img); }
                 }
-                act.reply(cb, files.toString());
+                // An array (as before) when everything was found, so older callers keep working.
+                act.reply(cb, missing.length() == 0 ? files.toString() : new JSONObject().put("ok", true).put("files", files).put("missing", missing).toString());
             } catch (Exception e) { act.reply(cb, err(e)); }
         });
     }
@@ -133,6 +139,26 @@ public class NativeBridge {
     @JavascriptInterface public void bubbleReply(String text, String state) {
         PhoneControlService p = PhoneControlService.instance;
         if (p != null) p.bubble.setReply(text, state);
+    }
+
+    /** Name and version of the installed package, for Settings → About. */
+    @JavascriptInterface public String appInfo() {
+        try {
+            android.content.pm.PackageInfo pi = act.getPackageManager().getPackageInfo(act.getPackageName(), 0);
+            long code = android.os.Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+            return new JSONObject().put("ok", true).put("version", pi.versionName).put("build", code).put("package", act.getPackageName()).toString();
+        } catch (Exception e) { return err(e); }
+    }
+
+    /** Stops a phone action in flight (a timed-out tool): cancels the gesture and hides the cursor. */
+    @JavascriptInterface public void phoneCancel() {
+        PhoneControlService p = PhoneControlService.instance;
+        if (p != null) p.interrupt();
+    }
+
+    void shutdown() {
+        pool.shutdown();
+        for (Process pr : running.values()) { try { pr.destroyForcibly(); } catch (Exception ignored) { } }
     }
 
     @JavascriptInterface public String lastCrash() { return CrashLog.takeLast(act); }
@@ -210,6 +236,7 @@ public class NativeBridge {
     @JavascriptInterface public void phoneInterrupt() { PhoneControlService p = PhoneControlService.instance; if (p != null) p.interrupt(); }
     @JavascriptInterface public void phoneAsk(String question, String cb) { phoneAsync(cb, (p, d) -> p.ask(question, d)); }
     @JavascriptInterface public void phoneBar(String text) { PhoneControlService p = PhoneControlService.instance; if (p != null) p.showBar(text); }
+    @JavascriptInterface public void phoneBarLive(String text) { PhoneControlService p = PhoneControlService.instance; if (p != null) p.barLive(text); }
     @JavascriptInterface public void phoneBarHide() { PhoneControlService p = PhoneControlService.instance; if (p != null) p.hideBar(); }
     /** Back to Chat Fusion. Through the accessibility service when it is on: Android lets it open
      *  activities from the background, which a plain app may not do on Android 10+. */
@@ -606,6 +633,19 @@ public class NativeBridge {
     }
 
     /** Opens the system share sheet with some text. */
+    /** Opens an http(s) or mailto link in the phone's browser or mail app. Other schemes are refused. */
+    @JavascriptInterface public String openUrl(String url) {
+        try {
+            android.net.Uri u = android.net.Uri.parse(url == null ? "" : url.trim());
+            String scheme = u.getScheme() == null ? "" : u.getScheme().toLowerCase(java.util.Locale.ROOT);
+            if (!scheme.equals("https") && !scheme.equals("http") && !scheme.equals("mailto")) throw new IOException("Only web and mail links can be opened");
+            act.runOnMain(() -> {
+                try { act.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, u).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)); }
+                catch (Exception e) { act.emit("toast", "{\"text\":\"No app can open this link\"}"); }
+            });
+            return "{\"ok\":true}";
+        } catch (Exception e) { return err(e); }
+    }
     @JavascriptInterface public String shareText(String text, String subject) {
         try {
             Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text);
@@ -631,26 +671,52 @@ public class NativeBridge {
                 v.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
                 v.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime);
                 v.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS);
+                // Pending until the copy is complete: other apps never see a half-written file,
+                // and a failed copy is deleted.
+                v.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1);
                 android.content.ContentResolver cr = act.getContentResolver();
                 android.net.Uri uri = cr.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
                 if (uri == null) throw new IOException("Downloads refused the file");
-                try (InputStream in = new FileInputStream(src); OutputStream out = cr.openOutputStream(uri)) {
-                    if (out == null) throw new IOException("Could not open Downloads");
-                    byte[] b = new byte[65536]; int n;
-                    while ((n = in.read(b)) > 0) out.write(b, 0, n);
+                try {
+                    try (InputStream in = new FileInputStream(src); OutputStream out = cr.openOutputStream(uri)) {
+                        if (out == null) throw new IOException("Could not open Downloads");
+                        byte[] b = new byte[65536]; int n;
+                        while ((n = in.read(b)) > 0) out.write(b, 0, n);
+                    }
+                    android.content.ContentValues done = new android.content.ContentValues();
+                    done.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0);
+                    cr.update(uri, done, null, null);
+                } catch (Exception e) {
+                    try { cr.delete(uri, null, null); } catch (Exception ignored) { }
+                    throw e;
                 }
                 return ok(new JSONObject().put("name", name));
             }
+            // Android 8–9: the public folder needs the storage permission, asked for here.
+            if (act.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                act.runOnMain(() -> act.requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, 15));
+                return new JSONObject().put("ok", false).put("needsPermission", true)
+                        .put("error", "Allow storage access for Chat Fusion, then save again").toString();
+            }
             File dir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS);
+            //noinspection ResultOfMethodCallIgnored
             dir.mkdirs();
             File dst = new File(dir, name);
             for (int i = 1; dst.exists(); i++) {
                 int dot = name.lastIndexOf('.');
                 dst = new File(dir, dot > 0 ? name.substring(0, dot) + " (" + i + ")" + name.substring(dot) : name + " (" + i + ")");
             }
-            try (InputStream in = new FileInputStream(src); OutputStream out = new FileOutputStream(dst)) {
-                byte[] b = new byte[65536]; int n;
-                while ((n = in.read(b)) > 0) out.write(b, 0, n);
+            File tmp = new File(dir, "." + dst.getName() + ".part");
+            try {
+                try (InputStream in = new FileInputStream(src); OutputStream out = new FileOutputStream(tmp)) {
+                    byte[] b = new byte[65536]; int n;
+                    while ((n = in.read(b)) > 0) out.write(b, 0, n);
+                }
+                if (!tmp.renameTo(dst)) throw new IOException("Could not finish saving to Downloads");
+            } catch (Exception e) {
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+                throw e;
             }
             return ok(new JSONObject().put("name", dst.getName()));
         } catch (Exception e) { return err(e); }

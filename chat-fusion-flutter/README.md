@@ -1,8 +1,20 @@
-# Chat Fusion 4.5.0 (Flutter, Material 3 Expressive)
+# Chat Fusion 4.6.0 (Flutter, Material 3 Expressive)
 
 A native Flutter rewrite of Chat Fusion. It sits next to the web-view app in `chat-fusion-android/`, which keeps working. It uses its own package name, `io.chatfusion.flutter`, so both can be installed side by side.
 
 ![Chat Fusion 4.2](../docs/flutter/promo-4.2.png)
+
+## 4.6.0: audit fixes and app control
+
+- **Fixes:** all findings of the 4.4.0 source audit, including safe saves with backup and recovery, turn deadlines, the `update_plan` "missing text/status" error, attachments, pickers, speech, and Downloads export.
+- **Screenshots and taps:** screen work now runs on the main thread, which is the likely cause of "screenshot failed". A single cursor glides to each tap instead of flashing.
+- **Pill:** Material 3 Expressive, with live text of what the AI is doing. It expands for details and collapses again.
+- **Thinking:** shows ChatGPT's current activity line, for example "Checking browser environment".
+- **Replies:** an unfenced `fusion-ui {...}` now renders as UI, and `==text==` is highlighted.
+- **App control:** the AI can change the background (colour, gradient, image or a mod), font, size, corners and bubble colour. It can add HTML/CSS/JS mods (a panel, the background, or a card in Chats), highlight any control, switch screens and change settings. Permission settings ask you first. Settings → Customise resets everything. Mods run in a sandboxed web view; Android cannot load new Java or Kotlin code while running.
+- **Tests:** Dart 43 pass, Kotlin 30 pass, 27 screen goldens. Not run on a device.
+
+![Fusion-ui fallback](../docs/flutter/15-fusion-ui-fallback.png) ![Activity](../docs/flutter/16-thinking-activity.png) ![Customised](../docs/flutter/17-customised.png) ![Highlight](../docs/flutter/18-highlight.png)
 
 ## 4.5.0: Live Assist (with parts of Joyride)
 

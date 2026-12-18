@@ -93,7 +93,7 @@ class _GitHubGroupState extends State<GitHubGroup> {
         ListTile(
           leading: const Icon(Icons.folder_special_outlined),
           title: Text(p.name),
-          subtitle: Text('${p.repo} · ${p.branch ?? ''}', maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Text('${p.repo} · ${p.branch ?? ''}${p.importNote != null ? '\nPartial import: ${p.importNote}' : ''}', maxLines: 3, overflow: TextOverflow.ellipsis),
           trailing: Row(mainAxisSize: MainAxisSize.min, children: [
             IconButton(
               tooltip: 'Changes',
@@ -103,8 +103,10 @@ class _GitHubGroupState extends State<GitHubGroup> {
                   final ch = await engine.githubChanges(p);
                   if (!context.mounted) return;
                   if (ch.isEmpty) { engine.toast('No changes since import'); return; }
-                  Navigator.of(context).push(MaterialPageRoute(builder: (_) => DiffPage(
-                      title: 'Changes in ${p.name}', diffs: [for (final x in ch) diffText(x.path, x.before, x.after, maxLines: 400)])));
+                  final diffs = [for (final x in ch) await diffTextAsync(x.path, x.before, x.after, maxLines: 400)];
+                  if (!context.mounted) return;
+                  // Paths are relative to the project: the page resolves them under its folder.
+                  Navigator.of(context).push(MaterialPageRoute(builder: (_) => DiffPage(title: 'Changes in ${p.name}', diffs: diffs, root: p.folder)));
                 } catch (e) {
                   engine.toast('$e');
                 }
@@ -129,24 +131,36 @@ class _ImportSheet extends StatefulWidget {
 
 class _ImportSheetState extends State<_ImportSheet> {
   List<Map<String, dynamic>>? _repos;
+  bool _partial = false;
   String? _error, _importing;
   String _q = '';
   int _done = 0, _total = 0;
+  /// Closing the sheet (or Cancel) cancels a running import; its staged files are removed.
+  bool _cancel = false;
 
   @override
   void initState() {
     super.initState();
-    engine.githubRepos().then((r) { if (mounted) setState(() => _repos = r); }, onError: (e) { if (mounted) setState(() => _error = '$e'); });
+    engine.githubRepos().then((r) { if (mounted) setState(() { _repos = r.repos; _partial = r.partial; }); }, onError: (e) { if (mounted) setState(() => _error = '$e'); });
+  }
+
+  @override
+  void dispose() {
+    _cancel = true;
+    super.dispose();
   }
 
   Future<void> _import(String full, String branch) async {
     HapticFeedback.selectionClick();
-    setState(() { _importing = full; _done = 0; _total = 0; _error = null; });
+    setState(() { _importing = full; _done = 0; _total = 0; _error = null; _cancel = false; });
     try {
-      final p = await engine.githubImport(full, branch: branch, progress: (d, n) { if (mounted) setState(() { _done = d; _total = n; }); });
+      final (p, report) = await engine.githubImport(full, branch: branch, cancelled: () => _cancel,
+          progress: (d, n) { if (mounted) setState(() { _done = d; _total = n; }); });
       engine.newChat(projectId: p.id);
-      engine.toast('Imported $full');
+      engine.toast(report.partial ? 'Imported $full — partial: ${report.summary()}' : 'Imported $full (${report.imported} files)');
       if (mounted) Navigator.pop(context);
+    } on ImportCancelled {
+      if (mounted) setState(() { _importing = null; _error = 'Import cancelled. Nothing was kept.'; });
     } catch (e) {
       if (mounted) setState(() { _error = '$e'; _importing = null; });
     }
@@ -174,6 +188,11 @@ class _ImportSheetState extends State<_ImportSheet> {
               ClipRRect(borderRadius: BorderRadius.circular(4), child: LinearProgressIndicator(value: _total == 0 ? null : _done / _total, minHeight: 6)),
               const SizedBox(height: 6),
               Text(_total == 0 ? 'Reading the file list' : '$_done of $_total files', style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+              const SizedBox(height: 8),
+              Row(children: [
+                Expanded(child: Text('Closing this sheet cancels the import.', style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant))),
+                TextButton(onPressed: () => setState(() => _cancel = true), child: const Text('Cancel')),
+              ]),
             ]),
           )
         else
@@ -186,6 +205,13 @@ class _ImportSheetState extends State<_ImportSheet> {
           child: _repos == null && _error == null
               ? const Center(child: SizedBox(width: 40, height: 40, child: LoadingIndicator()))
               : ListView(controller: sc, children: [
+                  if (_partial)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+                      child: Text('Showing the ${_repos!.length} most recently pushed repositories; search narrows this list.', style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+                    ),
+                  if (list.isEmpty && _repos != null)
+                    Padding(padding: const EdgeInsets.all(24), child: Text(_q.isEmpty ? 'No repositories.' : 'No repository matches "$_q".', textAlign: TextAlign.center)),
                   for (final r in list)
                     ListTile(
                       enabled: _importing == null,

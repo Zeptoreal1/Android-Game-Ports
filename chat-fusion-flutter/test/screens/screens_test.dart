@@ -67,7 +67,7 @@ void main() {
     engine.settings.dark = dark;
     engine.settings.dynamicColor = false;
     await t.pumpWidget(const SizedBox());
-    await t.pumpWidget(const ChatFusionApp());
+    await t.pumpWidget(const ChatFusionApp(start: false));
     engine.touch();
     await t.pump(const Duration(seconds: 1));
     if (act != null) await act(t);
@@ -111,19 +111,21 @@ void main() {
     final wr = Item(kind: 'assistant', text: "Here's a draft you can edit.\n\n```writing\n# Project instructions\n\nImplement a message editor with copy and editing controls.\n\n**Requirements**\n\n- Editable text content.\n- Markdown formatting support.\n- Copy the whole text with one tap.\n- Edits save on their own.\n- Works in light and dark themes.\n```", at: DateTime(2026, 12, 18, 17, 8));
     final wc = Chat(id: 'wr', title: 'Project instructions', model: 'sol62')
       ..items = [Item(kind: 'user', text: 'Write the instructions for the message editor'), wr];
-    wc.writings['Project instructions'] = [
+    wc.writings['w0'] = WritingDoc('w0', 'Project instructions')..versions = [
       WritingVersion("Implement a message editor with copy and editing controls.\n\n**Requirements**\n\n- Editable text content.\n- Markdown formatting support.\n- Copy the whole text with one tap.\n- Edits save on their own.\n- Works in light and dark themes.", 'agent', DateTime(2026, 12, 18, 17, 8)),
       WritingVersion("Implement a fully functional message editor with native copy and editing controls.\n\n**Requirements**\n\n- Editable text content.\n- Markdown formatting support.\n- Copy the whole text with one tap.\n- Automatic saving of edits.\n- Responsive mobile and desktop layout.\n\nThe component must support both light and dark themes.", 'you', DateTime(2026, 12, 18, 17, 9)),
     ];
+    wc.writingRefs['${wr.at.microsecondsSinceEpoch}:0'] = 'w0';
+    wc.writings['w0']!.versions.first.src = '${wr.at.microsecondsSinceEpoch}:0';
     engine.chats.add(wc);
     engine.currentId = wc.id;
     await shot(t, '2c-writing');
     await shot(t, '2d-writing-editor', act: (t) async {
-      openWriting(t.element(find.byType(ChatScreen)), wc, 'Project instructions');
+      openWriting(t.element(find.byType(ChatScreen)), wc, 'w0');
       await t.pump(const Duration(milliseconds: 800));
     }, dark: false);
     await shot(t, '2e-writing-history', act: (t) async {
-      openWriting(t.element(find.byType(ChatScreen)), wc, 'Project instructions');
+      openWriting(t.element(find.byType(ChatScreen)), wc, 'w0');
       for (var i = 0; i < 8; i++) {
         await t.pump(const Duration(milliseconds: 100));
       }
@@ -223,6 +225,49 @@ void main() {
       await t.pump(const Duration(milliseconds: 400));
     });
     engine.settings.provider = 'chatgpt';
+    // Settings → Customise, brought into view by app_highlight (as ChatGPT would point at it).
+    await shot(t, '13c-settings-customise', dark: false, act: (t) async {
+      engine.highlight.value = HighlightRequest('settings.customize', 'Reset appearance is here', 8);
+      for (var i = 0; i < 10; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+    });
+    // A reply whose fusion-ui fence was lost on the way still renders as a view, and
+    // ==highlights== mark what matters.
+    final fu = Chat(id: 'fu', title: 'Settings tour', model: 'sol62')
+      ..items = [
+        Item(kind: 'user', text: 'Where is the settings button?'),
+        Item(kind: 'assistant', text: 'I found it: the ==Settings== tab is the last one in the pill.\nfusion-ui {"blocks":[{"type":"callout","tone":"info","text":"Tap **Settings** at the right end of the bar."},{"type":"stats","items":[{"label":"Tabs","value":"6"},{"label":"Settings","value":"6th"}]}]}'),
+      ];
+    engine.chats.add(fu);
+    engine.currentId = fu.id;
+    tab.value = 0;
+    await shot(t, '15-fusion-ui-fallback');
+    // The live activity line from ChatGPT replaces the plain "Thinking".
+    final th = Chat(id: 'th', title: 'Automate the browser', model: 'sol62')
+      ..status = 'running'
+      ..turnStarted = DateTime.now().subtract(const Duration(seconds: 53))
+      ..thinking = 'Thinking\nLooking at the request\nChecking browser automation environment'
+      ..items = [Item(kind: 'user', text: 'Open the site and fill in the form')];
+    engine.chats.add(th);
+    engine.currentId = th.id;
+    await shot(t, '16-thinking-activity');
+    th.status = 'idle';
+    // A look set by app_customize, and a highlight ring pointing at a tab.
+    engine.currentId = fu.id;
+    engine.settings.look = {
+      'background': {'type': 'gradient', 'colors': [0xFF1B2A4A, 0xFF4A1B45]},
+      'bubble': 0xFFF2B8D4,
+      'radius': 14,
+    };
+    await shot(t, '17-customised');
+    await shot(t, '18-highlight', act: (t) async {
+      engine.highlight.value = HighlightRequest('tab.settings', 'Settings is here', 8);
+      for (var i = 0; i < 6; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+    });
+    engine.settings.look = {};
     tab.value = 0;
     c.status = 'idle';
   });

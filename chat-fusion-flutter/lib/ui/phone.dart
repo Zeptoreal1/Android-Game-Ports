@@ -6,6 +6,7 @@ import '../engine/engine.dart';
 import '../engine/native.dart';
 import '../main.dart';
 import 'expressive.dart';
+import 'look.dart';
 
 /// Phone control, screenshots, Shizuku, phone files, persistent mode, voice and Android permissions.
 class PhoneScreen extends StatefulWidget {
@@ -54,11 +55,11 @@ class _PhoneScreenState extends State<PhoneScreen> {
         final on = engine.phone['enabled'] == true;
         final shz = engine.shz;
         return Scaffold(
-          backgroundColor: cs.surface,
+          backgroundColor: surfaceOf(context),
           body: RefreshIndicator(
             onRefresh: _refresh,
             child: CustomScrollView(slivers: [
-              SliverAppBar.large(title: const Text('Phone'), backgroundColor: cs.surface, actions: [
+              SliverAppBar.large(title: const Text('Phone'), backgroundColor: surfaceOf(context), actions: [
                 IconButton(tooltip: 'Refresh', icon: const Icon(Icons.refresh_rounded), onPressed: _refresh),
               ]),
               SliverList.list(children: [

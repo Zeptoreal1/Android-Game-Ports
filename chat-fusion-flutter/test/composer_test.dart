@@ -14,7 +14,7 @@ void main() {
     t.view.viewInsets = const FakeViewPadding(bottom: 1000);
     addTearDown(t.view.reset);
     engine.chats.clear();
-    await t.pumpWidget(const ChatFusionApp());
+    await t.pumpWidget(const ChatFusionApp(start: false));
     await t.pump(const Duration(seconds: 1));
     final field = find.descendant(of: find.byType(ChatScreen), matching: find.byType(TextField)).first;
     final keyboardTop = (2340 - 1000) / 2.625;

@@ -1,10 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:flutter/foundation.dart' show listEquals;
+
+import '../engine/engine.dart';
 import '../engine/models.dart';
 import '../engine/native.dart';
 import '../main.dart';
@@ -12,6 +16,7 @@ import 'genui.dart';
 import 'markdown.dart';
 import 'shell.dart';
 import 'writing.dart';
+import 'look.dart';
 
 /// Space: every project's folder and the files ChatGPT made or changed in it, as a tree.
 /// Tap a folder to open it in place, a file to open it in the editor; hold a file to save a
@@ -37,6 +42,11 @@ class _SpaceScreenState extends State<SpaceScreen> {
 
   Directory _root(Project p) => Directory('${Store.workspace.path}/${p.folder}');
 
+  /// File counts and sizes, computed off the UI thread and cached for 15 s per folder.
+  static final _statCache = <String, (int, int, bool, DateTime)>{};
+  static final _statBusy = <String>{};
+  static const _statLimit = 50000;
+
   void _openProject(Project? p) => setState(() { _project = p; _open.clear(); _search.clear(); _searching = false; });
 
   @override
@@ -44,13 +54,17 @@ class _SpaceScreenState extends State<SpaceScreen> {
     return ListenableBuilder(
       listenable: engine,
       builder: (context, _) {
-        final cs = Theme.of(context).colorScheme;
+        // A project removed elsewhere is not kept open here.
+        if (_project != null && !engine.projects.any((x) => x.id == _project!.id)) {
+          _project = null;
+          _open.clear();
+        }
         final p = _project;
         return PopScope(
           canPop: p == null,
           onPopInvokedWithResult: (did, _) { if (!did) _openProject(null); },
           child: Scaffold(
-            backgroundColor: cs.surface,
+            backgroundColor: surfaceOf(context),
             body: SafeArea(
               bottom: false,
               child: CustomScrollView(slivers: [
@@ -85,8 +99,8 @@ class _SpaceScreenState extends State<SpaceScreen> {
                   style: (p == null ? t.headlineLarge : t.headlineSmall)?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -.6)),
               Text(
                 p == null
-                    ? '${engine.projects.length} project${engine.projects.length == 1 ? '' : 's'} · ${stats.$1} files · ${fmtBytes(stats.$2)}'
-                    : '${p.repo != null ? '${p.repo} · ' : ''}${stats.$1} files · ${fmtBytes(stats.$2)}',
+                    ? '${engine.projects.length} project${engine.projects.length == 1 ? '' : 's'} · ${_fmtStats(stats)}'
+                    : '${p.repo != null ? '${p.repo} · ' : ''}${_fmtStats(stats)}',
                 maxLines: 1, overflow: TextOverflow.ellipsis,
                 style: t.labelLarge?.copyWith(color: cs.onSurfaceVariant),
               ),
@@ -154,26 +168,41 @@ class _SpaceScreenState extends State<SpaceScreen> {
 
   // ---------------------------------------------------------------- projects
 
-  (int, int) _stats(Directory d) {
-    var n = 0, b = 0;
-    if (!d.existsSync()) return (0, 0);
-    for (final e in d.listSync(recursive: true, followLinks: false)) {
-      if (e is File && !e.path.contains('/.')) { n++; b += e.lengthSync(); }
-      if (n > 5000) break;
+  /// (files, bytes, partial, known): from the cache; a missing or old entry is (re)computed
+  /// on a background isolate and the screen updates when it is ready.
+  (int, int, bool, bool) _stats(Directory d) {
+    final have = _statCache[d.path];
+    final fresh = have != null && DateTime.now().difference(have.$4) < const Duration(seconds: 15);
+    if (!fresh && _statBusy.add(d.path)) {
+      final path = d.path;
+      _scanInBackground(path, _statLimit).then((r) {
+        _statCache[path] = (r.$1, r.$2, r.$3, DateTime.now());
+      }).whenComplete(() {
+        _statBusy.remove(path);
+        if (mounted) setState(() {});
+      });
     }
-    return (n, b);
+    return have == null ? (0, 0, false, false) : (have.$1, have.$2, have.$3, true);
   }
 
-  (int, int) _allStats() {
-    var n = 0, b = 0;
-    for (final p in engine.projects) { final s = _stats(_root(p)); n += s.$1; b += s.$2; }
-    return (n, b);
+  (int, int, bool, bool) _allStats() {
+    var n = 0, b = 0, partial = false, known = true;
+    for (final p in engine.projects) {
+      final s = _stats(_root(p));
+      n += s.$1; b += s.$2; partial |= s.$3; known &= s.$4;
+    }
+    return (n, b, partial, known);
   }
+
+  /// "1,204 files · 3.2 MB", "at least 50000 files · …" when the count stopped at the limit.
+  static String _fmtStats((int, int, bool, bool) s) =>
+      !s.$4 ? 'Counting files…' : '${s.$3 ? 'at least ' : ''}${s.$1} file${s.$1 == 1 ? '' : 's'} · ${s.$3 ? '≥ ' : ''}${fmtBytes(s.$2)}';
 
   List<Widget> _projects(BuildContext context) {
     final q = _search.text.trim().toLowerCase();
     if (q.isNotEmpty) {
-      return [for (final p in engine.projects) ..._results(context, p, q)];
+      final all = [for (final p in engine.projects) ..._results(context, p, q, alone: false)];
+      return all.isEmpty ? [_noMatches(context, q)] : all;
     }
     return [
       SliverPadding(
@@ -183,7 +212,7 @@ class _SpaceScreenState extends State<SpaceScreen> {
           mainAxisSpacing: 12,
           crossAxisSpacing: 12,
           childAspectRatio: 1.1,
-          children: [for (final x in engine.projects) _ProjectCard(project: x, stats: _stats(_root(x)), onTap: () => _openProject(x))],
+          children: [for (final x in engine.projects) _ProjectCard(project: x, stats: _fmtStats(_stats(_root(x))), onTap: () => _openProject(x))],
         ),
       ),
     ];
@@ -269,7 +298,10 @@ class _SpaceScreenState extends State<SpaceScreen> {
     final isDir = e is Directory;
     final open = isDir && _open.contains(e.path);
     final st = e.statSync();
-    const step = 22.0;
+    // Indentation stops growing after 6 levels (deeper rows show their level instead), so
+    // deep trees never push names off the screen.
+    const step = 22.0, maxDepth = 6;
+    final shown = r.depth > maxDepth ? maxDepth : r.depth;
     return InkWell(
       onTap: () {
         HapticFeedback.selectionClick();
@@ -286,10 +318,12 @@ class _SpaceScreenState extends State<SpaceScreen> {
           const SizedBox(width: 8),
           // Guide lines: one per open ancestor, plus the elbow into this row.
           SizedBox(
-            width: step * r.depth,
+            width: step * shown,
             height: 52,
-            child: CustomPaint(painter: _Guides(r.lines, r.last, step, cs.outlineVariant)),
+            child: CustomPaint(painter: _Guides(r.lines.length > maxDepth ? r.lines.sublist(r.lines.length - maxDepth) : r.lines, r.last, step, cs.outlineVariant)),
           ),
+          if (r.depth > maxDepth)
+            Padding(padding: const EdgeInsets.only(right: 4), child: Text('${r.depth}', style: t.labelSmall?.copyWith(color: cs.onSurfaceVariant))),
           SizedBox(
             width: 28,
             child: isDir
@@ -329,21 +363,31 @@ class _SpaceScreenState extends State<SpaceScreen> {
     return '$n item${n == 1 ? '' : 's'}';
   }
 
-  List<Widget> _results(BuildContext context, Project p, String q) {
+  static const _maxHits = 200;
+
+  List<Widget> _results(BuildContext context, Project p, String q, {bool alone = true}) {
     final cs = Theme.of(context).colorScheme, t = Theme.of(context).textTheme;
     final root = _root(p);
-    if (!root.existsSync()) return [];
     final hits = <File>[];
-    for (final e in root.listSync(recursive: true, followLinks: false)) {
-      if (e is File && !e.path.contains('/.') && e.path.split('/').last.toLowerCase().contains(q)) hits.add(e);
-      if (hits.length >= 200) break;
+    var more = false;
+    if (root.existsSync()) {
+      for (final e in root.listSync(recursive: true, followLinks: false)) {
+        if (e is File && !e.path.contains('/.') && e.path.split('/').last.toLowerCase().contains(q)) {
+          if (hits.length >= _maxHits) { more = true; break; }
+          hits.add(e);
+        }
+      }
     }
-    if (hits.isEmpty) return [];
+    if (hits.isEmpty) {
+      // Searching one project: say so. Across projects, only the overall empty state shows.
+      return alone ? [_noMatches(context, q)] : [];
+    }
     return [
       SliverToBoxAdapter(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(24, 12, 24, 4),
-          child: Text(p.name, style: t.labelLarge?.copyWith(color: cs.primary)),
+          child: Text('${p.name} · ${more ? 'first $_maxHits matches — type more to narrow it' : '${hits.length} match${hits.length == 1 ? '' : 'es'}'}',
+              style: t.labelLarge?.copyWith(color: cs.primary)),
         ),
       ),
       SliverList.builder(
@@ -362,6 +406,22 @@ class _SpaceScreenState extends State<SpaceScreen> {
         },
       ),
     ];
+  }
+
+  Widget _noMatches(BuildContext context, String q) {
+    final cs = Theme.of(context).colorScheme, t = Theme.of(context).textTheme;
+    return SliverToBoxAdapter(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 40, 24, 24),
+        child: Column(children: [
+          Icon(Icons.search_off_rounded, size: 40, color: cs.onSurfaceVariant),
+          const SizedBox(height: 12),
+          Text('No file names contain "$q"', style: t.titleMedium, textAlign: TextAlign.center),
+          const SizedBox(height: 12),
+          TextButton.icon(onPressed: () => setState(_search.clear), icon: const Icon(Icons.clear_rounded), label: const Text('Clear search')),
+        ]),
+      ),
+    );
   }
 
   /// New file or folder inside [dir].
@@ -404,14 +464,24 @@ class _SpaceScreenState extends State<SpaceScreen> {
     final n = name.text.trim();
     if (ok != true || n.isEmpty || n.contains('/') || n.startsWith('.') || !context.mounted) return;
     final path = '${dir.path}/$n';
-    if (folder) {
-      Directory(path).createSync(recursive: true);
-    } else {
-      final f = File(path);
-      if (!f.existsSync()) f.createSync(recursive: true);
-      openFilePreview(context, f, p);
+    final type = FileSystemEntity.typeSync(path);
+    if (type != FileSystemEntityType.notFound && (folder || type != FileSystemEntityType.file)) {
+      engine.toast(type == FileSystemEntityType.directory ? 'A folder named "$n" already exists here' : 'A file named "$n" already exists here');
+      return;
     }
-    setState(() => _open.add(dir.path));
+    try {
+      if (folder) {
+        await Directory(path).create(recursive: true);
+      } else {
+        final f = File(path);
+        if (!await f.exists()) await f.create(recursive: true);
+        if (context.mounted) openFilePreview(context, f, p);
+      }
+    } on FileSystemException catch (e) {
+      engine.toast('Could not create "$n": ${e.osError?.message ?? e.message}');
+      return;
+    }
+    if (mounted) setState(() => _open.add(dir.path));
   }
 }
 
@@ -450,13 +520,13 @@ class _Guides extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_Guides o) => o.lines.length != lines.length || o.last != last || o.color != color;
+  bool shouldRepaint(_Guides o) => !listEquals(o.lines, lines) || o.last != last || o.color != color || o.step != step;
 }
 
 class _ProjectCard extends StatelessWidget {
   const _ProjectCard({required this.project, required this.stats, required this.onTap});
   final Project project;
-  final (int, int) stats;
+  final String stats;
   final VoidCallback onTap;
   @override
   Widget build(BuildContext context) {
@@ -483,7 +553,7 @@ class _ProjectCard extends StatelessWidget {
             const Spacer(),
             Text(project.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
             const SizedBox(height: 2),
-            Text(repo ? project.repo! : '${stats.$1} file${stats.$1 == 1 ? '' : 's'} · ${fmtBytes(stats.$2)}', maxLines: 1, overflow: TextOverflow.ellipsis,
+            Text(repo ? project.repo! : stats, maxLines: 1, overflow: TextOverflow.ellipsis,
                 style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
           ]),
         ),
@@ -549,7 +619,14 @@ class _FilePreviewPageState extends State<FilePreviewPage> {
   final _ask = TextEditingController();
   bool _preview = false;
   Timer? _save;
+  /// The text on disk as this editor last read or wrote it, and that file's size and time:
+  /// a save first checks the file still matches, so edits made elsewhere are never overwritten.
   String _saved = '';
+  (int, DateTime)? _disk;
+  bool _saving = false;
+  String? _error;
+  bool _conflict = false;
+  Future<void>? _inFlight;
 
   @override
   void initState() {
@@ -566,30 +643,114 @@ class _FilePreviewPageState extends State<FilePreviewPage> {
       try { s = utf8.decode(file.readAsBytesSync()); } catch (_) {}
       _kind = s == null ? 'binary' : 'text';
       _text.text = _saved = s ?? '';
+      _disk = _stamp();
       _preview = ext == 'md' && s != null && s.trim().isNotEmpty;
     }
-    _text.addListener(() {
-      _save?.cancel();
-      _save = Timer(const Duration(milliseconds: 600), _flush);
-    });
+    _text.addListener(_changed);
   }
 
-  void _flush() {
-    if (_kind != 'text' || _text.text == _saved) return;
-    file.writeAsStringSync(_text.text);
-    _saved = _text.text;
-    if (mounted) setState(() {});
+  (int, DateTime)? _stamp() {
+    try {
+      final st = file.statSync();
+      return st.type == FileSystemEntityType.notFound ? null : (st.size, st.modified);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  bool get _dirty => _kind == 'text' && _text.text != _saved;
+
+  void _changed() {
+    _save?.cancel();
+    if (_dirty && !_conflict) _save = Timer(const Duration(milliseconds: 600), _flush);
+    setState(() {}); // the status line says "Unsaved changes" at once
+  }
+
+  /// Saves the editor's text if it changed: refused (and shown as a conflict) when the file
+  /// changed on disk since it was opened; written to a temporary file and renamed into place,
+  /// so a failure never leaves a half-written file; failures keep the edits and offer Retry.
+  Future<bool> _flush({bool force = false}) async {
+    if (_inFlight != null) await _inFlight;
+    if (!_dirty) return true;
+    if (_conflict && !force) return false;
+    final text = _text.text;
+    final c = Completer<void>();
+    _inFlight = c.future;
+    if (mounted) setState(() { _saving = true; _error = null; });
+    try {
+      final now = _stamp();
+      if (!force && now != _disk) {
+        String? onDisk;
+        try { onDisk = now == null ? null : await file.readAsString(); } catch (_) {}
+        if (onDisk != _saved) {
+          if (mounted) setState(() => _conflict = true);
+          return false;
+        }
+      }
+      final tmp = File('${file.path}.fusion-${DateTime.now().microsecondsSinceEpoch}.tmp');
+      try {
+        await tmp.writeAsString(text, flush: true);
+        await tmp.rename(file.path);
+      } catch (_) {
+        try { if (await tmp.exists()) await tmp.delete(); } catch (_) {}
+        rethrow;
+      }
+      _saved = text;
+      _disk = _stamp();
+      _conflict = false;
+      return true;
+    } catch (e) {
+      _error = e is FileSystemException ? (e.osError?.message ?? e.message) : '$e';
+      return false;
+    } finally {
+      _saving = false;
+      _inFlight = null;
+      c.complete();
+      if (mounted) setState(() {});
+    }
+  }
+
+  /// The file changed elsewhere: load that version (dropping these edits) or keep these.
+  Future<void> _resolve(bool keepMine) async {
+    if (keepMine) {
+      await _flush(force: true);
+    } else {
+      try {
+        final s = await file.readAsString();
+        _text.removeListener(_changed);
+        _text.text = _saved = s;
+        _text.addListener(_changed);
+        _disk = _stamp();
+        setState(() { _conflict = false; _error = null; });
+      } catch (e) {
+        setState(() => _error = '$e');
+      }
+    }
   }
 
   @override
   void dispose() {
     _save?.cancel();
-    _flush();
-    _text.dispose();
+    // Pending edits are written on the way out (not over a conflicting change).
+    if (_dirty && !_conflict) _flush();
+    _text.removeListener(_changed);
     _undo.dispose();
     _ask.dispose();
+    // The controller is released after the last save has read it.
+    final ctl = _text;
+    (_inFlight ?? Future.value()).whenComplete(ctl.dispose);
     super.dispose();
   }
+
+  String get _status => _conflict
+      ? 'Changed elsewhere — not saved'
+      : _error != null
+          ? 'Not saved'
+          : _saving
+              ? 'Saving…'
+              : _dirty
+                  ? 'Unsaved changes'
+                  : 'Saved';
 
   /// The path inside the project folder, as ChatGPT sees it.
   String get _rel {
@@ -599,12 +760,13 @@ class _FilePreviewPageState extends State<FilePreviewPage> {
     return file.path.startsWith(root) ? file.path.substring(root.length) : _name;
   }
 
-  void _askChatGPT() {
+  Future<void> _askChatGPT() async {
     final what = _ask.text.trim();
     final p = widget.project;
     if (what.isEmpty || p == null) return;
-    if (!engine.settings.signedIn) { engine.showPage(null); return; }
-    _flush();
+    if (!engine.settings.signedIn && !engine.useApi) { engine.showPage(null); return; }
+    if (!await _flush()) { engine.toast('Save the file first (${_conflict ? 'it changed elsewhere' : _error ?? 'not saved'})'); return; }
+    if (!mounted) return;
     final c = engine.newChat(projectId: p.id, title: 'Change $_name');
     engine.sendMessage(c, 'Change the file `$_rel` in this project: $what\n\nRead it first, make the change with the edit or write tool, then tell me briefly what changed.');
     Navigator.of(context).popUntil((r) => r.isFirst);
@@ -663,8 +825,8 @@ class _FilePreviewPageState extends State<FilePreviewPage> {
                 child: Column(children: [
                   Text(_name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
                   Text(
-                    text ? (_text.text == _saved ? 'Saved' : 'Saving…') : (widget.project?.name ?? ''),
-                    style: t.labelSmall?.copyWith(color: cs.onSurfaceVariant),
+                    text ? _status : (widget.project?.name ?? ''),
+                    style: t.labelSmall?.copyWith(color: _conflict || _error != null ? cs.error : cs.onSurfaceVariant),
                   ),
                 ]),
               ),
@@ -689,13 +851,24 @@ class _FilePreviewPageState extends State<FilePreviewPage> {
                   tooltip: 'More',
                   icon: const Icon(Icons.more_vert_rounded),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                  onSelected: (v) {
+                  onSelected: (v) async {
                     switch (v) {
                       case 'preview': setState(() => _preview = !_preview);
-                      case 'web': Navigator.of(context).push(MaterialPageRoute(builder: (_) => WebPreviewPage(file: file, title: _name)));
+                      case 'web':
+                        // The page shows the latest edits: saved first, or else a snapshot of them.
+                        var show = file;
+                        if (!await _flush()) {
+                          show = File('${Directory.systemTemp.path}/preview-${DateTime.now().millisecondsSinceEpoch}-$_name');
+                          await show.writeAsString(_text.text);
+                          engine.toast('Showing your unsaved edits (the file itself was not saved)');
+                        }
+                        if (!context.mounted) return;
+                        Navigator.of(context).push(MaterialPageRoute(builder: (_) => WebPreviewPage(file: show, title: _name)));
                       case 'copy': Clipboard.setData(ClipboardData(text: _text.text)); engine.toast('Copied');
                       case 'share': shareText(_text.text, _name);
-                      case 'save': _flush(); saveToDownloads(file);
+                      case 'save':
+                        if (_kind == 'text' && !await _flush()) { engine.toast('Not saved yet, so Downloads would get the old version'); return; }
+                        saveToDownloads(file);
                     }
                   },
                   itemBuilder: (_) => [
@@ -711,10 +884,42 @@ class _FilePreviewPageState extends State<FilePreviewPage> {
               ),
             ]),
           ),
+          if (_conflict || _error != null)
+            MaterialBanner(
+              leading: Icon(_conflict ? Icons.sync_problem_rounded : Icons.error_outline_rounded, color: cs.error),
+              content: Text(_conflict
+                  ? 'This file was changed outside the editor (perhaps by ChatGPT) since you opened it. Your edits are kept here.'
+                  : 'Could not save: $_error. Your edits are kept here.'),
+              actions: _conflict
+                  ? [
+                      TextButton(onPressed: () => _resolve(false), child: const Text('Load theirs')),
+                      TextButton(onPressed: () => _resolve(true), child: const Text('Keep mine')),
+                    ]
+                  : [TextButton(onPressed: _flush, child: const Text('Retry'))],
+            ),
           Expanded(child: body),
           if (widget.project != null && _kind != 'missing') AskBar(controller: _ask, onSend: _askChatGPT, hint: 'Ask ChatGPT to change it'),
         ]),
       ),
     );
   }
+}
+
+/// Counts files and bytes under [path] (hidden entries skipped), stopping at [limit] files.
+/// Top level on purpose: a closure made inside a State method can carry the widget tree with
+/// it, which cannot be sent to another isolate.
+Future<(int, int, bool)> _scanInBackground(String path, int limit) => Isolate.run(() => _scan(path, limit));
+
+(int, int, bool) _scan(String path, int limit) {
+  final d = Directory(path);
+  var n = 0, b = 0;
+  if (!d.existsSync()) return (0, 0, false);
+  for (final e in d.listSync(recursive: true, followLinks: false)) {
+    if (e is File && !e.path.contains('/.')) {
+      if (n >= limit) return (n, b, true);
+      n++;
+      try { b += e.lengthSync(); } catch (_) {}
+    }
+  }
+  return (n, b, false);
 }

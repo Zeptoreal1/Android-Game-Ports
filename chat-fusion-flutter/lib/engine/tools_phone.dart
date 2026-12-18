@@ -123,10 +123,17 @@ extension PhoneTools on Engine {
           card.image = '${shot['thumb']}';
         }
         final nodes = (tree['nodes'] as List?) ?? [];
-        card.meta = '${a11y ? '${nodes.length} elements' : 'screenshot via Shizuku'}${tree['app'] != null ? ' · ${tree['app']}' : ''} · ${sw.elapsedMilliseconds} ms';
-        if (shot != null && shot['ok'] != true && tree['ok'] == false) card.meta = 'needs-accessibility';
+        final treeOk = tree['ok'] != false, shotOk = shot?['ok'] == true;
+        // When only the screenshot worked, its own metadata (app, size, how it was taken)
+        // fills in; fields neither source has are reported as unavailable.
+        final app = tree['app'] ?? (shotOk ? shot!['app'] : null);
+        final view = tree['view'] ?? (shotOk ? {'width': shot!['width'], 'height': shot['height']} : null);
+        final mode = shotOk ? '${shot!['mode'] ?? (a11y ? 'accessibility' : 'shizuku')}' : null;
+        card.meta = '${treeOk ? '${nodes.length} elements' : 'screenshot only'}${mode == 'shizuku' || (!a11y && shotOk) ? ' · via Shizuku' : ''}${app != null ? ' · $app' : ''} · ${sw.elapsedMilliseconds} ms';
+        if (shot != null && !shotOk && !treeOk) card.meta = 'needs-accessibility';
         return {
-          'ok': tree['ok'] != false || shot?['ok'] == true, 'app': tree['app'], 'view': tree['view'],
+          'ok': treeOk || shotOk, 'app': app ?? 'unavailable', 'view': view ?? 'unavailable',
+          if (mode != null) 'capture': mode,
           'screen': tree['ok'] == false ? tree['error'] : compactTree(nodes),
           'screenshot': shot == null ? 'not requested' : shot['ok'] == true ? 'attached to this message (${shot['width']}×${shot['height']}, ${shot['ms']} ms)' : shot['error'],
           if (shot != null && shot['ok'] == true) ...{'image': shot['image'], 'thumb': shot['thumb']},

@@ -1,7 +1,7 @@
 // Adapted from Joyride's SkydiveOverlays (https://github.com/fundotinc/joyride), MIT License,
 // Copyright (c) 2026 Thomas Dimson and contributors. See assets/licenses/joyride.txt.
-// Changes for Chat Fusion: hosted by PhoneControlService, the layer can be hidden for one
-// capture, no end pill (Live Assist reports the end on its own controls), API 26+ guards.
+// Changes for Chat Fusion: hosted by PhoneControlService, ink and messages are hidden for one
+// capture (the pointer stays, so it does not flash), no end pill (Live Assist reports the end on its own controls), API 26+ guards.
 package io.chatfusion.flutter.live
 
 import android.accessibilityservice.AccessibilityService
@@ -71,9 +71,13 @@ internal class LiveOverlays(private val ax: AccessibilityService, announcementMs
         banner.dismiss()
     }
 
-    /** Hides everything for one screenshot, so the AI never sees its own pointer or drawings. */
+    /**
+     * Hides the drawings for one screenshot, so the AI never reads its own
+     * annotations. The pointer stays: hiding it for every frame made it flash several times a
+     * second. The AI is told its cursor may appear in screenshots at the point it last used.
+     */
     fun setHidden(hidden: Boolean) {
-        layer.visibility = if (hidden) View.INVISIBLE else View.VISIBLE
+        ink.visibility = if (hidden) View.INVISIBLE else View.VISIBLE
     }
 
     override fun close() {

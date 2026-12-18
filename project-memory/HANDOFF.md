@@ -201,3 +201,15 @@ Codex reads this file and CI.json at the start of repository work. The scheduled
 - Unit tests: `cd android && ./gradlew :app:testDebugUnitTest` (AGP 9 has no release unit-test task). 26 pass. Dart: composer, engine, diff and live tests, 23 pass. Goldens: 22 screens.
 - Not verified on a device: capture cadence, speech-recognition restarts, barge-in thresholds on real speakers, gesture timing, the foreground-service start from the accessibility service, battery. `TYPE_TOUCH_INTERACTION_START` may only fire with touch exploration on; user priority also uses click, long-click and text-change events that no Live action caused.
 - Known limitations: MCP transport does not list the live_* tools (fusion-tool blocks do). The API provider has no tool-call API integration; it uses the same fenced blocks. The API path was tested only through its SSE parser, not against a live server.
+
+## Chat Fusion 4.6.0 Flutter (verified facts)
+
+- Version 4.6.0+107; release arm64 APK builds (21.3 MB, test keystore). Fixes from the 136-finding source audit of 4.4.0: atomic queued Store saves with `.bak` and corrupt-file recovery, turn deadlines and cancellation, `update_plan`/fusion-tool schema parsing (`schemaFromLine`), bounded Myers diff, attachment/picker/TTS/listen error paths, Downloads export via MediaStore IS_PENDING (API < 29: WRITE_EXTERNAL_STORAGE, maxSdk 28).
+- Screenshot failures: `PhoneControlService` ran view changes and gestures on a worker thread; all view/gesture work now posts to the main thread. Not confirmed on a device.
+- Phone cursor: `TapCursor.java` is one persistent untouchable overlay that glides to each tap (Joyride cursor art). Live mode now hides only the ink during capture, not the pointer.
+- Phone pill: rebuilt as an M3 Expressive pill with live text (`phoneBarLive`, throttled 500 ms) and an animated expand/collapse.
+- Raw `fusion-ui {json}` in replies: `markdown.dart` turns an unfenced label plus a balanced JSON object into a fusion-ui block.
+- Thinking headline shows the ChatGPT page's live activity line (`thinkingText()` TreeWalker in `chatgpt-page.js`).
+- App control (`lib/engine/app_control.dart`, `lib/ui/look.dart`): app_customize / app_mod / app_highlight / app_navigate / app_setting. Settings → Customise has a switch, Reset appearance and Remove all mods. Decision: mods are HTML/CSS/JS in a sandboxed WebView (no file access, https/about/data only); no runtime Java/Kotlin loading. Permission-type settings need the user's approval.
+- Tests: `flutter analyze` clean; Dart 43 pass (composer, engine, diff, live, audit); Kotlin/JVM 30 pass; 27 screen goldens in `docs/flutter`.
+- Not verified on a device: the native pill, TapCursor, the screenshot thread fix, TTS, pickers, Downloads export, mods in a WebView (goldens cannot render WebViews or native overlays).

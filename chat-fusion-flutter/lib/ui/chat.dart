@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/services.dart';
@@ -11,8 +12,10 @@ import 'live.dart';
 import 'genui.dart';
 import 'markdown.dart';
 import 'sheets.dart';
+import 'shell.dart' show KeyboardState;
 import 'writing.dart';
 import 'steps.dart';
+import 'look.dart';
 
 export 'sheets.dart';
 export 'steps.dart' show ImageThumb, DiffPage, ChangesCard, StepGroup, StepRow, ThinkingView;
@@ -29,58 +32,144 @@ class _ChatScreenState extends State<ChatScreen> {
   final _files = <Map<String, dynamic>>[];
   bool _listening = false, _redirect = false;
   int _lastCount = 0;
+  /// Unsent text and picked files, per chat: switching chats keeps each chat's own draft.
+  final _drafts = <String, (String, List<Map<String, dynamic>>)>{};
+  String? _draftFor;
+  /// Follow new output only while the reader is at the bottom; scrolling up stops following
+  /// until they come back down or tap "Latest".
+  bool _pinned = true;
+  /// The draft as it was when dictation started: recognised speech is added after it.
+  String _dictBase = '';
 
   @override
   void initState() {
     super.initState();
     engine.addListener(_onEngine);
-    _input.addListener(() => setState(() {}));
-    speech.addListener(() { if (_listening && speech.value.isNotEmpty) _input.text = speech.value; });
+    _input.addListener(_onInput);
+    speech.addListener(_onSpeech);
+    _scroll.addListener(_onScroll);
+    _draftFor = engine.current?.id;
   }
 
   @override
   void dispose() {
     engine.removeListener(_onEngine);
+    speech.removeListener(_onSpeech);
+    _input.removeListener(_onInput);
+    _scroll.removeListener(_onScroll);
+    if (_listening) engine.stopListening();
+    _input.dispose();
+    _scroll.dispose();
     super.dispose();
+  }
+
+  void _onInput() => setState(() {});
+
+  void _onSpeech() {
+    if (_listening && speech.value.isNotEmpty) _setDictation(speech.value);
+  }
+
+  void _setDictation(String said) {
+    final base = _dictBase;
+    final sep = base.isEmpty || base.endsWith(' ') || base.endsWith('\n') ? '' : ' ';
+    _input.value = TextEditingValue(text: '$base$sep$said', selection: TextSelection.collapsed(offset: '$base$sep$said'.length));
+  }
+
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    final atEnd = _scroll.position.maxScrollExtent - _scroll.offset < 72;
+    if (atEnd != _pinned) setState(() => _pinned = atEnd);
+  }
+
+  void _toLatest({bool animate = true}) {
+    if (!_scroll.hasClients) return;
+    final end = _scroll.position.maxScrollExtent;
+    animate ? _scroll.animateTo(end, duration: const Duration(milliseconds: 320), curve: Curves.easeOutCubic) : _scroll.jumpTo(end);
+  }
+
+  /// Saves the draft of the chat being left and loads the one of the chat being opened.
+  void _switchDraft(String? to) {
+    if (to == _draftFor) return;
+    final from = _draftFor;
+    if (from != null) {
+      if (_input.text.isEmpty && _files.isEmpty) {
+        _drafts.remove(from);
+      } else {
+        _drafts[from] = (_input.text, List.of(_files));
+      }
+    }
+    if (_listening) { engine.stopListening(); _listening = false; }
+    final d = to == null ? null : _drafts[to];
+    _input.text = d?.$1 ?? '';
+    _files..clear()..addAll(d?.$2 ?? const []);
+    _redirect = false;
+    _draftFor = to;
+    _pinned = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _toLatest(animate: false));
   }
 
   void _onEngine() {
     final c = engine.current;
+    if (c?.id != _draftFor) {
+      setState(() => _switchDraft(c?.id));
+      return;
+    }
     final n = c == null ? 0 : c.items.length * 100000 + (c.items.isEmpty ? 0 : c.items.last.text.length) + c.thinking.length;
     if (n != _lastCount) {
       _lastCount = n;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_scroll.hasClients && _scroll.position.maxScrollExtent - _scroll.offset < 900) {
-          _scroll.animateTo(_scroll.position.maxScrollExtent, duration: const Duration(milliseconds: 320), curve: Curves.easeOutCubic);
-        }
-      });
+      if (_pinned) WidgetsBinding.instance.addPostFrameCallback((_) { if (_pinned) _toLatest(); });
     }
   }
 
   void _send() {
     final t = _input.text.trim();
     if (t.isEmpty && _files.isEmpty) return;
-    if (!engine.settings.signedIn) { engine.showPage(null); return; }
+    if (!engine.settings.signedIn && !engine.useApi) { engine.showPage(null); return; }
     final c = engine.current ?? engine.newChat();
+    if (_listening) { engine.stopListening(); _listening = false; }
+    final files = List<Map<String, dynamic>>.from(_files);
     _input.clear();
+    _files.clear();
+    _drafts.remove(c.id);
+    _draftFor = c.id;
+    _pinned = true;
     HapticFeedback.lightImpact();
     if (c.running) {
-      engine.steerChat(c, t, interrupt: _redirect);
+      engine.steerChat(c, t, interrupt: _redirect, files: files);
       setState(() => _redirect = false);
       return;
     }
-    final files = List<Map<String, dynamic>>.from(_files);
-    _files.clear();
     engine.sendMessage(c, t.isEmpty ? 'See the attached file(s).' : t, files: files);
   }
 
   Future<void> _mic() async {
-    if (_listening) { setState(() => _listening = false); return; }
+    if (_listening) {
+      // Stop really stops: the recogniser is cancelled and a late result is ignored.
+      engine.stopListening();
+      setState(() => _listening = false);
+      return;
+    }
+    _dictBase = _input.text;
     setState(() => _listening = true);
     final text = await engine.listen();
-    if (!mounted) return;
+    if (!mounted || !_listening) return;
     setState(() => _listening = false);
-    if (text != null && text.isNotEmpty) _input.text = text;
+    if (text != null && text.isNotEmpty) _setDictation(text);
+  }
+
+  Future<void> _attach() async {
+    final forChat = _draftFor;
+    final f = await engine.pickFiles();
+    if (!mounted || f.isEmpty) return;
+    setState(() {
+      if (forChat == _draftFor) {
+        _files.addAll(f);
+      } else if (forChat != null) {
+        // The user switched chats while picking: the files go to the chat they were picked for.
+        final d = _drafts[forChat];
+        _drafts[forChat] = (d?.$1 ?? '', [...?d?.$2, ...f]);
+      }
+    });
   }
 
   @override
@@ -89,9 +178,8 @@ class _ChatScreenState extends State<ChatScreen> {
       listenable: engine,
       builder: (context, _) {
         final c = engine.current;
-        final cs = Theme.of(context).colorScheme;
         return Scaffold(
-          backgroundColor: cs.surface,
+          backgroundColor: surfaceOf(context),
           appBar: _appBar(context, c),
           body: Column(children: [
             if (c != null && engine.workersOf(c).isNotEmpty) _Helpers(chat: c),
@@ -99,16 +187,34 @@ class _ChatScreenState extends State<ChatScreen> {
             Expanded(
               child: c == null || c.items.isEmpty
                   ? _Empty(onPick: (s) { _input.text = s; })
-                  : _Timeline(chat: c, scroll: _scroll),
+                  : Stack(children: [
+                      _Timeline(chat: c, scroll: _scroll),
+                      Positioned(
+                        bottom: 8, left: 0, right: 0,
+                        child: Center(
+                          child: AnimatedScale(
+                            scale: _pinned ? 0 : 1,
+                            duration: const Duration(milliseconds: 260),
+                            curve: Curves.easeOutBack,
+                            child: ActionChip(
+                              avatar: const Icon(Icons.arrow_downward_rounded, size: 18),
+                              label: const Text('Latest'),
+                              shape: const StadiumBorder(),
+                              onPressed: () { setState(() => _pinned = true); _toLatest(); },
+                            ),
+                          ),
+                        ),
+                      ),
+                    ]),
             ),
             if (c != null && c.status == 'plan') _PlanBanner(chat: c, onRevise: () => FocusScope.of(context).requestFocus()),
-            _Composer(
+            HighlightTarget(id: 'composer', child: _Composer(
               chat: c, input: _input, files: _files, listening: _listening, redirect: _redirect,
               onSend: _send, onMic: _mic,
-              onAttach: () async { final f = await engine.pickFiles(); setState(() => _files.addAll(f)); },
+              onAttach: _attach,
               onRemoveFile: (f) => setState(() => _files.remove(f)),
               onRedirect: () => setState(() => _redirect = !_redirect),
-            ),
+            )),
           ]),
         );
       },
@@ -135,7 +241,7 @@ class _ChatScreenState extends State<ChatScreen> {
       ]),
       actions: [
         if (c != null)
-          _ModelChip(label: c.effort.isEmpty ? m.short : '${m.short} · ${c.effort}', icon: modelIcon(m.id), onTap: () => showModelSheet(context, c)),
+          HighlightTarget(id: 'model', child: _ModelChip(label: c.effort.isEmpty ? m.short : '${m.short} · ${c.effort}', icon: modelIcon(m.id), onTap: () => showModelSheet(context, c))),
         IconButton(
           tooltip: 'Menu',
           icon: const Icon(Icons.more_horiz_rounded),
@@ -253,9 +359,9 @@ class _Timeline extends StatelessWidget {
   final Chat chat;
   final ScrollController scroll;
 
-  @override
-  Widget build(BuildContext context) {
-    final blocks = <Widget>[];
+  /// The timeline as cheap entries (key + builder); only the visible ones are built.
+  List<(Key, Widget Function())> _entries() {
+    final out = <(Key, Widget Function())>[];
     final items = chat.items;
     var i = 0;
     while (i < items.length) {
@@ -263,31 +369,42 @@ class _Timeline extends StatelessWidget {
       if (it.kind == 'tool') {
         final run = <Item>[];
         while (i < items.length && items[i].kind == 'tool') { run.add(items[i]); i++; }
+        final live = chat.running && i == items.length;
+        final key = ValueKey('g${run.first.at.microsecondsSinceEpoch}');
         // One step needs no summary header: show the step itself.
-        blocks.add(run.length == 1
+        out.add((key, () => run.length == 1
             ? Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: StepRow(chat: chat, item: run.first))
-            : StepGroup(key: ValueKey('g${run.first.at.microsecondsSinceEpoch}'), chat: chat, items: run, live: chat.running && i == items.length));
+            : StepGroup(key: key, chat: chat, items: run, live: live)));
         continue;
       }
-      blocks.add(switch (it.kind) {
-        'user' => _UserBubble(item: it),
-        'steer' => _UserBubble(item: it, steer: true),
-        'assistant' => _Reply(chat: chat, item: it),
-        'changes' => ChangesCard(chat: chat, item: it),
-        _ => _Note(item: it),
-      });
+      out.add((ValueKey('i${it.at.microsecondsSinceEpoch}:$i'), () => switch (it.kind) {
+            'user' => _UserBubble(item: it),
+            'steer' => _UserBubble(item: it, steer: true),
+            'assistant' => _Reply(chat: chat, item: it),
+            'changes' => ChangesCard(chat: chat, item: it),
+            _ => _Note(item: it),
+          }));
       i++;
     }
-    final last = items.lastOrNull;
-    final thinking = chat.status == 'running' && (last == null || last.kind != 'assistant' || (last.streaming && Engine.stripTools(last.text).isEmpty));
-    return ListView(
+    // While it works, what it is doing is always shown: reasoning before the reply, and
+    // ChatGPT's activity line (browsing, running code, checking something) during it.
+    if (chat.status == 'paused') out.add((const ValueKey('paused'), () => const _Note.paused()));
+    if (chat.running) out.add((const ValueKey('thinking'), () => ThinkingView(chat: chat)));
+    return out;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final entries = _entries();
+    return ListView.builder(
       controller: scroll,
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-      children: [
-        for (final (n, b) in blocks.indexed) FadeIn(key: ValueKey('b$n'), child: b),
-        if (thinking) ThinkingView(chat: chat),
-        if (chat.status == 'paused') const _Note.paused(),
-      ],
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 56),
+      itemCount: entries.length,
+      findChildIndexCallback: (k) {
+        final i = entries.indexWhere((e) => e.$1 == k);
+        return i < 0 ? null : i;
+      },
+      itemBuilder: (context, n) => KeyedSubtree(key: entries[n].$1, child: FadeIn(child: entries[n].$2())),
     );
   }
 }
@@ -300,14 +417,20 @@ class _UserBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final t = Theme.of(context).textTheme;
+    final look = Look.current;
+    final r = look.radius ?? 26;
+    final fill = steer ? cs.secondaryContainer : look.bubble ?? cs.primaryContainer;
+    // A custom bubble colour picks its own readable ink.
+    final ink = steer ? cs.onSecondaryContainer : look.bubble == null ? cs.onPrimaryContainer
+        : (ThemeData.estimateBrightnessForColor(fill) == Brightness.dark ? Colors.white : Colors.black);
     return Align(
       alignment: Alignment.centerRight,
       child: Container(
         margin: const EdgeInsets.only(left: 48, top: 8, bottom: 8),
         padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
         decoration: BoxDecoration(
-          color: steer ? cs.secondaryContainer : cs.primaryContainer,
-          borderRadius: const BorderRadius.only(topLeft: Radius.circular(26), topRight: Radius.circular(26), bottomLeft: Radius.circular(26), bottomRight: Radius.circular(8)),
+          color: fill,
+          borderRadius: BorderRadius.only(topLeft: Radius.circular(r), topRight: Radius.circular(r), bottomLeft: Radius.circular(r), bottomRight: Radius.circular(r < 8 ? r : 8)),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (steer)
@@ -320,9 +443,18 @@ class _UserBubble extends StatelessWidget {
                     style: t.labelMedium?.copyWith(color: cs.onSecondaryContainer)),
               ]),
             ),
-          if (item.image != null) Padding(padding: const EdgeInsets.only(bottom: 8), child: ImageThumb(data: item.image!, width: 160)),
-          SelectableText(item.text, style: t.bodyLarge?.copyWith(color: steer ? cs.onSecondaryContainer : cs.onPrimaryContainer, height: 1.45)),
-          if (item.meta != null) Text(item.meta!, style: t.labelSmall?.copyWith(color: cs.onPrimaryContainer.withValues(alpha: .7))),
+          if (item.files != null && item.files!.any((f) => f['thumb'] != null))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Wrap(spacing: 6, runSpacing: 6, children: [
+                for (final f in item.files!)
+                  if (f['thumb'] != null) ImageThumb(data: '${f['thumb']}', width: item.files!.length == 1 ? 160 : 96),
+              ]),
+            )
+          else if (item.image != null)
+            Padding(padding: const EdgeInsets.only(bottom: 8), child: ImageThumb(data: item.image!, width: 160)),
+          SelectableText(item.text, style: t.bodyLarge?.copyWith(color: ink, height: 1.45)),
+          if (item.meta != null) Text(item.meta!, style: t.labelSmall?.copyWith(color: ink.withValues(alpha: .7))),
         ]),
       ),
     );
@@ -339,13 +471,14 @@ class _Reply extends StatelessWidget {
   Widget build(BuildContext context) {
     final text = Engine.stripTools(item.text);
     if (text.isEmpty) return const SizedBox.shrink();
+    var writing = 0; // which writing block of this reply (blocks are built in document order)
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: RichReply(
         text: text,
         special: (lang, body, closed) => switch (lang) {
           'fusion-ui' => GenUi(source: body, chat: chat, closed: closed || !item.streaming),
-          'writing' => WritingCard(chat: chat, item: item, source: body, closed: closed || !item.streaming),
+          'writing' => WritingCard(chat: chat, item: item, source: body, closed: closed || !item.streaming, index: writing++),
           _ => null,
         },
       ),
@@ -531,8 +664,8 @@ class _Composer extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final c = chat;
     final running = c?.running ?? false;
-    // The shell's Scaffold strips the keyboard inset from MediaQuery, so ask the view itself.
-    final keyboard = View.of(context).viewInsets.bottom > 0;
+    // From the shell, as a dependency: this rebuilds the moment the keyboard opens or closes.
+    final keyboard = KeyboardState.of(context);
     return Padding(
       padding: EdgeInsets.fromLTRB(12, 4, 12, keyboard ? 8 : 88),
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -554,8 +687,8 @@ class _Composer extends StatelessWidget {
           padding: const EdgeInsets.all(5),
           child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
             // Every control is 56 tall, so icons, text and the send button share one centre line.
-            _Slot(IconButton(tooltip: 'Mode', onPressed: c == null ? null : () => showModeSheet(context, c), icon: Icon(modeIcons[c?.mode ?? 'normal'], color: cs.primary))),
-            if (!running) _Slot(IconButton(tooltip: 'Attach files', onPressed: onAttach, icon: const Icon(Icons.add_circle_outline_rounded))),
+            HighlightTarget(id: 'mode', child: _Slot(IconButton(tooltip: 'Mode', onPressed: c == null ? null : () => showModeSheet(context, c), icon: Icon(modeIcons[c?.mode ?? 'normal'], color: cs.primary)))),
+            HighlightTarget(id: 'attach', child: _Slot(IconButton(tooltip: running ? 'Attach to the steering message' : 'Attach files', onPressed: onAttach, icon: const Icon(Icons.add_circle_outline_rounded)))),
             Expanded(
               child: TextField(
                 controller: input,
@@ -571,18 +704,18 @@ class _Composer extends StatelessWidget {
                 ),
               ),
             ),
-            _Slot(IconButton(
+            HighlightTarget(id: 'mic', child: _Slot(IconButton(
               tooltip: 'Voice',
               onPressed: onMic,
               style: listening ? IconButton.styleFrom(backgroundColor: cs.secondaryContainer, foregroundColor: cs.onSecondaryContainer) : null,
               icon: Icon(listening ? Icons.graphic_eq_rounded : Icons.mic_none_rounded),
-            )),
-            MorphSendButton(
+            ))),
+            HighlightTarget(id: 'send', child: MorphSendButton(
               running: running && input.text.trim().isEmpty,
               enabled: input.text.trim().isNotEmpty || files.isNotEmpty || running,
               onSend: onSend,
               onStop: () { if (c != null) engine.stop(c); },
-            ),
+            )),
           ]),
         ),
       ]),
@@ -614,14 +747,18 @@ class RunControls extends StatelessWidget {
     final paused = chat.status == 'paused';
     String? status;
     if (chat.timed && chat.workUntil != null) {
-      final left = chat.workUntil!.difference(DateTime.now()).inMinutes;
-      status = left <= 0 ? 'Finishing' : '${left >= 60 ? '${left ~/ 60}h ${left % 60}m' : '${left}m'} left';
+      final d = chat.workUntil!.difference(DateTime.now());
+      final left = d.inMinutes;
+      status = d.inSeconds <= 0 ? 'Finishing' : d.inSeconds < 60 ? '${d.inSeconds}s left' : '${left >= 60 ? '${left ~/ 60}h ${left % 60}m' : '${left}m'} left';
     } else if (chat.mode != 'normal' && chat.mode != 'live') {
       status = '${chat.continuations}/${engine.settings.alwaysBudget}';
     }
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
+      // Narrow screens and large text: the controls scroll sideways instead of overflowing,
+      // and the progress chip stays visible at the end.
       child: Row(children: [
+        Expanded(child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
         // Round pause: morphs to a play button when paused.
         Material(
           color: paused ? cs.primary : cs.secondaryContainer,
@@ -649,20 +786,66 @@ class RunControls extends StatelessWidget {
         ),
         const SizedBox(width: 8),
         _Pill(icon: Icons.stop_rounded, label: 'Stop', onTap: () { HapticFeedback.mediumImpact(); engine.stop(chat); }),
-        const Spacer(),
+        ]))),
+        const SizedBox(width: 8),
         if (status != null)
-          Container(
+          _EverySecond(active: chat.timed, builder: (_) => Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(color: cs.surfaceContainerHigh, borderRadius: BorderRadius.circular(20)),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               Icon(chat.timed ? Icons.timer_outlined : modeIcons[chat.mode], size: 16, color: cs.primary),
               const SizedBox(width: 6),
-              Text(status, style: t.labelLarge),
+              Text(_timeLeft(chat) ?? status!, style: t.labelLarge),
             ]),
-          ),
+          )),
       ]),
     );
   }
+}
+
+String? _timeLeft(Chat chat) {
+  if (!chat.timed || chat.workUntil == null) return null;
+  final d = chat.workUntil!.difference(DateTime.now());
+  final left = d.inMinutes;
+  return d.inSeconds <= 0 ? 'Finishing' : d.inSeconds < 60 ? '${d.inSeconds}s left' : '${left >= 60 ? '${left ~/ 60}h ${left % 60}m' : '${left}m'} left';
+}
+
+/// Rebuilds its child every second while [active] (a countdown that moves on its own).
+class _EverySecond extends StatefulWidget {
+  const _EverySecond({required this.active, required this.builder});
+  final bool active;
+  final WidgetBuilder builder;
+  @override
+  State<_EverySecond> createState() => _EverySecondState();
+}
+
+class _EverySecondState extends State<_EverySecond> {
+  Timer? _t;
+  @override
+  void initState() {
+    super.initState();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(_EverySecond old) {
+    super.didUpdateWidget(old);
+    _sync();
+  }
+
+  void _sync() {
+    if (widget.active && _t == null) _t = Timer.periodic(const Duration(seconds: 1), (_) { if (mounted) setState(() {}); });
+    if (!widget.active) { _t?.cancel(); _t = null; }
+  }
+
+  @override
+  void dispose() {
+    _t?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context);
 }
 
 class _Pill extends StatelessWidget {

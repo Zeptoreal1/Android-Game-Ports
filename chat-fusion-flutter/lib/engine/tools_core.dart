@@ -18,30 +18,125 @@ const _boolKeys = {'screenshot', 'append', 'enter', 'gone', 'dark'};
 const _arrayKeys = {'steps', 'permissions', 'names'};
 const _objectKeys = {'args', 'input_schema', 'output_schema'};
 
+/// Argument types that differ between operations, per tool. They win over the type a default
+/// value in the tool line implies, which wins over the name-based defaults above (so "from" is
+/// a line number for read, a point for live_arrow and a path for nothing else).
+const toolArgTypes = <String, Map<String, String>>{
+  'read': {'from': 'number', 'to': 'number', 'path': 'string'},
+  'live_arrow': {'from': 'array', 'to': 'array', 'label': 'string'},
+  'live_highlight': {'bounds': 'array', 'label': 'string', 'color': 'string'},
+  'phone_files': {'to': 'string', 'path': 'string', 'name': 'string', 'text': 'string', 'content': 'string'},
+  'phone_tap': {'text': 'string'},
+  'tool_test': {'args': 'object'},
+  'tool_execute': {'args': 'object'},
+  'tool_rollback': {'version': 'number'},
+  'app_customize': {'background': 'string', 'bubble': 'string', 'accent': 'string', 'font': 'string', 'reset': 'boolean', 'font_scale': 'number', 'radius': 'number', 'dark': 'boolean'},
+  'app_mod': {'html': 'string', 'css': 'string', 'js': 'string'},
+  'app_highlight': {'seconds': 'number', 'target': 'string', 'text': 'string'},
+  'app_navigate': {'to': 'string'},
+  'app_setting': {'value': 'any', 'name': 'string'},
+};
+
+String _typeOf(String tool, String name, String part) {
+  final t = toolArgTypes[tool]?[name];
+  if (t != null) return t;
+  final d = RegExp(r'^[a-z_0-9]+\??\s*:\s*(.+)$').firstMatch(part)?.group(1)?.trim();
+  if (d != null) {
+    if (d == 'true' || d == 'false' || d == 'bool') return 'boolean';
+    if (num.tryParse(d) != null || d == 'number') return 'number';
+    if (d.startsWith('[')) return 'array';
+    if (d.startsWith('{')) return 'object';
+    if (d.startsWith('"') || d.contains('|')) return 'string';
+  }
+  return _numberKeys.contains(name) ? 'number' : _boolKeys.contains(name) ? 'boolean' : _arrayKeys.contains(name) ? 'array' : _objectKeys.contains(name) ? 'object' : 'string';
+}
+
 /// A JSON schema from a tool line such as "phone_tap {x, y} or {text} — …": names without "?"
 /// are required unless the line offers alternatives ("or {…}").
 Map<String, dynamic> schemaFromLine(String line) {
   final sig = line.split(' — ').first;
-  final groups = RegExp(r'\{([^{}]*)\}').allMatches(sig).map((m) => m.group(1)!).toList();
+  final tool = RegExp(r'^[a-z_0-9]+').stringMatch(sig) ?? '';
+  // Only top-level {…} groups are argument lists; braces nested inside a value (the step
+  // objects of update_plan's "steps: [{text, status}]") describe that value, not arguments.
+  final groups = <String>[];
+  var depth = 0, start = -1;
+  for (var i = 0; i < sig.length; i++) {
+    final ch = sig[i];
+    if (ch == '{' || ch == '[') {
+      if (depth == 0 && ch == '{') start = i + 1;
+      depth++;
+    } else if (ch == '}' || ch == ']') {
+      depth--;
+      if (depth == 0 && ch == '}' && start >= 0) { groups.add(sig.substring(start, i)); start = -1; }
+    }
+  }
+  List<String> splitTop(String g) {
+    final out = <String>[];
+    var d = 0, from = 0;
+    for (var i = 0; i < g.length; i++) {
+      final ch = g[i];
+      if (ch == '{' || ch == '[') d++;
+      if (ch == '}' || ch == ']') d--;
+      if (ch == ',' && d == 0) { out.add(g.substring(from, i)); from = i + 1; }
+    }
+    out.add(g.substring(from));
+    return out;
+  }
   final props = <String, dynamic>{};
   final required = <String>[];
   for (final g in groups) {
-    for (final raw in g.split(',')) {
+    for (final raw in splitTop(g)) {
       final part = raw.trim();
       if (part.isEmpty) continue;
       final name = RegExp(r'^[a-z_0-9]+').stringMatch(part);
       if (name == null) continue;
       final opt = part.contains('?') || groups.length > 1;
-      final enumM = RegExp(r':\s*([a-z_]+(\|[a-z_]+)+)').firstMatch(part);
+      final enumM = RegExp(r'^[a-z_0-9]+\??\s*:\s*([a-z_]+(\|[a-z_]+)+)\s*$').firstMatch(part);
+      final type = _typeOf(tool, name, part);
       props[name] = {
-        'type': _numberKeys.contains(name) ? 'number' : _boolKeys.contains(name) ? 'boolean' : _arrayKeys.contains(name) ? 'array' : _objectKeys.contains(name) ? 'object' : 'string',
-        if (enumM != null) 'enum': enumM.group(1)!.split('|'),
+        if (type != 'any') 'type': type,
+        if (enumM != null && type == 'string') 'enum': enumM.group(1)!.split('|'),
       };
       if (!opt && !required.contains(name)) required.add(name);
     }
   }
   props['chat'] = {'type': 'string', 'description': 'Chat Fusion chat id from your instructions (routes the result to that chat)'};
   return {'type': 'object', 'properties': props, 'required': required, 'additionalProperties': true};
+}
+
+/// Reads lines [from]..[to] (1-based, inclusive) of [f] without loading the whole file: lines
+/// are streamed, only the asked range is kept, and the reply stops at [maxChars] characters.
+/// The result says which lines it holds and, when cut short, where to continue.
+Future<Map<String, dynamic>> readLines(File f, {int from = 1, int? to, int maxChars = 60000}) async {
+  if (from < 1) from = 1;
+  final out = StringBuffer();
+  var n = 0, last = 0;
+  var cut = false;
+  final stream = f.openRead().transform(const Utf8Decoder(allowMalformed: true)).transform(const LineSplitter());
+  await for (final line in stream) {
+    n++;
+    if (n < from || (to != null && n > to) || cut) continue;
+    if (out.length + line.length + 1 > maxChars) {
+      if (last == 0) {
+        // One line longer than the limit: send its start.
+        out.write(line.substring(0, maxChars));
+        last = n;
+      }
+      cut = true;
+      continue;
+    }
+    if (last > 0) out.write('\n');
+    out.write(line);
+    last = n;
+  }
+  final end = to == null ? n : (to < n ? to : n);
+  return {
+    'ok': true, 'text': out.toString(), 'lines': n, 'bytes': await f.length(),
+    'from': from, 'to': last == 0 ? from - 1 : last,
+    if (cut) 'truncated': true,
+    if (cut) 'next_from': last + 1,
+    if (cut) 'note': 'Only lines $from–$last of $end fit ($maxChars characters). Read again with from: ${last + 1}.',
+  };
 }
 
 extension CoreTools on Engine {
@@ -63,6 +158,10 @@ extension CoreTools on Engine {
       schema = schemaFromLine(line);
     }
     final args = custom != null && a['args'] is Map && a.length <= 3 ? Map<String, dynamic>.from(a['args']) : a;
+    if (custom != null) {
+      final errs = schemaErrors(schema, Map<String, dynamic>.from(args)..remove('tool')..remove('chat'));
+      return errs.isEmpty ? null : 'Bad arguments for $t: ${errs.join('; ')}';
+    }
     final props = Map<String, dynamic>.from(schema['properties'] ?? {});
     final errs = <String>[];
     for (final r in (schema['required'] as List? ?? [])) {
@@ -79,7 +178,7 @@ extension CoreTools on Engine {
         'array' => v is List,
         'object' => v is Map,
         'string' => v is String || v is num || v is bool,
-        _ => true,
+        _ => true, // 'any'
       };
       if (!okType) errs.add('"$k" should be $ty');
       if (d['enum'] is List && v is String && !(d['enum'] as List).contains(v)) errs.add('"$k" must be one of ${(d['enum'] as List).join(', ')}');
@@ -99,28 +198,31 @@ extension CoreTools on Engine {
         }
         final f = File(p);
         if (!await f.exists()) return {'ok': false, 'error': 'not found: ${a['path']}'};
-        final lines = (await f.readAsString()).split('\n');
-        final from = ((num.tryParse('${a['from'] ?? 1}') ?? 1).toInt()).clamp(1, lines.length);
-        final to = ((num.tryParse('${a['to'] ?? lines.length}') ?? lines.length).toInt()).clamp(from, lines.length);
-        final text = lines.sublist(from - 1, to).join('\n');
-        card.meta = '${lines.length} lines';
-        return {'ok': true, 'text': text.length > 60000 ? text.substring(0, 60000) : text, 'lines': lines.length, 'bytes': await f.length()};
+        final r = await readLines(f, from: (num.tryParse('${a['from'] ?? 1}') ?? 1).toInt(), to: (num.tryParse('${a['to'] ?? ''}'))?.toInt());
+        card.meta = '${r['lines']} lines${r['truncated'] == true ? ' · partial' : ''}';
+        return r;
       case 'find':
         final root = Directory(_inProject(c, a['path']));
         final name = a['name'] == null ? null : RegExp('^${RegExp.escape('${a['name']}').replaceAll(r'\*', '.*').replaceAll(r'\?', '.')}\$', caseSensitive: false);
         final text = a['text'] == null ? null : RegExp('${a['text']}');
+        const max = 200;
         final hits = <String>[];
+        var more = false, skipped = 0;
         await for (final e in root.list(recursive: true, followLinks: false)) {
-          if (e is! File || hits.length >= 200) continue;
+          if (e is! File) continue;
           final base = e.uri.pathSegments.last;
           if (name != null && !name.hasMatch(base)) continue;
           if (text != null) {
+            // Text search reads at most 4 MB per file; bigger files are counted as skipped.
+            if (await e.length() > 4 << 20) { skipped++; continue; }
             try { if (!text.hasMatch(await e.readAsString())) continue; } catch (_) { continue; }
           }
+          if (hits.length >= max) { more = true; break; } // enough: stop walking the tree
           hits.add(e.path.substring(Store.workspace.path.length + 1));
         }
-        card.meta = '${hits.length} files';
-        return {'ok': true, 'files': hits};
+        card.meta = '${hits.length}${more ? '+' : ''} files';
+        return {'ok': true, 'files': hits, if (more) 'truncated': true, if (more) 'note': 'Stopped at $max matches; narrow the search (path, name or text) to see the rest.',
+          if (skipped > 0) 'skipped_large_files': skipped};
       case 'write':
         if (settings.write == 'off') return {'ok': false, 'error': 'Writing is turned off in Settings'};
         final p = _inProject(c, a['path']);
@@ -256,11 +358,17 @@ extension CoreTools on Engine {
       case 'wait':
         final names = (a['names'] as List?)?.map((e) => '$e').toSet() ?? (a['name'] != null ? {'${a['name']}'} : null);
         final list = workers.where((w) => names == null || names.contains(w.workerName)).toList();
+        final unknown = names?.where((n) => named(n) == null).toList() ?? const [];
+        if (unknown.isNotEmpty) {
+          return {'ok': false, 'error': 'No helper named ${unknown.join(', ')}', 'helpers': workers.map((w) => w.workerName).toList()};
+        }
+        if (list.isEmpty) return {'ok': true, 'done': true, 'helpers': const [], 'note': 'There are no helpers to wait for.'};
         final until = DateTime.now().add(Duration(seconds: ((num.tryParse('${a['timeout_s'] ?? 900}') ?? 900).toInt()).clamp(10, 3600)));
         while (list.any((w) => w.running) && DateTime.now().isBefore(until) && !_rt(c).abort) {
           await Future.delayed(const Duration(seconds: 2));
         }
-        return {'ok': true, 'done': list.every((w) => !w.running), 'helpers': list.map((w) => summary(w, 4000)).toList()};
+        final done = list.every((w) => !w.running);
+        return {'ok': true, 'done': done, if (!done) 'timedOut': !_rt(c).abort, 'helpers': list.map((w) => summary(w, 4000)).toList()};
       default:
         return {'ok': false, 'error': 'action must be spawn, send, read, list or wait'};
     }

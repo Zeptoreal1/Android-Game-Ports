@@ -7,6 +7,7 @@ import '../main.dart';
 import 'chat.dart';
 import 'expressive.dart';
 import 'shell.dart';
+import 'look.dart';
 
 /// All chats: search, project filter, pinned and date groups, helpers nested under their lead.
 class ChatsScreen extends StatefulWidget {
@@ -43,37 +44,41 @@ class _ChatsScreenState extends State<ChatsScreen> {
       listenable: engine,
       builder: (context, _) {
         final q = _q.toLowerCase();
+        // A chat matches on its title, any user or assistant message, or a helper's name or messages;
+        // a matching helper is shown under its lead so the context stays visible.
+        bool hit(Chat c) => c.title.toLowerCase().contains(q) ||
+            c.items.any((i) => (i.kind == 'user' || i.kind == 'assistant') && i.text.toLowerCase().contains(q));
         final leads = engine.chats.where((c) => c.parent == null && (_project == null || c.projectId == _project) &&
-            (q.isEmpty || c.title.toLowerCase().contains(q) || c.items.any((i) => i.kind == 'user' && i.text.toLowerCase().contains(q)))).toList()
+            (q.isEmpty || hit(c) || engine.workersOf(c).any(hit))).toList()
           ..sort((a, b) => b.updated.compareTo(a.updated));
         final pinned = leads.where((c) => c.pinned).toList();
         final groups = <String, List<Chat>>{};
         for (final c in leads.where((c) => !c.pinned)) { groups.putIfAbsent(_group(c.updated), () => []).add(c); }
         return Scaffold(
-          backgroundColor: cs.surface,
+          backgroundColor: surfaceOf(context),
           floatingActionButton: Padding(
             padding: const EdgeInsets.only(bottom: 76),
-            child: FloatingActionButton.extended(
+            child: HighlightTarget(id: 'chats.new', child: FloatingActionButton.extended(
               heroTag: 'newChat',
               backgroundColor: cs.primary,
               foregroundColor: cs.onPrimary,
               onPressed: () { engine.newChat(projectId: _project); tab.value = 0; },
               icon: const Icon(Icons.edit_square),
               label: const Text('New chat'),
-            ),
+            )),
           ),
           body: CustomScrollView(slivers: [
-            SliverAppBar.large(title: const Text('Chats'), backgroundColor: cs.surface),
+            SliverAppBar.large(title: const Text('Chats'), backgroundColor: surfaceOf(context)),
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: SearchBar(
-                  hintText: 'Search chats',
+                child: HighlightTarget(id: 'chats.search', child: SearchBar(
+                  hintText: 'Search chats, replies and helpers',
                   leading: const Icon(Icons.search_rounded),
                   elevation: const WidgetStatePropertyAll(0),
                   backgroundColor: WidgetStatePropertyAll(cs.surfaceContainerHigh),
                   onChanged: (v) => setState(() => _q = v),
-                ),
+                )),
               ),
             ),
             SliverToBoxAdapter(
@@ -102,6 +107,9 @@ class _ChatsScreenState extends State<ChatsScreen> {
                 ]),
               ),
             ),
+            // Mods the AI or the user placed on the Chats tab.
+            for (final m in engine.settings.mods.where((m) => m['place'] == 'chats'))
+              SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: ModCard(mod: m))),
             if (leads.isEmpty)
               SliverFillRemaining(
                 hasScrollBody: false,
@@ -209,9 +217,11 @@ class _ChatTile extends StatelessWidget {
       'paused' => (MaterialShapes.square, cs.secondary, Icons.pause_rounded),
       'error' => (MaterialShapes.square, cs.error, Icons.priority_high_rounded),
       'plan' => (MaterialShapes.pentagon, cs.secondary, Icons.map_outlined),
+      'stalled' => (MaterialShapes.square, cs.tertiary, Icons.hourglass_disabled_rounded),
+      'stopped' => (MaterialShapes.square, cs.tertiary, Icons.stop_circle_outlined),
       _ => (helper ? MaterialShapes.pill : MaterialShapes.cookie4Sided, cs.secondaryContainer, helper ? Icons.smart_toy_outlined : modeIcons[chat.mode] ?? Icons.chat_outlined),
     };
-    final ink = chat.status == 'idle' || chat.status == 'done' || chat.status == 'interrupted' ? cs.onSecondaryContainer : cs.surface;
+    final ink = const {'idle', 'done', 'interrupted', 'cancelled'}.contains(chat.status) ? cs.onSecondaryContainer : cs.surface;
     return Padding(
       padding: EdgeInsets.only(bottom: 2, left: helper ? 28 : 0),
       child: Material(

@@ -16,17 +16,45 @@ import 'shell.dart';
   return m == null ? ('Writing', s) : (m.group(1)!.trim(), s.substring(m.end).trimLeft());
 }
 
-String joinWriting(String title, String body) => '# $title\n\n${body.trim()}\n';
+/// The full document: its heading, then the body exactly as written.
+String joinWriting(String title, String body) => '# $title\n\n$body${body.endsWith('\n') ? '' : '\n'}';
 
-/// Every version of the writing block called [title] in [chat]. ChatGPT's versions are added
-/// when its reply is complete; the user's edits are saved as they type.
-List<WritingVersion> writingVersions(Chat chat, String title, String agentText, DateTime at, {bool complete = true}) {
-  final list = chat.writings.putIfAbsent(title, () => []);
-  if (complete && !list.any((v) => v.by == 'agent' && v.text == agentText)) {
-    list.add(WritingVersion(agentText, 'agent', at));
-    list.sort((a, b) => a.at.compareTo(b.at));
+/// The document a finished writing block belongs to, registering the block on first sight.
+/// [ref] identifies the block ("<reply time>:<index>"). A block joins, in order: the document it
+/// was already linked to; the document an "Ask ChatGPT" request targeted, if the title matches;
+/// the newest document with the same title that has no block from this same reply (a
+/// revision); otherwise a new document. Each block adds one agent version, once.
+WritingDoc writingDoc(Chat chat, String ref, String title, String agentText, DateTime at) {
+  var doc = chat.writings[chat.writingRefs[ref]];
+  if (doc == null) {
+    final reply = ref.split(':').first;
+    final target = chat.writings[chat.writingTarget];
+    if (target != null && target.title == title) {
+      doc = target;
+      chat.writingTarget = null;
+    } else {
+      final same = chat.writings.values.where((d) => d.title == title && !d.versions.any((v) => v.src?.split(':').first == reply)).toList()
+        ..sort((a, b) => (a.versions.lastOrNull?.at ?? DateTime(0)).compareTo(b.versions.lastOrNull?.at ?? DateTime(0)));
+      doc = same.lastOrNull;
+    }
+    if (doc == null) {
+      var n = chat.writings.length;
+      while (chat.writings.containsKey('w$n')) { n++; }
+      doc = chat.writings['w$n'] = WritingDoc('w$n', title);
+    }
+    chat.writingRefs[ref] = doc.id;
   }
-  return list;
+  if (!doc.versions.any((v) => v.src == ref)) {
+    // A version saved before 4.5 has no source: adopt it instead of adding a copy.
+    final legacy = doc.versions.where((v) => v.by == 'agent' && v.src == null && v.text == agentText).firstOrNull;
+    if (legacy != null) {
+      legacy.src = ref;
+    } else {
+      doc.versions.add(WritingVersion(agentText, 'agent', at, src: ref));
+      doc.versions.sort((a, b) => a.at.compareTo(b.at));
+    }
+  }
+  return doc;
 }
 
 void shareText(String text, String subject) => Native.raw('shareText', [text, subject]);
@@ -66,18 +94,21 @@ class ActionPill extends StatelessWidget {
 /// The writing card in a reply: label, copy and share, the title and the start of the text.
 /// Tap it to open the editor.
 class WritingCard extends StatelessWidget {
-  const WritingCard({super.key, required this.chat, required this.item, required this.source, required this.closed});
+  const WritingCard({super.key, required this.chat, required this.item, required this.source, required this.closed, this.index = 0});
   final Chat chat;
   final Item item;
   final String source;
   final bool closed;
+  /// Which writing block of the reply this is (0 for the first).
+  final int index;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme, t = Theme.of(context).textTheme;
     final (title, agentBody) = splitWriting(source);
-    final versions = writingVersions(chat, title, agentBody, item.at, complete: closed);
-    final latest = versions.isEmpty ? null : versions.last;
+    // While the reply streams, show what arrives; the version is saved once the block is complete.
+    final doc = closed ? writingDoc(chat, '${item.at.microsecondsSinceEpoch}:$index', title, agentBody, item.at) : null;
+    final latest = doc?.versions.lastOrNull;
     final body = latest?.text ?? agentBody;
     final edited = latest?.by == 'you';
     return Material(
@@ -85,7 +116,7 @@ class WritingCard extends StatelessWidget {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28), side: BorderSide(color: cs.outlineVariant.withValues(alpha: .7))),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: !closed ? null : () => openWriting(context, chat, title, fallback: body),
+        onTap: doc == null ? null : () => openWriting(context, chat, doc.id),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 8, 8, 18),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -97,9 +128,9 @@ class WritingCard extends StatelessWidget {
               IconButton(
                 tooltip: 'Copy',
                 icon: const Icon(Icons.copy_rounded, size: 20),
-                onPressed: () { Clipboard.setData(ClipboardData(text: body)); HapticFeedback.lightImpact(); engine.toast('Copied'); },
+                onPressed: () { Clipboard.setData(ClipboardData(text: joinWriting(title, body))); HapticFeedback.lightImpact(); engine.toast('Copied with its title'); },
               ),
-              IconButton(tooltip: 'Share', icon: const Icon(Icons.share_outlined, size: 20), onPressed: () => shareText(body, title)),
+              IconButton(tooltip: 'Share', icon: const Icon(Icons.share_outlined, size: 20), onPressed: () => shareText(joinWriting(title, body), title)),
             ]),
             Padding(
               padding: const EdgeInsets.only(right: 12),
@@ -129,32 +160,39 @@ class WritingCard extends StatelessWidget {
   }
 }
 
-void openWriting(BuildContext context, Chat chat, String title, {String fallback = ''}) {
+void openWriting(BuildContext context, Chat chat, String docId) {
+  final doc = chat.writings[docId];
+  if (doc == null) return;
   HapticFeedback.selectionClick();
-  Navigator.of(context).push(MaterialPageRoute(builder: (_) => WritingEditor(chat: chat, title: title, fallback: fallback)));
+  Navigator.of(context).push(MaterialPageRoute(builder: (_) => WritingEditor(chat: chat, doc: doc)));
 }
 
 /// Full-screen editor for a writing block: shows it formatted, tap the text to edit the Markdown.
 /// Undo, redo, copy, share and version history at the top; "Ask ChatGPT" at the bottom
 /// sends the current text with your request, and ChatGPT's revision becomes a new version.
 class WritingEditor extends StatefulWidget {
-  const WritingEditor({super.key, required this.chat, required this.title, this.fallback = ''});
+  const WritingEditor({super.key, required this.chat, required this.doc});
   final Chat chat;
-  final String title;
-  final String fallback;
+  final WritingDoc doc;
   @override
   State<WritingEditor> createState() => _WritingEditorState();
 }
 
 class _WritingEditorState extends State<WritingEditor> {
-  late final List<WritingVersion> _versions = widget.chat.writings.putIfAbsent(widget.title, () => []);
-  late final _text = TextEditingController(text: _versions.isEmpty ? widget.fallback : _versions.last.text);
+  List<WritingVersion> get _versions => widget.doc.versions;
+  String get _title => widget.doc.title;
+  late final _text = TextEditingController(text: _versions.lastOrNull?.text ?? '');
   final _undo = UndoHistoryController();
   final _ask = TextEditingController();
   final _focus = FocusNode();
   bool _editing = false;
   Timer? _save;
   int _viewing = -1; // a past version opened from the history, read-only
+  /// The version the editor's text started from, whether the person typed since the last
+  /// save, and the version this editing session saves into (edits coalesce only into it).
+  late WritingVersion? _base = _versions.lastOrNull;
+  bool _dirty = false, _setting = false;
+  WritingVersion? _mine;
 
   @override
   void initState() {
@@ -174,22 +212,56 @@ class _WritingEditorState extends State<WritingEditor> {
   }
 
   void _changed() {
+    if (_setting) return;
+    _dirty = true;
     _save?.cancel();
     _save = Timer(const Duration(milliseconds: 700), _flush);
   }
 
-  /// Auto-save: a run of edits within two minutes stays one version.
+  /// Saves the person's edits. Nothing is saved unless they typed, so an untouched editor never
+  /// writes stale text over a newer revision. A run of edits within two minutes stays one version,
+  /// but only within this session and only while it is still the newest version.
   void _flush() {
+    _save?.cancel();
+    if (!_dirty) return;
+    _dirty = false;
     final s = _text.text;
-    if (_versions.isNotEmpty && _versions.last.text == s) return;
-    final last = _versions.isEmpty ? null : _versions.last;
-    if (last != null && last.by == 'you' && DateTime.now().difference(last.at).inMinutes < 2) {
+    if (_versions.lastOrNull?.text == s) return;
+    final last = _versions.lastOrNull;
+    if (last != null && identical(last, _mine) && DateTime.now().difference(last.at).inMinutes < 2) {
       last.text = s;
       last.at = DateTime.now();
     } else {
-      _versions.add(WritingVersion(s, 'you', DateTime.now()));
+      _mine = WritingVersion(s, 'you', DateTime.now());
+      _versions.add(_mine!);
     }
+    _base = _versions.last;
     engine.touch();
+  }
+
+  /// Restoring adds its own version, which later edits never change.
+  void _restore() {
+    final from = _versions[_viewing];
+    _save?.cancel();
+    _dirty = false;
+    _versions.add(WritingVersion(from.text, 'you', DateTime.now(), restoredFrom: from.at));
+    _mine = null;
+    _base = _versions.last;
+    _setting = true;
+    _text.text = from.text;
+    _setting = false;
+    _viewing = -1;
+    engine.touch();
+  }
+
+  /// A newer version (a ChatGPT revision) arrived while the editor was open and untouched.
+  void _syncLatest() {
+    final last = _versions.lastOrNull;
+    if (last == null || identical(last, _base) || _dirty || _editing) return;
+    _base = last;
+    _setting = true;
+    _text.text = last.text;
+    _setting = false;
   }
 
   String get _shown => _viewing >= 0 ? _versions[_viewing].text : _text.text;
@@ -247,7 +319,8 @@ class _WritingEditorState extends State<WritingEditor> {
                                   ),
                                 ]),
                                 const SizedBox(height: 2),
-                                Text(v.by == 'agent' ? 'Written by ChatGPT' : 'Your edit', style: t.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
+                                Text(v.by == 'agent' ? 'Written by ChatGPT' : v.restoredFrom != null ? 'Restored from ${_when(v.restoredFrom!)}' : 'Your edit',
+                                    style: t.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
                               ]),
                             ),
                           ]),
@@ -274,15 +347,21 @@ class _WritingEditorState extends State<WritingEditor> {
     if (what.isEmpty) return;
     _flush();
     final c = widget.chat;
+    // Revise the version on screen: an older one from the history, or the latest.
+    final old = _viewing >= 0 ? _versions[_viewing] : null;
+    final text = old?.text ?? _text.text;
+    c.writingTarget = widget.doc.id;
     engine.currentId = c.id;
     engine.sendMessage(c,
-        'Revise the writing block "${widget.title}": $what\n\nThis is its current text (it may include my edits):\n\n```writing\n${joinWriting(widget.title, _text.text)}```\n\nReply with the full revised text in a ```writing block that starts with "# ${widget.title}".');
+        'Revise the writing block "$_title": $what\n\n${old != null ? 'Start from this earlier version (${_when(old.at)}), not the latest:' : 'This is its current text (it may include my edits):'}\n\n````writing\n${joinWriting(_title, text)}````\n\nReply with the full revised text in a ```writing block that starts with "# $_title".');
     Navigator.of(context).popUntil((r) => r.isFirst);
     tab.value = 0;
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(listenable: engine, builder: (context, _) { _syncLatest(); return _build(context); });
+
+  Widget _build(BuildContext context) {
     final cs = Theme.of(context).colorScheme, t = Theme.of(context).textTheme;
     final old = _viewing >= 0;
     return Scaffold(
@@ -308,10 +387,10 @@ class _WritingEditorState extends State<WritingEditor> {
                 IconButton(tooltip: 'Version history', onPressed: _history, icon: const Icon(Icons.history_rounded)),
                 IconButton(
                   tooltip: 'Copy',
-                  onPressed: () { Clipboard.setData(ClipboardData(text: _shown)); HapticFeedback.lightImpact(); engine.toast('Copied'); },
+                  onPressed: () { Clipboard.setData(ClipboardData(text: joinWriting(_title, _shown))); HapticFeedback.lightImpact(); engine.toast('Copied with its title'); },
                   icon: const Icon(Icons.copy_rounded),
                 ),
-                IconButton(tooltip: 'Share', onPressed: () => shareText(_shown, widget.title), icon: const Icon(Icons.share_outlined)),
+                IconButton(tooltip: 'Share', onPressed: () => shareText(joinWriting(_title, _shown), _title), icon: const Icon(Icons.share_outlined)),
               ]),
             ]),
           ),
@@ -327,7 +406,7 @@ class _WritingEditorState extends State<WritingEditor> {
                     Expanded(child: Text('Viewing ${_when(_versions[_viewing].at)}', style: t.labelLarge?.copyWith(color: cs.onSecondaryContainer))),
                     TextButton(onPressed: () => setState(() => _viewing = -1), child: const Text('Back to latest')),
                     FilledButton(
-                      onPressed: () => setState(() { _text.text = _versions[_viewing].text; _viewing = -1; _flush(); }),
+                      onPressed: () => setState(_restore),
                       child: const Text('Restore'),
                     ),
                   ]),
@@ -339,7 +418,7 @@ class _WritingEditorState extends State<WritingEditor> {
               behavior: HitTestBehavior.opaque,
               onTap: old || _editing ? null : () { setState(() => _editing = true); _focus.requestFocus(); },
               child: ListView(padding: const EdgeInsets.fromLTRB(24, 8, 24, 24), children: [
-                Text(widget.title, style: t.headlineMedium?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -.6)),
+                Text(_title, style: t.headlineMedium?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -.6)),
                 const SizedBox(height: 14),
                 if (_editing && !old)
                   TextField(

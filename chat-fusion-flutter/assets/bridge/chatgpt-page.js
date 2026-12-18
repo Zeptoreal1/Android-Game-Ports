@@ -162,16 +162,74 @@
     return [line(rows[0]), sep].concat(rows.slice(1).map(line)).join('\n');
   }
 
-  function mdText(el) {
+  // The rendered reply back to Markdown: headings, emphasis, links (with their targets), inline
+  // code, lists, quotes, rules, code blocks and tables, so the app shows what ChatGPT showed.
+  function fence(code) {
+    var longest = 2, m = code.match(/`{3,}/g) || [];
+    m.forEach(function (x) { longest = Math.max(longest, x.length); });
+    return new Array(longest + 2).join('`');
+  }
+  function inlineMd(node) {
+    if (node.nodeType === 3) return node.nodeValue.replace(/\s+/g, ' ');
+    if (node.nodeType !== 1) return '';
+    var tag = node.tagName, inner = function () { var s = ''; for (var i = 0; i < node.childNodes.length; i++) s += inlineMd(node.childNodes[i]); return s; };
+    if (tag === 'BR') return '\n';
+    if (tag === 'STRONG' || tag === 'B') { var b = inner().trim(); return b ? '**' + b + '**' : ''; }
+    if (tag === 'EM' || tag === 'I') { var e = inner().trim(); return e ? '*' + e + '*' : ''; }
+    if (tag === 'CODE') { var c = node.textContent || ''; var t = c.indexOf('`') >= 0 ? '``' : '`'; return t + c + t; }
+    if (tag === 'A') { var h = node.getAttribute('href') || '', l = inner().trim() || h; return /^(https?:|mailto:)/i.test(h) ? '[' + l + '](' + h + ')' : l; }
+    if (tag === 'BUTTON' || tag === 'svg' || tag === 'SVG') return '';
+    return inner();
+  }
+  function blockMd(el, depth) {
+    if (el.nodeType === 3) return el.nodeValue.trim() ? el.nodeValue : '';
+    if (el.nodeType !== 1) return '';
     if (el.matches && el.matches(CODEBOX)) {
-      var box = el.closest('pre') || el;
-      return '```' + codeLang(box) + '\n' + codeText(el).replace(/\n$/, '') + '\n```';
+      var box = el.closest('pre') || el, code = codeText(el).replace(/\n$/, ''), f = fence(code);
+      return f + codeLang(box) + '\n' + code + '\n' + f;
     }
-    if (el.tagName === 'TABLE') return tableMd(el);
-    if (!el.querySelector(CODEBOX + ', table')) return el.innerText || el.textContent || '';
-    var parts = [];
-    for (var i = 0; i < el.children.length; i++) { var t = mdText(el.children[i]); if (t.trim()) parts.push(t.replace(/^\n+|\n+$/g, '')); }
+    var tag = el.tagName;
+    if (tag === 'PRE') { var cb = el.querySelector(CODEBOX); if (cb) return blockMd(cb, depth); }
+    if (tag === 'TABLE') return tableMd(el);
+    var h = /^H([1-6])$/.exec(tag);
+    if (h) return new Array(Math.min(+h[1], 4) + 1).join('#') + ' ' + inlineMd(el).trim();
+    if (tag === 'P') return inlineMd(el).trim();
+    if (tag === 'HR') return '---';
+    if (tag === 'BLOCKQUOTE') return childrenMd(el, depth).split('\n').map(function (l) { return '> ' + l; }).join('\n');
+    if (tag === 'UL' || tag === 'OL') {
+      var n = +(el.getAttribute('start') || 1), pad = new Array(depth * 2 + 1).join(' ');
+      return $all(':scope > li', el).map(function (li, k) {
+        var own = '', sub = [];
+        for (var i = 0; i < li.childNodes.length; i++) {
+          var c = li.childNodes[i];
+          if (c.nodeType === 1 && (c.tagName === 'UL' || c.tagName === 'OL')) sub.push(blockMd(c, depth + 1));
+          else if (c.nodeType === 1 && c.tagName === 'P') own += (own ? ' ' : '') + inlineMd(c).trim();
+          else if (c.nodeType === 1 && (c.matches(CODEBOX) || c.tagName === 'PRE' || c.tagName === 'TABLE')) sub.push(blockMd(c, depth + 1));
+          else own += inlineMd(c);
+        }
+        return pad + (tag === 'OL' ? (n + k) + '. ' : '- ') + own.trim() + (sub.length ? '\n' + sub.join('\n') : '');
+      }).join('\n');
+    }
+    return childrenMd(el, depth);
+  }
+  function childrenMd(el, depth) {
+    var parts = [], line = '';
+    for (var i = 0; i < el.childNodes.length; i++) {
+      var c = el.childNodes[i];
+      var block = c.nodeType === 1 && /^(P|DIV|H[1-6]|UL|OL|PRE|TABLE|BLOCKQUOTE|HR|SECTION|ARTICLE)$/.test(c.tagName) || (c.nodeType === 1 && c.matches(CODEBOX));
+      if (block) {
+        if (line.trim()) { parts.push(line.trim()); line = ''; }
+        var t = blockMd(c, depth || 0);
+        if (t.trim()) parts.push(t.replace(/^\n+|\n+$/g, ''));
+      } else {
+        line += inlineMd(c);
+      }
+    }
+    if (line.trim()) parts.push(line.trim());
     return parts.join('\n\n');
+  }
+  function mdText(el) {
+    try { return blockMd(el, 0); } catch (e) { return el.innerText || el.textContent || ''; }
   }
 
   function readMessage(el) {
@@ -208,11 +266,20 @@
   function thinkingText() {
     var turns = $all(TURN), last = turns[turns.length - 1];
     if (!last || last.querySelector(USER)) return '';
-    var c = last.cloneNode(true);
-    $all('.markdown, [data-assistant-markdown-root], button[data-testid*="copy" i], .turn-action-controls, .sr-only', c).forEach(function (x) { x.remove(); });
-    var t = (c.innerText || c.textContent || '').split('\n').map(function (l) { return l.trim(); })
-      .filter(function (l) { return l && !/^(chatgpt said:?|you said:?)$/i.test(l); }).join('\n');
-    return t.slice(-700);
+    // Walk the live turn (a detached clone has no layout, so its innerText loses the line
+    // breaks): every visible text outside the reply itself is the activity ChatGPT shows,
+    // such as "Checking browser automation environment" or a reasoning summary.
+    var EX = '.markdown, [data-assistant-markdown-root], pre, code, img, svg, button[data-testid*="copy" i], .turn-action-controls, .sr-only';
+    var out = [], w = document.createTreeWalker(last, NodeFilter.SHOW_TEXT), n;
+    while ((n = w.nextNode())) {
+      var p = n.parentElement;
+      if (!p || p.closest(EX) || !visible(p)) continue;
+      var t = (n.nodeValue || '').replace(/\s+/g, ' ').trim();
+      if (!t || /^(chatgpt said:?|you said:?)$/i.test(t)) continue;
+      if (out.length && out[out.length - 1] === t) continue;
+      out.push(t);
+    }
+    return out.join('\n').slice(-700);
   }
   function busy() {
     var s = $(STOP);
@@ -398,7 +465,7 @@
         return;
       }
       press(row);
-      if (!effort) { state.modelResult = { status: 'selected', model: model.label, via: via || '' }; return; }
+      if (!effort) { confirmPick(via || '', null); return; }
       setTimeout(function () {
         var eff = new RegExp('^' + effort + '$', 'i');
         var b2 = modelButton();
@@ -406,10 +473,32 @@
         setTimeout(function () {
           var e = menuItems().filter(function (i) { return eff.test((i.innerText || '').split('\n')[0].trim()); })[0];
           if (e) press(e); else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-          state.modelResult = { status: e ? 'selected' : 'partial', model: model.label, effort: e ? effort : null,
-            reason: e ? '' : 'Effort "' + effort + '" not offered here' };
+          if (!e) { state.modelResult = { status: 'partial', model: model.label, effort: null, reason: 'Effort "' + effort + '" not offered here' }; return; }
+          confirmPick(via || '', effort);
         }, 350);
       }, 350);
+    }
+    // Reports "selected" only once the page shows it: the picker's label names the model (and
+    // effort), or, reopened, the menu marks that row as checked. Otherwise "unconfirmed".
+    function confirmPick(via, eff) {
+      setTimeout(function () {
+        var b = modelButton();
+        var label = b ? textOf(b).replace(/\s+/g, ' ') : '';
+        var effOk = !eff || new RegExp(eff, 'i').test(label);
+        if (b && want.test(label) && effOk) { state.modelResult = { status: 'selected', model: model.label, effort: eff, via: via, label: label }; return; }
+        if (!b) { state.modelResult = { status: 'unconfirmed', model: model.label, reason: 'The model picker disappeared after choosing' }; return; }
+        press(b);
+        setTimeout(function () {
+          var rows = menuItems();
+          var checked = function (i) { return i.getAttribute('aria-checked') === 'true' || i.getAttribute('data-state') === 'checked' || !!i.querySelector('[data-state="checked"], [aria-checked="true"]'); };
+          var mine = rows.filter(function (i) { return want.test(firstLine(i)) && checked(i); })[0];
+          var effRow = !eff || rows.filter(function (i) { return new RegExp('^' + eff + '$', 'i').test(firstLine(i)) && checked(i); })[0];
+          closeMenus();
+          state.modelResult = mine && effRow
+            ? { status: 'selected', model: model.label, effort: eff, via: via, label: label }
+            : { status: 'unconfirmed', model: model.label, reason: 'ChatGPT shows "' + label.slice(0, 40) + '" after choosing' };
+        }, 600);
+      }, 500);
     }
   }
 
@@ -468,9 +557,19 @@
       return { ok: true, seq: seq, retyped: !have };
     },
     stop: function () {
+      // Cancel a send that has not gone out yet: its pending clicks and retries check the
+      // sequence number, so bumping it stops them; the typed text is cleared from the box.
+      var pending = state.lastSend && /^(queued|retrying)$/.test(state.lastSend.status);
+      if (pending) {
+        state.sendSeq++;
+        state.lastSend.status = 'cancelled';
+        state.lastSend.seq = -1;
+        var ed = composerEl();
+        if (ed) { try { ed.focus(); document.execCommand('selectAll'); document.execCommand('delete'); } catch (e) {} }
+      }
       var s = $(STOP);
       if (s) s.click();
-      return { ok: !!s };
+      return { ok: !!s || pending, cancelledSend: !!pending };
     },
     selectModel: function (model, effort) {
       setTimeout(function () { pickModel(model, effort); }, 0);

@@ -63,10 +63,25 @@ class Native {
 
   static Future<bool> flag(String m, [List<Object?> a = const []]) async => (await raw(m, a)) == true;
 
+  /// The longest any callback may stay open when the caller names no deadline: a lost
+  /// activity, permission or picker callback must not leave a future pending forever.
+  static const defaultTimeout = Duration(minutes: 15);
+
+  /// Ends a pending call now (the native side's late answer is then ignored).
+  static void cancel(String cb, [String why = 'cancelled']) =>
+      _pending.remove(cb)?.complete({'ok': false, 'cancelled': true, 'error': why});
+
+  /// Ends every pending call (the activity is going away).
+  static void cancelAll([String why = 'The app closed']) {
+    for (final cb in _pending.keys.toList()) { cancel(cb, why); }
+  }
+
   /// A method that answers through a callback id (its last Java parameter).
   static Future<Map<String, dynamic>> async(String m, [List<Object?> a = const [], Duration? timeout, String? id]) async {
     if (!available) return {'ok': false, 'error': 'Only available in the Android app'};
     final cb = id ?? 'cb${++_n}';
+    // A call with the same id still open (e.g. a second "listen") is ended first.
+    if (id != null) cancel(id, 'replaced by a newer request');
     final c = Completer<Map<String, dynamic>>();
     _pending[cb] = c;
     final r = await raw(m, [...a, cb]);
@@ -78,10 +93,10 @@ class Native {
       _pending.remove(cb);
       return {'ok': false, 'error': 'Only available in the Android app'};
     }
-    if (timeout == null) return c.future;
-    return c.future.timeout(timeout, onTimeout: () {
+    final limit = timeout ?? defaultTimeout;
+    return c.future.timeout(limit, onTimeout: () {
       _pending.remove(cb);
-      return {'ok': false, 'error': 'No answer from the phone after ${timeout.inSeconds} s'};
+      return {'ok': false, 'timedOut': true, 'error': 'No answer from the phone after ${limit.inSeconds} s'};
     });
   }
 }

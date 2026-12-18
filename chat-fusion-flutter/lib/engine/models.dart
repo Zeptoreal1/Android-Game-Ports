@@ -25,12 +25,21 @@ class Item {
   String? meta;
   /// File changes: one diff on a write/edit step, all of a task's files on a 'changes' item.
   List<FileDiff>? diffs;
+  /// Attachments sent with a user message: {name, thumb?, status?} each (a structured list,
+  /// so every picked image keeps its own thumbnail).
+  List<Map<String, dynamic>>? files;
   bool streaming = false;
   final DateTime at;
+  /// When a tool step finished (its start is [at]).
+  DateTime? endedAt;
+  /// Whether this step is still unfinished: a tool without a result (running or waiting).
+  bool get pending => kind == 'tool' && ok == null;
 
   Map<String, dynamic> toJson() => {
         'kind': kind, 'text': text, 'tool': tool, 'args': args, 'status': status, 'result': result, 'ok': ok, 'error': error, 'image': image, 'meta': meta,
         if (diffs != null) 'diffs': diffs!.map((d) => d.toJson()).toList(),
+        if (files != null) 'files': files,
+        if (endedAt != null) 'endedAt': endedAt!.millisecondsSinceEpoch,
         'at': at.millisecondsSinceEpoch,
       };
   factory Item.fromJson(Map<String, dynamic> j) => Item(
@@ -38,7 +47,20 @@ class Item {
         args: j['args'] == null ? null : Map<String, dynamic>.from(j['args']),
         status: j['status'], result: j['result'], ok: j['ok'], error: j['error'] == true, image: j['image'], meta: j['meta'],
         at: DateTime.fromMillisecondsSinceEpoch(j['at'] ?? 0),
-      )..diffs = j['diffs'] is List ? [for (final d in j['diffs'] as List) if (d is Map) FileDiff.fromJson(d)] : null;
+      )
+        ..diffs = j['diffs'] is List ? [for (final d in j['diffs'] as List) if (d is Map) FileDiff.fromJson(d)] : null
+        ..endedAt = j['endedAt'] is num ? DateTime.fromMillisecondsSinceEpoch((j['endedAt'] as num).toInt()) : null
+        ..files = j['files'] is List ? [for (final f in j['files'] as List) if (f is Map) Map<String, dynamic>.from(f)] : null;
+
+  /// After a restart nothing is still running: a step saved without a result was cut off.
+  void reconcile() {
+    streaming = false;
+    if (pending) {
+      ok = false;
+      status = 'Interrupted';
+      error = true;
+    }
+  }
 }
 
 class PlanStep {
@@ -69,10 +91,15 @@ class Chat {
   String thinking = '';
   DateTime? turnStarted;
   bool limitSwitched = false;
+  /// What the user chose before an automatic switch to Instant, and when the limit was seen.
+  String? requestedModel, requestedEffort;
+  DateTime? limitAt;
   bool pinned = false;
   /// mcp: the chat that MCP clients outside any running chat report into.
   String kind = 'chat'; // chat | mcp | checkin
-  String status = 'idle'; // idle | running | paused | done | error
+  /// idle | running | paused | done | plan | stopped (a limit or the deadline) | stalled |
+  /// cancelled (Stop) | interrupted (the app closed mid-task) | error
+  String status = 'idle';
   String? finished;
   /// Always-On: continuations sent for the current task, and the plan state for Plan mode.
   int continuations = 0;
@@ -85,64 +112,108 @@ class Chat {
   /// Steering messages waiting for the next execution boundary.
   List<String> steer = [];
   List<Item> items = [];
+  /// Saved timeline records this version could not read, kept verbatim.
+  List<dynamic> badItems = [];
   List<PlanStep> plan = [];
   /// Files the AI changed in this task (kept across continuations as a checkpoint).
   Set<String> touched = {};
-  /// Writing blocks by title: every version, ChatGPT's and the user's, oldest first.
-  Map<String, List<WritingVersion>> writings = {};
+  /// Writing documents by stable id. A block in a reply is linked to its document through
+  /// [writingRefs] ("<reply time>:<block index>" → id), so two blocks that share a title stay
+  /// separate unless the second is a revision of the first.
+  Map<String, WritingDoc> writings = {};
+  Map<String, String> writingRefs = {};
+  /// The document an "Ask ChatGPT" revision request is about: its next block joins it.
+  String? writingTarget;
   DateTime updated = DateTime.now();
 
   bool get running => status == 'running' || status == 'paused';
 
   Map<String, dynamic> toJson() => {
         'id': id, 'title': title, 'model': model, 'effort': effort, 'projectId': projectId, 'parent': parent, 'workerName': workerName,
-        'mode': mode, 'url': url, 'primed': primed, 'limitSwitched': limitSwitched, 'pinned': pinned, 'kind': kind,
+        'mode': mode, 'url': url, 'primed': primed, 'limitSwitched': limitSwitched,
+        'requestedModel': requestedModel, 'requestedEffort': requestedEffort, 'limitAt': limitAt?.millisecondsSinceEpoch, 'pinned': pinned, 'kind': kind,
         // A turn that was running when the app closed resumes as "interrupted": the user can continue it.
         'status': running ? 'interrupted' : status, 'finished': finished, 'continuations': continuations, 'planApproved': planApproved,
         'workMinutes': workMinutes, 'workUntil': workUntil?.millisecondsSinceEpoch,
         'steer': steer, 'touched': touched.toList(),
-        'writings': {for (final e in writings.entries) e.key: [for (final v in e.value) v.toJson()]},
-        'items': items.map((e) => e.toJson()).toList(), 'plan': plan.map((e) => e.toJson()).toList(),
+        'writingDocs': [for (final d in writings.values) d.toJson()], 'writingRefs': writingRefs, 'writingTarget': writingTarget,
+        'items': items.map((e) => e.toJson()).toList(), if (badItems.isNotEmpty) 'badItems': badItems, 'plan': plan.map((e) => e.toJson()).toList(),
         'updated': updated.millisecondsSinceEpoch,
       };
   factory Chat.fromJson(Map<String, dynamic> j) {
-    final c = Chat(id: j['id'], title: j['title'] ?? 'New chat', model: j['model'] ?? 'current', effort: j['effort'] ?? '',
+    final c = Chat(id: '${j['id']}', title: j['title'] ?? 'New chat', model: j['model'] ?? 'current', effort: j['effort'] ?? '',
         projectId: j['projectId'] ?? 'scratch', parent: j['parent'], workerName: j['workerName']);
     c.mode = modes.contains(j['mode']) ? j['mode'] : 'normal';
     c.url = j['url'];
     c.primed = j['primed'] == true;
     c.limitSwitched = j['limitSwitched'] == true;
+    c.requestedModel = j['requestedModel'] as String?;
+    c.requestedEffort = j['requestedEffort'] as String?;
+    c.limitAt = j['limitAt'] is num ? DateTime.fromMillisecondsSinceEpoch((j['limitAt'] as num).toInt()) : null;
     c.pinned = j['pinned'] == true;
     c.kind = j['kind'] ?? 'chat';
     c.status = j['status'] ?? 'idle';
     c.finished = j['finished'];
-    c.continuations = j['continuations'] ?? 0;
+    c.continuations = (j['continuations'] as num?)?.toInt() ?? 0;
     c.planApproved = j['planApproved'] == true;
     c.workMinutes = (j['workMinutes'] as num?)?.toInt() ?? 0;
     c.workUntil = j['workUntil'] is num ? DateTime.fromMillisecondsSinceEpoch((j['workUntil'] as num).toInt()) : null;
     c.steer = [for (final s in (j['steer'] as List? ?? [])) '$s'];
     c.touched = {for (final s in (j['touched'] as List? ?? [])) '$s'};
-    if (j['writings'] is Map) {
+    if (j['writingDocs'] is List) {
+      for (final d in j['writingDocs'] as List) {
+        if (d is Map) { final w = WritingDoc.fromJson(d); c.writings[w.id] = w; }
+      }
+      c.writingRefs = {for (final e in ((j['writingRefs'] as Map?) ?? {}).entries) '${e.key}': '${e.value}'};
+      c.writingTarget = j['writingTarget'] as String?;
+    } else if (j['writings'] is Map) {
+      // Before 4.5 writings were keyed by title; each title becomes one document.
+      var n = 0;
       for (final e in (j['writings'] as Map).entries) {
-        c.writings['${e.key}'] = [for (final v in (e.value as List? ?? [])) if (v is Map) WritingVersion.fromJson(v)];
+        final w = WritingDoc('w${n++}', '${e.key}')..versions = [for (final v in (e.value as List? ?? [])) if (v is Map) WritingVersion.fromJson(v)];
+        c.writings[w.id] = w;
       }
     }
-    c.items = [for (final i in (j['items'] as List? ?? [])) Item.fromJson(Map<String, dynamic>.from(i))];
-    c.plan = [for (final p in (j['plan'] as List? ?? [])) PlanStep(p['text'] ?? '', p['status'] ?? 'pending')];
-    c.updated = DateTime.fromMillisecondsSinceEpoch(j['updated'] ?? 0);
+    for (final i in (j['items'] as List? ?? [])) {
+      try {
+        c.items.add(Item.fromJson(Map<String, dynamic>.from(i as Map))..reconcile());
+      } catch (_) {
+        // Keep what could not be read, unchanged, so it is saved back and not lost.
+        c.badItems.add(i);
+      }
+    }
+    c.badItems.addAll((j['badItems'] as List? ?? []));
+    c.plan = [for (final p in (j['plan'] as List? ?? [])) if (p is Map) PlanStep('${p['text'] ?? ''}', '${p['status'] ?? 'pending'}')];
+    c.updated = DateTime.fromMillisecondsSinceEpoch((j['updated'] as num?)?.toInt() ?? 0);
     return c;
   }
 }
 
-/// One version of a writing block: who wrote it (agent | you) and when.
+/// One writing document: its title and every version, ChatGPT's and the user's, oldest first.
+class WritingDoc {
+  WritingDoc(this.id, this.title);
+  final String id;
+  String title;
+  List<WritingVersion> versions = [];
+  Map<String, dynamic> toJson() => {'id': id, 'title': title, 'versions': [for (final v in versions) v.toJson()]};
+  static WritingDoc fromJson(Map j) => WritingDoc('${j['id']}', '${j['title'] ?? 'Writing'}')
+    ..versions = [for (final v in (j['versions'] as List? ?? [])) if (v is Map) WritingVersion.fromJson(v)];
+}
+
+/// One version of a writing block: who wrote it (agent | you), when, and how.
+/// [src] is the reply block an agent version came from; [restoredFrom] marks a restore.
 class WritingVersion {
-  WritingVersion(this.text, this.by, this.at);
+  WritingVersion(this.text, this.by, this.at, {this.src, this.restoredFrom});
   String text;
   final String by;
   DateTime at;
-  Map<String, dynamic> toJson() => {'text': text, 'by': by, 'at': at.millisecondsSinceEpoch};
-  static WritingVersion fromJson(Map j) =>
-      WritingVersion('${j['text'] ?? ''}', '${j['by'] ?? 'agent'}', DateTime.fromMillisecondsSinceEpoch((j['at'] as num?)?.toInt() ?? 0));
+  String? src;
+  final DateTime? restoredFrom;
+  Map<String, dynamic> toJson() => {'text': text, 'by': by, 'at': at.millisecondsSinceEpoch, if (src != null) 'src': src,
+        if (restoredFrom != null) 'restoredFrom': restoredFrom!.millisecondsSinceEpoch};
+  static WritingVersion fromJson(Map j) => WritingVersion('${j['text'] ?? ''}', '${j['by'] ?? 'agent'}',
+      DateTime.fromMillisecondsSinceEpoch((j['at'] as num?)?.toInt() ?? 0),
+      src: j['src'] as String?, restoredFrom: j['restoredFrom'] is num ? DateTime.fromMillisecondsSinceEpoch((j['restoredFrom'] as num).toInt()) : null);
 }
 
 class Project {
@@ -153,12 +224,15 @@ class Project {
   String? repo;
   String? branch;
   String? baseSha;
+  /// Set when the GitHub import left files out (limits, a truncated tree).
+  String? importNote;
   String get folder => 'projects/$id';
-  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'repo': repo, 'branch': branch, 'baseSha': baseSha};
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'repo': repo, 'branch': branch, 'baseSha': baseSha, if (importNote != null) 'importNote': importNote};
   static Project fromJson(Map j) => Project('${j['id']}', '${j['name']}')
-    ..repo = j['repo']
-    ..branch = j['branch']
-    ..baseSha = j['baseSha'];
+    ..repo = j['repo'] as String?
+    ..branch = j['branch'] as String?
+    ..baseSha = j['baseSha'] as String?
+    ..importNote = j['importNote'] as String?;
 }
 
 /// How each kind of action is handled: ask, auto (no prompt) or off.
@@ -207,6 +281,13 @@ class Settings {
   /// Live Assist: listen and speak, and an optional session limit in minutes (0 = none).
   bool liveVoice = true;
   int liveMinutes = 0;
+  /// App customization by the user or the AI (app_customize): background, font scale,
+  /// corner radius, chat bubble colour. Empty = the stock look. See ui/look.dart.
+  Map<String, dynamic> look = {};
+  /// HTML/CSS/JS mods the AI or the user added: {id, title, html, css, js, place: panel|background, on}.
+  List<Map<String, dynamic>> mods = [];
+  /// Lets the AI drive Chat Fusion itself: highlight, navigate, customize, change settings.
+  bool appControl = true;
 
   Map<String, dynamic> toJson() => {
         'write': write, 'exec': exec, 'phoneSee': phoneSee, 'phoneAct': phoneAct, 'files': files, 'shizuku': shizuku, 'read': read,
@@ -216,6 +297,7 @@ class Settings {
         'checkinMin': checkinMin, 'speakReplies': speakReplies, 'bubble': bubble, 'defaultMode': defaultMode,
         'alwaysBudget': alwaysBudget, 'retryLimit': retryLimit, 'taskMinutes': taskMinutes, 'githubUser': githubUser, 'customTools': customTools,
         'provider': provider, 'apiBase': apiBase, 'apiModel': apiModel, 'apiVision': apiVision, 'liveVoice': liveVoice, 'liveMinutes': liveMinutes,
+        'look': look, 'mods': mods, 'appControl': appControl,
       };
   void load(Map<String, dynamic> j) {
     T v<T>(String k, T d) => j[k] is T ? j[k] as T : d;
@@ -231,28 +313,108 @@ class Settings {
     provider = v('provider', provider); apiBase = v('apiBase', apiBase); apiModel = v('apiModel', apiModel); apiVision = v('apiVision', apiVision);
     liveVoice = v('liveVoice', liveVoice); liveMinutes = v('liveMinutes', liveMinutes);
     customTools = [for (final t in (j['customTools'] as List? ?? [])) if (t is Map) Map<String, dynamic>.from(t)];
+    look = j['look'] is Map ? Map<String, dynamic>.from(j['look']) : {};
+    mods = [for (final m in (j['mods'] as List? ?? [])) if (m is Map) Map<String, dynamic>.from(m)];
+    appControl = v('appControl', appControl);
   }
 }
 
-/// JSON state in the app's documents folder, written atomically.
+/// JSON state in the app's documents folder.
+///
+/// Saves go through one queue, so two saves never write at the same time; each writes a
+/// unique temporary file, flushes it to disk and renames it over state.json, and a backup
+/// (state.bak.json) is refreshed at most every ten minutes. Loading tells a missing file
+/// apart from one that cannot be read: an unreadable file is copied aside (never
+/// overwritten) and the backup is used instead, and [notice] says what happened.
 class Store {
   static late Directory root;
   static Future<void> init() async => root = await getApplicationDocumentsDirectory();
   static File get _file => File('${root.path}/state.json');
+  static File get _bak => File('${root.path}/state.bak.json');
   static Directory get workspace => Directory('${root.path}/workspace');
 
+  /// What loading had to do to recover, shown once to the user (null = nothing).
+  static String? notice;
+  /// The last save failure (null after a good save).
+  static String? lastError;
+  static Future<void> _queue = Future.value();
+  static int _seq = 0;
+  static DateTime? _bakAt;
+
+  static Future<Map<String, dynamic>?> _read(File f) async {
+    final s = await f.readAsString();
+    final j = jsonDecode(s);
+    if (j is! Map) throw const FormatException('not a JSON object');
+    return Map<String, dynamic>.from(j);
+  }
+
   static Future<Map<String, dynamic>> load() async {
+    notice = null;
+    final f = _file;
+    if (!await f.exists()) {
+      // No state yet: a fresh install, or a crash between writing and renaming.
+      if (await _bak.exists()) {
+        try {
+          final b = await _read(_bak);
+          notice = 'The saved chats file was missing, so the backup was restored.';
+          return b!;
+        } catch (_) {}
+      }
+      return {};
+    }
     try {
-      return Map<String, dynamic>.from(jsonDecode(await _file.readAsString()));
-    } catch (_) {
+      return (await _read(f))!;
+    } catch (e) {
+      final keep = File('${root.path}/state.unreadable-${DateTime.now().millisecondsSinceEpoch}.json');
+      try { await f.copy(keep.path); } catch (_) {}
+      if (await _bak.exists()) {
+        try {
+          final b = await _read(_bak);
+          notice = 'Your saved chats could not be read ($e). The last backup was restored; the unreadable file was kept as ${keep.uri.pathSegments.last}.';
+          return b!;
+        } catch (_) {}
+      }
+      notice = 'Your saved chats could not be read ($e) and there is no usable backup. The file was kept as ${keep.uri.pathSegments.last}; nothing was deleted.';
       return {};
     }
   }
 
-  static Future<void> save(Map<String, dynamic> j) async {
-    final tmp = File('${_file.path}.tmp');
-    await tmp.writeAsString(jsonEncode(j));
-    await tmp.rename(_file.path);
+  /// Queues a save of [j] (encoded now, so later changes don't leak into this snapshot).
+  static Future<void> save(Map<String, dynamic> j) {
+    final text = jsonEncode(j);
+    final done = _queue.then((_) => _write(text));
+    _queue = done.catchError((Object e) { lastError = '$e'; });
+    return done;
+  }
+
+  /// Completes when every queued save has been written.
+  static Future<void> flush() => _queue;
+
+  static Future<void> _write(String text) async {
+    final tmp = File('${_file.path}.${pid}_${_seq++}.tmp');
+    try {
+      final raf = await tmp.open(mode: FileMode.writeOnly);
+      try {
+        await raf.writeString(text);
+        await raf.flush();
+      } finally {
+        await raf.close();
+      }
+      final now = DateTime.now();
+      if (await _file.exists() && (_bakAt == null || now.difference(_bakAt!) > const Duration(minutes: 10))) {
+        // Only a file that still parses becomes the backup.
+        try {
+          await _read(_file);
+          await _file.copy(_bak.path);
+          _bakAt = now;
+        } catch (_) {}
+      }
+      await tmp.rename(_file.path);
+      lastError = null;
+    } catch (e) {
+      try { if (await tmp.exists()) await tmp.delete(); } catch (_) {}
+      rethrow;
+    }
   }
 }
 

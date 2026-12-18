@@ -64,6 +64,13 @@ StepInfo stepInfo(Item it) {
     'phone_files' => StepInfo(Icons.folder_open_rounded, 'Phone files · ${a['action'] ?? 'list'}', '${a['path'] ?? ''}', mono: true),
     'github_pr' => StepInfo(Icons.merge_type_rounded, running ? 'Opening a pull request' : 'Pull request', it.meta ?? _one(a['title'])),
     'theme_set' => StepInfo(Icons.palette_outlined, 'Restyled the app', '${a['accent'] ?? ''}'),
+    'app_customize' => StepInfo(Icons.format_paint_outlined, a['reset'] == true ? 'Reset the app look' : 'Customised the app',
+        [for (final k in const ['background', 'font', 'font_scale', 'radius', 'bubble', 'accent']) if (a[k] != null) '$k ${a[k]}'].join(' · ')),
+    'app_mod' => StepInfo(Icons.html_rounded, switch ('${a['action']}') { 'add' => 'Added a mod', 'update' => 'Updated a mod', 'remove' => 'Removed a mod', _ => 'Listed mods' },
+        '${a['title'] ?? a['id'] ?? ''}'),
+    'app_highlight' => StepInfo(Icons.highlight_alt_rounded, running ? 'Pointing something out' : 'Pointed at ${a['target'] ?? ''}', '${a['text'] ?? ''}'),
+    'app_navigate' => StepInfo(Icons.open_in_new_rounded, 'Opened ${a['to'] ?? ''}', ''),
+    'app_setting' => StepInfo(Icons.tune_rounded, 'Changed a setting', '${a['name'] ?? ''} → ${a['value'] ?? ''}', mono: true),
     _ when t.startsWith('phone_') => StepInfo(_phoneIcon(t), engine.describePhone({...a, 'tool': t}), it.meta ?? ''),
     _ when t.startsWith('tool_') => StepInfo(Icons.construction_rounded, 'Tool builder · ${t.substring(5)}', '${a['name'] ?? ''}', mono: true),
     _ => StepInfo(Icons.extension_outlined, 'Used $t', it.meta ?? ''),
@@ -84,21 +91,29 @@ IconData _phoneIcon(String t) => switch (t) {
 
 /// "Created 2 files, edited 1 file, ran 3 commands and 4 more steps".
 String groupSummary(List<Item> items) {
-  var created = 0, edited = 0, cmds = 0, looked = 0;
+  var created = 0, edited = 0, cmds = 0, looked = 0, fileSteps = 0;
+  // Files are counted once each, however many times they were edited.
+  final newFiles = <String>{}, editedFiles = <String>{};
   for (final it in items) {
     final d = it.diffs?.firstOrNull;
     // Count only finished, successful steps by kind; the rest fall into "more steps".
     if (it.ok != true) continue;
-    if (it.tool == 'write' && (d?.isNew ?? false)) {
-      created++;
-    } else if (it.tool == 'write' || it.tool == 'edit') {
-      edited++;
+    if (it.tool == 'write' || it.tool == 'edit') {
+      fileSteps++;
+      final path = '${it.args?['path'] ?? d?.path ?? ''}';
+      if (it.tool == 'write' && (d?.isNew ?? false)) {
+        newFiles.add(path);
+      } else if (!newFiles.contains(path)) {
+        editedFiles.add(path);
+      }
     } else if (it.tool == 'exec' || it.tool == 'shizuku_exec') {
       cmds++;
     } else if (it.tool == 'phone_observe') {
       looked++;
     }
   }
+  created = newFiles.length;
+  edited = editedFiles.length;
   String n(int k, String one, String many) => '$k ${k == 1 ? one : many}';
   final parts = [
     if (created > 0) 'created ${n(created, 'file', 'files')}',
@@ -106,7 +121,7 @@ String groupSummary(List<Item> items) {
     if (cmds > 0) 'ran ${n(cmds, 'command', 'commands')}',
     if (looked > 0) 'looked at the screen${looked > 1 ? ' $looked times' : ''}',
   ];
-  final rest = items.length - created - edited - cmds - looked;
+  final rest = items.length - fileSteps - cmds - looked;
   if (rest > 0) parts.add(parts.isEmpty ? n(rest, 'step', 'steps') : n(rest, 'more step', 'more steps'));
   if (parts.isEmpty) return '';
   final s = parts.length == 1 ? parts.first : '${parts.sublist(0, parts.length - 1).join(', ')} and ${parts.last}';
@@ -126,7 +141,14 @@ class Elapsed extends StatefulWidget {
 }
 
 class _ElapsedState extends State<Elapsed> {
-  late final Timer _t = Timer.periodic(const Duration(seconds: 1), (_) { if (mounted) setState(() {}); });
+  late Timer _t;
+  @override
+  void initState() {
+    super.initState();
+    // Started with the widget (not lazily), so the count moves on its own every second.
+    _t = Timer.periodic(const Duration(seconds: 1), (_) { if (mounted) setState(() {}); });
+  }
+
   @override
   void dispose() {
     _t.cancel();
@@ -156,8 +178,11 @@ class _StepGroupState extends State<StepGroup> {
     final items = widget.items;
     final waiting = items.any((i) => engine.approvalFor(i) != null);
     final failed = items.where((i) => i.ok == false).length;
-    final open = _open ?? (widget.live || waiting);
-    final secs = items.last.at.difference(items.first.at).inSeconds;
+    // A pending approval always shows, even in a group the user folded.
+    final open = waiting || (_open ?? widget.live);
+    // From the first step's start to the last step's end (or now, while it runs).
+    final end = items.map((i) => i.ok == null ? DateTime.now() : (i.endedAt ?? i.at)).reduce((a, b) => a.isAfter(b) ? a : b);
+    final secs = end.difference(items.first.at).inSeconds;
     final summary = groupSummary(items);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
@@ -171,6 +196,7 @@ class _StepGroupState extends State<StepGroup> {
               Expanded(
                 child: Text.rich(
                   TextSpan(children: [
+                    if (waiting) TextSpan(text: 'Needs your OK · ', style: t.titleSmall?.copyWith(color: cs.primary)),
                     TextSpan(text: summary, style: t.titleSmall),
                     TextSpan(
                       text: '${secs > 0 ? ' · ${fmtSecs(secs)}' : ''}${failed > 0 ? ' · $failed failed' : ''}',
@@ -326,10 +352,25 @@ class ImageThumb extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final b64 = data.contains(',') ? data.substring(data.indexOf(',') + 1) : data;
+    Widget broken() {
+      final cs = Theme.of(context).colorScheme;
+      return Container(
+        width: width, height: width * .6,
+        decoration: BoxDecoration(color: cs.surfaceContainerHigh, borderRadius: BorderRadius.circular(14)),
+        child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Icon(Icons.broken_image_outlined, color: cs.onSurfaceVariant),
+          const SizedBox(height: 4),
+          Text('Image unavailable', style: Theme.of(context).textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
+        ]),
+      );
+    }
     try {
-      return ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.memory(base64Decode(b64), width: width, fit: BoxFit.cover, gaplessPlayback: true));
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: Image.memory(base64Decode(b64), width: width, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, _, _) => broken()),
+      );
     } catch (_) {
-      return const SizedBox.shrink();
+      return broken();
     }
   }
 }
@@ -612,7 +653,10 @@ class ChangesCard extends StatelessWidget {
 }
 
 class DiffPage extends StatefulWidget {
-  const DiffPage({super.key, required this.diffs, this.initial, this.title = 'Changes'});
+  const DiffPage({super.key, required this.diffs, this.initial, this.title = 'Changes', this.root = ''});
+  /// The workspace folder the diffs' paths are relative to ('' = the workspace itself;
+  /// a project folder for GitHub diffs, whose paths are repository-relative).
+  final String root;
   final List<FileDiff> diffs;
   final FileDiff? initial;
   final String title;
@@ -638,10 +682,10 @@ class _DiffPageState extends State<DiffPage> {
           ]), style: t.labelMedium?.copyWith(color: cs.onSurfaceVariant)),
         ]),
         actions: [
-          if (cur != null && File('${Store.workspace.path}/${cur!.path}').existsSync())
+          if (cur != null && File('${Store.workspace.path}/${widget.root.isEmpty ? '' : '${widget.root}/'}${cur!.path}').existsSync())
             TextButton.icon(
               onPressed: () {
-                final rel = cur!.path, parts = rel.split('/');
+                final rel = '${widget.root.isEmpty ? '' : '${widget.root}/'}${cur!.path}', parts = rel.split('/');
                 final p = parts.length > 2 && parts[0] == 'projects' ? engine.projects.where((x) => x.id == parts[1]).firstOrNull : null;
                 openFilePreview(context, File('${Store.workspace.path}/$rel'), p);
               },
@@ -684,11 +728,13 @@ Future<void> showPullRequestSheet(BuildContext context, Project p) async {
   final body = TextEditingController();
   List<RepoChange>? changes;
   String? error, url;
-  var busy = false, loaded = false;
+  var busy = false, loaded = false, open = true;
   await showModalBottomSheet(
     context: context,
     isScrollControlled: true,
-    builder: (ctx) => StatefulBuilder(builder: (ctx, set) {
+    builder: (ctx) => StatefulBuilder(builder: (ctx, setRaw) {
+      // Network answers can arrive after the sheet was dismissed: they are ignored then.
+      void set(VoidCallback f) { if (open) setRaw(f); }
       final cs = Theme.of(ctx).colorScheme, t = Theme.of(ctx).textTheme;
       if (!loaded) {
         loaded = true;
@@ -716,7 +762,7 @@ Future<void> showPullRequestSheet(BuildContext context, Project p) async {
                 leading: Icon(Icons.difference_outlined, color: cs.primary),
                 title: Text('${changes!.length} file${changes!.length == 1 ? '' : 's'} changed'),
                 trailing: const Icon(Icons.chevron_right_rounded),
-                onTap: diffs.isEmpty ? null : () => Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => DiffPage(diffs: diffs, title: 'Pull request changes'))),
+                onTap: diffs.isEmpty ? null : () => Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => DiffPage(diffs: diffs, title: 'Pull request changes', root: p.folder))),
               ),
             TextField(controller: title, decoration: InputDecoration(labelText: 'Title', border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)))),
             const SizedBox(height: 10),
@@ -743,6 +789,7 @@ Future<void> showPullRequestSheet(BuildContext context, Project p) async {
       );
     }),
   );
+  open = false;
 }
 
 // ------------------------------------------------------------------ step detail
@@ -758,6 +805,7 @@ void showStepSheet(BuildContext context, Chat chat, Item it) {
         final info = stepInfo(it);
         final args = Map<String, dynamic>.of(it.args ?? {})..remove('tool')..remove('chat');
         final running = it.ok == null;
+        final waiting = running && engine.approvalFor(it) != null;
         String pretty(String s) {
           try { return const JsonEncoder.withIndent('  ').convert(jsonDecode(s)); } catch (_) { return s; }
         }
@@ -776,7 +824,7 @@ void showStepSheet(BuildContext context, Chat chat, Item it) {
               Expanded(child: Text(info.title, style: t.titleLarge)),
             ]),
             const SizedBox(height: 8),
-            Text(running ? 'Running' : it.ok == false ? 'Failed${it.status != null ? ' · ${it.status}' : ''}' : 'Done${it.meta != null && it.meta != 'needs-accessibility' ? ' · ${it.meta}' : ''}',
+            Text(waiting ? 'Waiting for you' : running ? 'Running' : it.ok == false ? 'Failed${it.status != null ? ' · ${it.status}' : ''}' : 'Done${it.meta != null && it.meta != 'needs-accessibility' ? ' · ${it.meta}' : ''}',
                 style: t.labelLarge?.copyWith(color: it.ok == false ? cs.error : cs.onSurfaceVariant)),
             const SizedBox(height: 16),
             if (it.image != null) ...[ImageThumb(data: it.image!, width: double.infinity), const SizedBox(height: 16)],
@@ -860,14 +908,21 @@ class _ThinkingViewState extends State<ThinkingView> with SingleTickerProviderSt
     final cs = Theme.of(context).colorScheme, t = Theme.of(context).textTheme;
     final c = widget.chat;
     final last = c.items.lastOrNull;
+    final writing = last?.kind == 'assistant' && last!.streaming && last.text.trim().isNotEmpty;
     final what = c.status == 'paused'
         ? 'Paused'
         : last?.kind == 'tool' && last?.ok == null
-            ? 'Working'
+            ? (engine.approvalFor(last!) != null ? 'Waiting for you' : 'Working')
             : last?.kind == 'tool'
                 ? 'Reading the results'
-                : 'Thinking';
-    final reasoning = c.thinking.split('\n').where((l) => l.trim().isNotEmpty && !RegExp(r'^(thinking|reasoning)…?$', caseSensitive: false).hasMatch(l.trim())).toList();
+                : writing
+                    ? 'Writing'
+                    : 'Thinking';
+    final reasoning = c.thinking.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty &&
+        !RegExp(r'^(thinking|reasoning)…?$|^thought for\b|^\d+\s*s$|^(stop|skip|answer now)$', caseSensitive: false).hasMatch(l)).toList();
+    // What ChatGPT says it is doing right now ("Checking the browser environment") replaces
+    // the plain "Thinking" headline, like on chatgpt.com.
+    final activity = what == 'Thinking' && reasoning.isNotEmpty && reasoning.last.length <= 90 ? reasoning.last : null;
     final m = modelById(c.model);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
@@ -878,7 +933,7 @@ class _ThinkingViewState extends State<ThinkingView> with SingleTickerProviderSt
           child: Row(children: [
             SizedBox(width: 22, height: 22, child: LoadingIndicator(color: cs.primary)),
             const SizedBox(width: 12),
-            AnimatedBuilder(
+            Expanded(child: AnimatedBuilder(
               animation: _shimmer,
               builder: (_, child) => ShaderMask(
                 blendMode: BlendMode.srcIn,
@@ -890,11 +945,15 @@ class _ThinkingViewState extends State<ThinkingView> with SingleTickerProviderSt
                 ).createShader(r),
                 child: child,
               ),
-              child: Text(what, style: t.titleSmall),
-            ),
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 260),
+                transitionBuilder: (w, a) => FadeTransition(opacity: a, child: SizeTransition(sizeFactor: a, axis: Axis.horizontal, axisAlignment: -1, child: w)),
+                child: Text(activity ?? what, key: ValueKey(activity ?? what), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.titleSmall),
+              ),
+            )),
             const SizedBox(width: 8),
             Elapsed(from: c.turnStarted ?? last?.at ?? DateTime.now(), style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
-            const Spacer(),
+            const SizedBox(width: 8),
             Text('${m.short}${c.effort.isEmpty ? '' : ' · ${c.effort}'}', style: t.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
             if (reasoning.isNotEmpty) Icon(_open ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 18, color: cs.onSurfaceVariant),
           ]),

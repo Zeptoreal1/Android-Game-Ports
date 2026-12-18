@@ -1,0 +1,227 @@
+part of 'engine.dart';
+
+/// Places in the app that app_highlight can point at, and the tab each one lives on
+/// (0 Chat, 1 Chats, 2 Space, 3 Phone, 4 Tools, 5 Settings). The UI registers a widget for
+/// each id; a highlight only reports success once the UI found and showed it.
+const appTargets = <String, int>{
+  'tab.chat': 0, 'tab.chats': 1, 'tab.space': 2, 'tab.phone': 3, 'tab.tools': 4, 'tab.settings': 5,
+  'composer': 0, 'send': 0, 'attach': 0, 'mic': 0, 'model': 0, 'mode': 0,
+  'chats.search': 1, 'chats.new': 1,
+  'settings.account': 5, 'settings.provider': 5, 'settings.live': 5, 'settings.tasks': 5,
+  'settings.permissions': 5, 'settings.appearance': 5, 'settings.customize': 5, 'settings.about': 5,
+};
+
+const appTabs = {'chat': 0, 'chats': 1, 'space': 2, 'phone': 3, 'tools': 4, 'settings': 5};
+
+/// Settings app_setting may change. The ones that widen what the AI may do always ask the user.
+const _appSettingsFree = {'dark', 'dynamicColor', 'autoInstant', 'returnToApp', 'liveVoice', 'defaultMode', 'retryLimit', 'taskMinutes', 'maxRounds', 'alwaysBudget'};
+const _appSettingsAsk = {'read', 'write', 'exec', 'phoneSee', 'phoneAct', 'files', 'shizuku', 'workers', 'makeTools', 'themeTool', 'finish'};
+
+/// A request for the UI to ring a target. [done] completes with whether it was shown.
+class HighlightRequest {
+  HighlightRequest(this.target, this.text, this.seconds);
+  final String target;
+  final String text;
+  final int seconds;
+  final done = Completer<bool>();
+}
+
+int? parseHex(Object? v) {
+  var hex = '${v ?? ''}'.trim().replaceFirst('#', '');
+  if (hex.length == 3) hex = hex.split('').map((x) => '$x$x').join();
+  if (hex.length == 6) hex = 'FF$hex';
+  if (hex.length != 8) return null;
+  return int.tryParse(hex, radix: 16);
+}
+
+extension AppControl on Engine {
+  List<String> appToolLines() => [
+        if (settings.appControl) ...[
+          'app_customize {background?, font_scale?, font?, radius?, bubble?, accent?, dark?, reset?} — restyle Chat Fusion itself. background: "none", "#rrggbb", "#a,#b[,#c]" (a gradient, top to bottom), an image path in the project, or "mod:<id>" for an HTML mod; font_scale 0.8–1.6; font: inter|serif|mono|rounded; radius 4–40 (message bubbles); bubble: "#rrggbb" (your messages); reset: true puts everything back',
+          'app_mod {action: add|update|remove|list, id?, title?, place?: panel|background|chats, html?, css?, js?} — add HTML/CSS/JavaScript to the app. It runs in a sandboxed web view with no access to the app, files or the phone. panel = a card in Settings → Customise (tap to open full screen), chats = a card on top of the Chats tab, background = behind the whole app',
+          'app_highlight {target, text?, seconds?: 6} — ring a part of the app with a short label so the user sees where to tap. Targets: ${appTargets.keys.join(', ')}',
+          'app_navigate {to: ${appTabs.keys.join('|')}} — switch the app to a tab',
+          'app_setting {name, value} — change a setting. Free: ${_appSettingsFree.join(', ')}. Asks the user first: ${_appSettingsAsk.join(', ')}',
+        ],
+      ];
+
+  Future<Map<String, dynamic>> appTool(Chat c, Item card, String t, Map<String, dynamic> a) async {
+    if (!settings.appControl) return {'ok': false, 'error': 'App control is turned off in Settings → Customise'};
+    switch (t) {
+      case 'app_customize':
+        return _customize(a);
+      case 'app_mod':
+        return _mod(a);
+      case 'app_navigate':
+        final to = appTabs['${a['to'] ?? ''}'.toLowerCase()];
+        if (to == null) return {'ok': false, 'error': 'to must be one of ${appTabs.keys.join(', ')}'};
+        navRequest.value = (to, DateTime.now().microsecondsSinceEpoch);
+        return {'ok': true, 'tab': a['to']};
+      case 'app_highlight':
+        final target = '${a['target'] ?? ''}';
+        if (!appTargets.containsKey(target)) return {'ok': false, 'error': 'Unknown target "$target". Known: ${appTargets.keys.join(', ')}'};
+        final secs = ((num.tryParse('${a['seconds'] ?? 6}') ?? 6).toInt()).clamp(2, 30);
+        final req = HighlightRequest(target, '${a['text'] ?? ''}', secs);
+        highlight.value = req;
+        final shown = await req.done.future.timeout(const Duration(seconds: 4), onTimeout: () => false);
+        card.meta = target;
+        return shown
+            ? {'ok': true, 'target': target, 'seconds': secs}
+            : {'ok': false, 'error': 'The app could not show "$target" right now (it may be off screen or hidden).'};
+      case 'app_setting':
+        return _setting(c, card, a);
+    }
+    return {'ok': false, 'error': 'Unknown tool "$t"'};
+  }
+
+  Map<String, dynamic> _customize(Map<String, dynamic> a) {
+    final look = Map<String, dynamic>.from(settings.look);
+    final changed = <String>[];
+    if (a['reset'] == true) {
+      look.clear();
+      changed.add('reset');
+    }
+    if (a.containsKey('background')) {
+      final b = '${a['background'] ?? 'none'}'.trim();
+      if (b == 'none' || b.isEmpty) {
+        look.remove('background');
+      } else if (b.startsWith('mod:')) {
+        final id = b.substring(4);
+        if (!settings.mods.any((m) => m['id'] == id)) return {'ok': false, 'error': 'No mod "$id". Add it with app_mod first.'};
+        look['background'] = {'type': 'mod', 'id': id};
+      } else if (b.contains('#')) {
+        final cols = [for (final p in b.split(',')) parseHex(p)];
+        if (cols.isEmpty || cols.any((x) => x == null)) return {'ok': false, 'error': 'background colours must be #rrggbb, separated by commas'};
+        look['background'] = cols.length == 1 ? {'type': 'color', 'colors': cols} : {'type': 'gradient', 'colors': cols};
+      } else {
+        final f = File(b.startsWith('/') ? b : '${Store.workspace.path}/$b');
+        if (!f.existsSync()) return {'ok': false, 'error': 'No image at $b'};
+        look['background'] = {'type': 'image', 'path': f.path};
+      }
+      changed.add('background');
+    }
+    if (a.containsKey('font_scale')) {
+      final v = num.tryParse('${a['font_scale']}');
+      if (v == null) return {'ok': false, 'error': 'font_scale must be a number'};
+      look['fontScale'] = v.toDouble().clamp(.8, 1.6);
+      changed.add('font_scale');
+    }
+    if (a.containsKey('font')) {
+      final f = '${a['font']}'.toLowerCase();
+      if (!const {'inter', 'serif', 'mono', 'rounded'}.contains(f)) return {'ok': false, 'error': 'font must be inter, serif, mono or rounded'};
+      if (f == 'inter') { look.remove('font'); } else { look['font'] = f; }
+      changed.add('font');
+    }
+    if (a.containsKey('radius')) {
+      final v = num.tryParse('${a['radius']}');
+      if (v == null) return {'ok': false, 'error': 'radius must be a number'};
+      look['radius'] = v.toDouble().clamp(4, 40);
+      changed.add('radius');
+    }
+    if (a.containsKey('bubble')) {
+      if (a['bubble'] == null || a['bubble'] == 'none') {
+        look.remove('bubble');
+      } else {
+        final v = parseHex(a['bubble']);
+        if (v == null) return {'ok': false, 'error': 'bubble must be a #rrggbb colour'};
+        look['bubble'] = v;
+      }
+      changed.add('bubble');
+    }
+    if (a.containsKey('accent')) {
+      final v = parseHex(a['accent']);
+      if (v == null) return {'ok': false, 'error': 'accent must be a #rrggbb colour'};
+      settings.seed = v;
+      settings.dynamicColor = false;
+      changed.add('accent');
+    }
+    if (a['dark'] is bool) { settings.dark = a['dark']; changed.add('dark'); }
+    if (changed.isEmpty) return {'ok': false, 'error': 'Nothing to change: give background, font_scale, font, radius, bubble, accent, dark or reset'};
+    settings.look = look;
+    touch();
+    return {'ok': true, 'changed': changed, 'look': look, 'note': 'The user can undo everything in Settings → Customise → Reset appearance.'};
+  }
+
+  Map<String, dynamic> _mod(Map<String, dynamic> a) {
+    final action = '${a['action'] ?? 'list'}';
+    String brief(Map m) => '${m['id']} (${m['place']}) ${m['title'] ?? ''}';
+    if (action == 'list') return {'ok': true, 'mods': [for (final m in settings.mods) brief(m)]};
+    final id = '${a['id'] ?? ''}'.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9_-]+'), '-');
+    final i = settings.mods.indexWhere((m) => m['id'] == id);
+    if (action == 'remove') {
+      if (i < 0) return {'ok': false, 'error': 'No mod "$id"'};
+      settings.mods = [...settings.mods]..removeAt(i);
+      final bg = settings.look['background'];
+      if (bg is Map && bg['type'] == 'mod' && bg['id'] == id) settings.look = Map.of(settings.look)..remove('background');
+      touch();
+      return {'ok': true, 'removed': id};
+    }
+    if (action != 'add' && action != 'update') return {'ok': false, 'error': 'action must be add, update, remove or list'};
+    if (id.isEmpty) return {'ok': false, 'error': 'id is required'};
+    if (action == 'add' && i >= 0) return {'ok': false, 'error': 'A mod "$id" exists; use action "update"'};
+    if (action == 'update' && i < 0) return {'ok': false, 'error': 'No mod "$id"; use action "add"'};
+    final old = i >= 0 ? settings.mods[i] : <String, dynamic>{};
+    final place = '${a['place'] ?? old['place'] ?? 'panel'}';
+    if (!const {'panel', 'background', 'chats'}.contains(place)) return {'ok': false, 'error': 'place must be panel, background or chats'};
+    final m = <String, dynamic>{
+      'id': id,
+      'title': '${a['title'] ?? old['title'] ?? id}',
+      'place': place,
+      'html': '${a['html'] ?? old['html'] ?? ''}',
+      'css': '${a['css'] ?? old['css'] ?? ''}',
+      'js': '${a['js'] ?? old['js'] ?? ''}',
+      'on': true,
+    };
+    final size = (m['html'] as String).length + (m['css'] as String).length + (m['js'] as String).length;
+    if (size == 0) return {'ok': false, 'error': 'Give html, css or js'};
+    if (size > 300000) return {'ok': false, 'error': 'A mod is limited to 300 000 characters'};
+    final list = [...settings.mods];
+    if (i >= 0) { list[i] = m; } else { list.add(m); }
+    settings.mods = list;
+    if (place == 'background') settings.look = Map.of(settings.look)..['background'] = {'type': 'mod', 'id': id};
+    touch();
+    return {'ok': true, 'mod': brief(m), 'note': place == 'background' ? 'Now shown behind the app.' : 'Shown in ${place == 'chats' ? 'the Chats tab' : 'Settings → Customise'}.'};
+  }
+
+  Future<Map<String, dynamic>> _setting(Chat c, Item card, Map<String, dynamic> a) async {
+    final name = '${a['name'] ?? ''}';
+    final v = a['value'];
+    if (!_appSettingsFree.contains(name) && !_appSettingsAsk.contains(name)) {
+      return {'ok': false, 'error': 'Not a setting app_setting can change: "$name"'};
+    }
+    final j = settings.toJson();
+    final cur = j[name];
+    Object? value = v;
+    // Ask/auto/off settings take those words; on/off settings take booleans; numbers take numbers.
+    if (cur is bool) {
+      value = v is bool ? v : v == 'true' ? true : v == 'false' ? false : null;
+    } else if (cur is num) {
+      value = num.tryParse('$v')?.toInt();
+    } else if (const {'write', 'exec', 'phoneSee', 'phoneAct', 'files', 'shizuku'}.contains(name)) {
+      value = const {'ask', 'auto', 'off'}.contains('$v') ? '$v' : null;
+    } else if (name == 'defaultMode') {
+      value = modes.contains('$v') ? '$v' : null;
+    }
+    if (value == null) return {'ok': false, 'error': 'Bad value for $name: ${jsonEncode(v)} (now ${jsonEncode(cur)})'};
+    if (value == cur) return {'ok': true, 'name': name, 'value': value, 'note': 'Already set'};
+    if (_appSettingsAsk.contains(name)) {
+      card.text = '$name: ${jsonEncode(cur)} → ${jsonEncode(value)}';
+      if (!await _approve(c, card, 'Change the "$name" permission to ${jsonEncode(value)}', 'ask')) {
+        return {'ok': false, 'error': 'The user said no'};
+      }
+    }
+    j[name] = value;
+    update((x) => x.load(j));
+    return {'ok': true, 'name': name, 'value': value};
+  }
+
+  /// Reset appearance: the look, mods and accent go back to the stock app.
+  void resetAppearance({bool mods = true}) {
+    settings.look = {};
+    if (mods) settings.mods = [];
+    settings.dynamicColor = true;
+    touch();
+  }
+
+  void removeMod(String id) => _mod({'action': 'remove', 'id': id});
+}

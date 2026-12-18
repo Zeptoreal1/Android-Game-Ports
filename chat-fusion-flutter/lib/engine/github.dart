@@ -17,8 +17,36 @@ class GitHubError implements Exception {
 
 class RepoChange {
   RepoChange(this.path, this.before, this.after);
+  /// Repository-relative (inside the project folder).
   final String path;
   final String? before, after; // null = absent on that side
+}
+
+/// What an import fetched and what it left out (limits, skipped folders, a truncated tree).
+class ImportReport {
+  int imported = 0;
+  final skipped = <String, String>{}; // path → reason
+  bool treeTruncated = false;
+  bool get partial => skipped.isNotEmpty || treeTruncated;
+  String summary() => [
+        '$imported files imported',
+        if (skipped.isNotEmpty) '${skipped.length} skipped',
+        if (treeTruncated) 'GitHub cut the file list short, so some files may be missing',
+      ].join(' · ');
+  Map<String, dynamic> toJson() => {'imported': imported, 'skipped': skipped, 'treeTruncated': treeTruncated};
+}
+
+/// The repository list, and whether it stopped before the end.
+class RepoList {
+  RepoList(this.repos, this.partial);
+  final List<Map<String, dynamic>> repos;
+  final bool partial;
+}
+
+/// Thrown when an import is cancelled (its staging folder is removed).
+class ImportCancelled implements Exception {
+  @override
+  String toString() => 'Import cancelled';
 }
 
 const _ghSkipDirs = {'.git', 'node_modules', '.dart_tool', 'build', '.gradle', '.fusion'};
@@ -46,19 +74,30 @@ extension GitHub on Engine {
         req.add(utf8.encode(jsonEncode(body)));
       }
       final res = await req.close().timeout(const Duration(seconds: 60));
-      final bytes = await res.fold<List<int>>(<int>[], (a, b) => a..addAll(b));
+      // The body has its own bounds: at most 30 s without data, 5 minutes and 60 MB in all.
+      final bytes = BytesBuilder(copy: false);
+      final started = DateTime.now();
+      await for (final chunk in res.timeout(const Duration(seconds: 30), onTimeout: (sink) {
+        sink.addError(GitHubError('GitHub stopped sending data for 30 s'));
+        sink.close();
+      })) {
+        bytes.add(chunk);
+        if (bytes.length > 60 << 20) throw GitHubError('GitHub response is larger than 60 MB');
+        if (DateTime.now().difference(started) > const Duration(minutes: 5)) throw GitHubError('GitHub download took longer than 5 minutes');
+      }
+      final data = bytes.takeBytes();
       if (res.statusCode >= 300) {
         var msg = 'GitHub answered ${res.statusCode}';
         try {
-          final j = jsonDecode(utf8.decode(bytes));
+          final j = jsonDecode(utf8.decode(data));
           if (j is Map && j['message'] != null) msg += ': ${j['message']}';
         } catch (_) {}
         if (res.statusCode == 401) msg += ' (the token is wrong or expired)';
         if (res.statusCode == 403 || res.statusCode == 404) msg += ' (check the token can read/write this repo)';
         throw GitHubError(msg);
       }
-      if (raw) return bytes;
-      return bytes.isEmpty ? null : jsonDecode(utf8.decode(bytes));
+      if (raw) return data;
+      return data.isEmpty ? null : jsonDecode(utf8.decode(data));
     } finally {
       client.close(force: true);
     }
@@ -84,9 +123,13 @@ extension GitHub on Engine {
     touch();
   }
 
-  Future<List<Map<String, dynamic>>> githubRepos() async {
+  /// Every repository the token can see, up to [maxPages] pages of 100; [RepoList.partial]
+  /// says when there were more.
+  Future<RepoList> githubRepos({int maxPages = 50}) async {
     final out = <Map<String, dynamic>>[];
-    for (var page = 1; page <= 3; page++) {
+    var partial = false;
+    for (var page = 1; ; page++) {
+      if (page > maxPages) { partial = true; break; }
       final list = await _gh('GET', '/user/repos?per_page=100&sort=pushed&page=$page');
       if (list is! List || list.isEmpty) break;
       for (final r in list) {
@@ -94,26 +137,33 @@ extension GitHub on Engine {
       }
       if (list.length < 100) break;
     }
-    return out;
+    return RepoList(out, partial);
   }
 
   Directory _baseDir(Project p) => Directory('${Store.root.path}/github-base/${p.id}');
 
-  /// Imports a repo's default branch (or [branch]) into a new project. [progress] gets (done, total).
-  Future<Project> githubImport(String full, {String? branch, void Function(int, int)? progress}) async {
+  /// Imports a repo's default branch (or [branch]) into a new project. [progress] gets
+  /// (done, total). Files download into a staging folder that becomes the project only when
+  /// every file arrived; a failure or [cancelled] removes it, so nothing is left behind.
+  Future<(Project, ImportReport)> githubImport(String full, {String? branch, void Function(int, int)? progress, bool Function()? cancelled}) async {
+    void check() { if (cancelled?.call() ?? false) throw ImportCancelled(); }
     final repo = await _gh('GET', '/repos/$full');
     final br = branch ?? '${repo['default_branch']}';
     final commit = await _gh('GET', '/repos/$full/commits/${Uri.encodeComponent(br)}');
     final sha = '${commit['sha']}';
     final tree = await _gh('GET', '/repos/$full/git/trees/${commit['commit']['tree']['sha']}?recursive=1');
+    check();
+    final report = ImportReport()..treeTruncated = tree['truncated'] == true;
     final files = <Map>[];
     var total = 0;
     for (final t in (tree['tree'] as List)) {
       if (t['type'] != 'blob') continue;
       final path = '${t['path']}';
-      if (path.split('/').any(_ghSkipDirs.contains)) continue;
+      if (path.split('/').any(_ghSkipDirs.contains)) { report.skipped[path] = 'skipped folder'; continue; }
       final size = (t['size'] as num?)?.toInt() ?? 0;
-      if (size > _ghMaxFile || files.length >= _ghMaxFiles || total + size > _ghMaxTotal) continue;
+      if (size > _ghMaxFile) { report.skipped[path] = 'larger than 1 MB'; continue; }
+      if (files.length >= _ghMaxFiles) { report.skipped[path] = 'over the $_ghMaxFiles-file limit'; continue; }
+      if (total + size > _ghMaxTotal) { report.skipped[path] = 'over the 40 MB total limit'; continue; }
       total += size;
       files.add(t);
     }
@@ -121,65 +171,110 @@ extension GitHub on Engine {
       ..repo = full
       ..branch = br
       ..baseSha = sha;
-    final root = Directory('${Store.workspace.path}/${p.folder}');
-    final base = _baseDir(p);
-    final modes = {for (final t in files) '${t['path']}': '${t['mode'] ?? '100644'}'};
-    await File('${base.path}/.fusion/modes.json').create(recursive: true).then((f) => f.writeAsString(jsonEncode(modes)));
-    var done = 0;
-    progress?.call(0, files.length);
-    Future<void> fetch(Map t) async {
-      final path = '${t['path']}';
-      final bytes = await _gh('GET', '/repos/$full/contents/${path.split('/').map(Uri.encodeComponent).join('/')}?ref=$sha', raw: true) as List<int>;
-      for (final dir in [root, base]) {
-        final f = File('${dir.path}/$path');
-        await f.parent.create(recursive: true);
-        await f.writeAsBytes(bytes);
+    final stage = Directory('${Store.root.path}/github-staging/${p.id}');
+    final work = Directory('${stage.path}/work'), base = Directory('${stage.path}/base');
+    try {
+      final modes = {for (final t in files) '${t['path']}': '${t['mode'] ?? '100644'}'};
+      await File('${base.path}/.fusion/modes.json').create(recursive: true).then((f) => f.writeAsString(jsonEncode(modes)));
+      var done = 0;
+      progress?.call(0, files.length);
+      Future<void> fetch(Map t) async {
+        check();
+        final path = '${t['path']}';
+        final bytes = await _gh('GET', '/repos/$full/contents/${path.split('/').map(Uri.encodeComponent).join('/')}?ref=$sha', raw: true) as List<int>;
+        for (final dir in [work, base]) {
+          final f = File('${dir.path}/$path');
+          await f.parent.create(recursive: true);
+          await f.writeAsBytes(bytes, flush: true);
+        }
+        progress?.call(++done, files.length);
       }
-      progress?.call(++done, files.length);
+      // Six downloads at a time.
+      for (var i = 0; i < files.length; i += 6) {
+        await Future.wait(files.sublist(i, (i + 6).clamp(0, files.length)).map(fetch));
+      }
+      check();
+      report.imported = files.length;
+      if (report.partial) {
+        await File('${base.path}/.fusion/import-report.json').writeAsString(const JsonEncoder.withIndent('  ').convert(report.toJson()));
+      }
+      // Commit: the staged folders become the project and its pristine copy.
+      final root = Directory('${Store.workspace.path}/${p.folder}');
+      await root.parent.create(recursive: true);
+      if (await root.exists()) await root.delete(recursive: true);
+      await work.rename(root.path);
+      final baseDir = _baseDir(p);
+      await baseDir.parent.create(recursive: true);
+      if (await baseDir.exists()) await baseDir.delete(recursive: true);
+      await base.rename(baseDir.path);
+      await stage.delete(recursive: true).catchError((_) => stage);
+    } catch (e) {
+      try { if (await stage.exists()) await stage.delete(recursive: true); } catch (_) {}
+      rethrow;
     }
-    // Six downloads at a time.
-    for (var i = 0; i < files.length; i += 6) {
-      await Future.wait(files.sublist(i, (i + 6).clamp(0, files.length)).map(fetch));
-    }
+    p.importNote = report.partial ? report.summary() : null;
     projects.add(p);
     touch();
-    return p;
+    return (p, report);
   }
 
   static bool _isText(List<int> b) => !b.take(8000).contains(0);
 
-  Future<Map<String, List<int>>> _walk(Directory dir) async {
-    final out = <String, List<int>>{};
+  /// Every file under [dir] (relative path → File), without reading contents.
+  Future<Map<String, File>> _walk(Directory dir) async {
+    final out = <String, File>{};
     if (!await dir.exists()) return out;
     await for (final e in dir.list(recursive: true, followLinks: false)) {
       if (e is! File) continue;
       final rel = e.path.substring(dir.path.length + 1);
       if (rel.split('/').any(_ghSkipDirs.contains)) continue;
-      out[rel] = await e.readAsBytes();
+      out[rel] = e;
     }
     return out;
   }
 
-  /// What changed in an imported project since the import.
+  /// Whether two files hold the same bytes: sizes first, then both streamed side by side in
+  /// 64 KB pieces, so neither tree is ever held in memory.
+  static Future<bool> _sameFile(File a, File b) async {
+    if (await a.length() != await b.length()) return false;
+    final ra = await a.open(), rb = await b.open();
+    try {
+      while (true) {
+        final x = await ra.read(65536), y = await rb.read(65536);
+        if (x.length != y.length) return false;
+        if (x.isEmpty) return true;
+        for (var i = 0; i < x.length; i++) {
+          if (x[i] != y[i]) return false;
+        }
+      }
+    } finally {
+      await ra.close();
+      await rb.close();
+    }
+  }
+
+  /// A file as diff text: its text, or for a binary file its size and SHA-256 (so two
+  /// same-size binaries that differ never look alike).
+  static Future<String> _asText(File f) async {
+    final len = await f.length();
+    final head = await f.openRead(0, len < 8000 ? len : 8000).fold<List<int>>([], (a, b) => a..addAll(b));
+    if (_isText(head) && len <= 2 << 20) return utf8.decode(await f.readAsBytes(), allowMalformed: true);
+    final digest = await sha256.bind(f.openRead()).first;
+    return '(binary file · $len bytes · sha256 $digest)';
+  }
+
+  /// What changed in an imported project since the import. Paths are relative to the
+  /// project folder; only changed files are read.
   Future<List<RepoChange>> githubChanges(Project p) async {
     final now = await _walk(Directory('${Store.workspace.path}/${p.folder}'));
     final was = await _walk(_baseDir(p));
     final out = <RepoChange>[];
-    String? txt(List<int>? b) => b == null ? null : (_isText(b) ? utf8.decode(b, allowMalformed: true) : '(binary file, ${b.length} bytes)');
     for (final path in {...now.keys, ...was.keys}.toList()..sort()) {
       final a = was[path], b = now[path];
-      if (a != null && b != null && _same(a, b)) continue;
-      out.add(RepoChange(path, txt(a), txt(b)));
+      if (a != null && b != null && await _sameFile(a, b)) continue;
+      out.add(RepoChange(path, a == null ? null : await _asText(a), b == null ? null : await _asText(b)));
     }
     return out;
-  }
-
-  static bool _same(List<int> a, List<int> b) {
-    if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      if (a[i] != b[i]) return false;
-    }
-    return true;
   }
 
   /// One commit with every change on a new branch from the imported commit, then a pull request.
@@ -194,11 +289,11 @@ extension GitHub on Engine {
     String mode(String path) => '${modes[path] ?? '100644'}';
     for (final path in {...now.keys, ...was.keys}) {
       final a = was[path], b = now[path];
-      if (a != null && b != null && _same(a, b)) continue;
+      if (a != null && b != null && await _sameFile(a, b)) continue;
       if (b == null) {
         entries.add({'path': path, 'mode': mode(path), 'type': 'blob', 'sha': null});
       } else {
-        final blob = await _gh('POST', '/repos/$full/git/blobs', body: {'content': base64Encode(b), 'encoding': 'base64'});
+        final blob = await _gh('POST', '/repos/$full/git/blobs', body: {'content': base64Encode(await b.readAsBytes()), 'encoding': 'base64'});
         entries.add({'path': path, 'mode': mode(path), 'type': 'blob', 'sha': blob['sha']});
       }
     }
@@ -218,7 +313,8 @@ extension GitHub on Engine {
     if (p.repo == null) return {'ok': false, 'error': 'This project is not linked to a GitHub repo'};
     final changes = await githubChanges(p);
     if (changes.isEmpty) return {'ok': false, 'error': 'Nothing changed since the import'};
-    card.diffs = [for (final ch in changes.take(30)) diffText(ch.path, ch.before, ch.after, maxLines: 200)];
+    // Every changed file is listed (paths include the project folder, so previews resolve).
+    card.diffs = [for (final ch in changes) await diffTextAsync('${p.folder}/${ch.path}', ch.before, ch.after, maxLines: changes.length > 30 ? 60 : 200)];
     final title = '${a['title'] ?? 'Changes from Chat Fusion'}';
     if (!await _approve(c, card, 'Open a pull request on ${p.repo}: "$title" (${changes.length} files)', 'ask')) {
       return {'ok': false, 'error': 'The user declined the pull request'};

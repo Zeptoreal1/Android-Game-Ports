@@ -7,7 +7,7 @@ part of 'engine.dart';
 /// register (the user approves) → enabled; every edit disables it again.
 const tbMgmt = ['tool_create', 'tool_edit', 'tool_test', 'tool_validate', 'tool_register', 'tool_execute', 'tool_list', 'tool_inspect',
   'tool_enable', 'tool_disable', 'tool_delete', 'tool_rollback', 'tool_export', 'tool_import', 'tool_logs'];
-final tbNever = {...tbMgmt, 'update_plan', 'session_finish', 'agents', 'theme_set'};
+final tbNever = {...tbMgmt, 'update_plan', 'session_finish', 'agents', 'theme_set', 'app_customize', 'app_mod', 'app_highlight', 'app_navigate', 'app_setting'};
 final _tbName = RegExp(r'^[a-z][a-z0-9_]{2,39}$');
 const _tbMaxSteps = 30, _tbMaxCode = 30000, _tbMaxVersions = 20, _tbMaxDepth = 3, _tbMaxLogs = 60;
 const _builtinExtra = ['shizuku_exec', 'read', 'find', 'write', 'edit', 'exec', 'ask_user_to_run', 'update_plan', 'agents', 'session_finish',
@@ -87,11 +87,16 @@ extension ToolBuilder on Engine {
     if (d['steps'] is List) { t['kind'] = 'workflow'; t['impl'] = d['steps']; }
     if (d['code'] != null) { t['kind'] = 'script'; t['impl'] = '${d['code']}'; }
     final perms = d['permissions'] ?? d['perms'];
-    if (perms is List) t['perms'] = perms.map((e) => '$e').toList();
-    if (t['perms'] == null) {
+    if (perms is List) {
+      t['perms'] = perms.map((e) => '$e').toList();
+      t['permsInferred'] = false;
+    } else if (t['perms'] == null || (t['permsInferred'] == true && d['steps'] is List)) {
+      // Not given: proposed from the workflow's steps, and proposed again whenever the steps
+      // change (explicit permissions are never replaced). Registering still needs the user's OK.
       t['perms'] = t['kind'] == 'workflow' && t['impl'] is List ? {for (final s in t['impl'] as List) if (s is Map && s['tool'] != null) '${s['tool']}'}.toList() : <String>[];
+      t['permsInferred'] = true;
     }
-    if (d['timeout_ms'] != null) t['timeoutMs'] = _i(d['timeout_ms'], 20000).clamp(500, 60000);
+    if (d['timeout_ms'] != null) t['timeoutMs'] = _i(d['timeout_ms'], 20000).clamp(500, 600000);
     if (d['approve_each_run'] != null) t['approveEachRun'] = d['approve_each_run'] == true;
     t['version'] = (t['version'] as int? ?? 0) + 1;
     t['status'] = 'draft';
@@ -158,7 +163,11 @@ extension ToolBuilder on Engine {
         errors.add('code is longer than $_tbMaxCode chars');
       } else {
         final syntax = await Sandbox.instance.syntax(code);
-        if (syntax != null) errors.add('code does not compile: $syntax');
+        if (syntax.timedOut) {
+          errors.add('the syntax check did not finish in time; validate again');
+        } else if (!syntax.ok) {
+          errors.add('code does not compile: ${syntax.error}');
+        }
         for (final m in RegExp(r'''call\(\s*['"]([a-z0-9_]+)['"]''').allMatches(code)) {
           if (!perms.contains(m.group(1))) errors.add('code calls "${m.group(1)}" which is not in permissions');
         }
@@ -170,13 +179,12 @@ extension ToolBuilder on Engine {
     return {'ok': errors.isEmpty, 'errors': errors, 'warnings': warnings, 'version': t['version'], 't': DateTime.now().millisecondsSinceEpoch};
   }
 
-  List<String> _checkArgs(Map<String, dynamic> t, Map<String, dynamic> args) {
-    final s = Map<String, dynamic>.from(t['input'] ?? {}), errs = <String>[];
-    for (final r in (s['required'] as List? ?? [])) {
-      if (args[r] == null || args[r] == '') errs.add('missing "$r"');
-    }
-    return errs;
-  }
+  /// The one argument check for custom tools: tests, direct calls and runs all use it.
+  List<String> _checkArgs(Map<String, dynamic> t, Map<String, dynamic> args) => schemaErrors(t['input'], args);
+
+  /// Whether a tool has a real output contract (the default placeholder accepts anything).
+  static bool _hasOutputContract(Object? s) =>
+      s is Map && !(s['type'] == 'object' && s['description'] == 'Tool result' && s['properties'] == null && s['required'] == null);
 
   void _builderStop(Chat c) => Sandbox.instance.stopFor(c.id);
 
@@ -186,7 +194,12 @@ extension ToolBuilder on Engine {
     final bad = _checkArgs(t, args);
     if (bad.isNotEmpty) return {'ok': false, 'error': 'Bad arguments: ${bad.join('; ')}'};
     final perms = (t['perms'] as List? ?? []).map((e) => '$e').toSet();
+    // One deadline for the whole run: a workflow's steps share it, a script gets what is left.
+    final budget = Duration(milliseconds: (t['timeoutMs'] as int?) ?? (t['kind'] == 'workflow' ? 120000 : 20000));
+    final deadline = DateTime.now().add(budget);
+    var expired = false;
     Future<Map<String, dynamic>> inner(String tool, Map<String, dynamic> a) async {
+      if (expired) return {'ok': false, 'error': 'The tool ran out of time'};
       if (tbNever.contains(tool)) return {'ok': false, 'error': '$tool can never be called from a custom tool'};
       if (!perms.contains(tool)) return {'ok': false, 'error': 'Not permitted: "$tool" is not in this tool\'s permissions'};
       if (_rt(c).abort) return {'ok': false, 'error': 'Stopped'};
@@ -229,14 +242,37 @@ extension ToolBuilder on Engine {
         final tool = '${step['tool']}';
         final cont = step['continue_on_error'] == true;
         final rest = Map<String, dynamic>.from(step)..remove('tool')..remove('continue_on_error')..remove('if');
-        final r = await inner(tool, Map<String, dynamic>.from(fillTemplate(rest, ctx) as Map));
+        final left = deadline.difference(DateTime.now());
+        Map<String, dynamic> r;
+        if (left <= Duration.zero) {
+          r = {'ok': false, 'error': 'timeout'};
+        } else {
+          r = await inner(tool, Map<String, dynamic>.from(fillTemplate(rest, ctx) as Map)).timeout(left, onTimeout: () {
+            expired = true;
+            // The step's own work is cancelled too (commands, page actions, nested scripts).
+            for (final id in _rt(c).execs) { Native.raw('stopExec', [id]); }
+            Sandbox.instance.stopFor(c.id);
+            return {'ok': false, 'error': 'timeout'};
+          });
+        }
+        if (r['error'] == 'timeout') {
+          expired = true;
+          res = {'ok': false, 'error': 'Workflow timed out after ${budget.inMilliseconds} ms (in step $i, $tool)', 'step': i, 'timedOut': true};
+          break;
+        }
         (ctx['steps'] as List).add({'result': r});
         ctx['prev'] = r;
         if (r['ok'] == false && !cont) { res = {'ok': false, 'error': 'Step $i ($tool) failed: ${r['error'] ?? 'error'}', 'step': i}; break; }
       }
       if (res['ok'] == true) res = {'ok': true, 'output': ctx['prev'], 'steps': (ctx['steps'] as List).length};
     } else {
-      res = await Sandbox.instance.run(c.id, '${t['impl']}', args, inner, logs, timeoutMs: t['timeoutMs'] as int? ?? 20000);
+      res = await Sandbox.instance.run(c.id, '${t['impl']}', args, inner, logs, timeoutMs: budget.inMilliseconds);
+      expired = true; // late calls from a script that outlived its run are refused
+    }
+    // The declared output contract is enforced on every successful run and test.
+    if (res['ok'] != false && _hasOutputContract(t['output'])) {
+      final errs = schemaErrors(t['output'], res['output']);
+      if (errs.isNotEmpty) res = {'ok': false, 'error': 'Output does not match output_schema: ${errs.join('; ')}', 'output': res['output']};
     }
     res['ms'] = sw.elapsedMilliseconds;
     if (logs.isNotEmpty) res['logs'] = logs;
@@ -300,6 +336,8 @@ extension ToolBuilder on Engine {
         final r = await _execute(c, x, args, 'test', 0);
         x['test'] = {'ok': r['ok'] != false, 'version': x['version'], 't': DateTime.now().millisecondsSinceEpoch, 'args': args, 'result': _clip(jsonEncode(r), 1500)};
         if (r['ok'] != false && x['status'] != 'registered') x['status'] = 'tested';
+        // A failed test of an unregistered version is shown as failed, not as an older pass.
+        if (r['ok'] == false && x['status'] != 'registered') x['status'] = 'test_failed';
         touch();
         return {'ok': r['ok'] != false, 'tested': x['name'], 'version': x['version'], 'result': r,
           'next': r['ok'] != false ? 'tool_register {name}' : 'fix it with tool_edit and test again'};
@@ -342,6 +380,7 @@ extension ToolBuilder on Engine {
           return {'ok': false, 'error': 'The user declined'};
         }
         customTools.remove(x);
+        toolLogs.remove(x['name']); // the run log goes with the tool and its versions
         _tbSync();
         return {'ok': true, 'deleted': x['name']};
       case 'tool_rollback':
@@ -396,4 +435,54 @@ extension ToolBuilder on Engine {
     final a = args['args'] is Map && args.length == 1 ? Map<String, dynamic>.from(args['args']) : args;
     return _execute(c, x, a, 'run', 0);
   }
+}
+
+/// Checks [v] against a JSON schema: type, required, enum, properties (nested), items,
+/// additionalProperties: false, minimum/maximum and min/maxLength. Errors name the path.
+List<String> schemaErrors(Object? schema, Object? v, [String at = '']) {
+  if (schema is! Map) return const [];
+  final errs = <String>[];
+  final name = at.isEmpty ? 'value' : '"$at"';
+  final ty = schema['type'];
+  bool isType(String t) => switch (t) {
+        'string' => v is String,
+        'number' => v is num,
+        'integer' => v is int || (v is double && v == v.roundToDouble()),
+        'boolean' => v is bool,
+        'array' => v is List,
+        'object' => v is Map,
+        'null' => v == null,
+        _ => true,
+      };
+  if (ty is String && !isType(ty)) return ['$name should be $ty'];
+  if (ty is List && !ty.any((t) => isType('$t'))) return ['$name should be one of ${ty.join('/')}'];
+  if (schema['enum'] is List && !(schema['enum'] as List).contains(v)) errs.add('$name must be one of ${(schema['enum'] as List).join(', ')}');
+  if (v is num) {
+    if (schema['minimum'] is num && v < (schema['minimum'] as num)) errs.add('$name must be ≥ ${schema['minimum']}');
+    if (schema['maximum'] is num && v > (schema['maximum'] as num)) errs.add('$name must be ≤ ${schema['maximum']}');
+  }
+  if (v is String) {
+    if (schema['minLength'] is int && v.length < (schema['minLength'] as int)) errs.add('$name is too short');
+    if (schema['maxLength'] is int && v.length > (schema['maxLength'] as int)) errs.add('$name is too long');
+  }
+  if (v is Map) {
+    final props = schema['properties'] is Map ? Map<String, dynamic>.from(schema['properties']) : <String, dynamic>{};
+    for (final r in (schema['required'] as List? ?? [])) {
+      if (!v.containsKey(r) || v[r] == null || v[r] == '') errs.add('missing "${at.isEmpty ? r : '$at.$r'}"');
+    }
+    v.forEach((k, val) {
+      final path = at.isEmpty ? '$k' : '$at.$k';
+      if (props.containsKey(k)) {
+        if (val != null) errs.addAll(schemaErrors(props[k], val, path));
+      } else if (schema['additionalProperties'] == false) {
+        errs.add('unexpected "$path"');
+      }
+    });
+  }
+  if (v is List && schema['items'] is Map) {
+    for (var i = 0; i < v.length && errs.length < 20; i++) {
+      errs.addAll(schemaErrors(schema['items'], v[i], '$at[$i]'));
+    }
+  }
+  return errs;
 }

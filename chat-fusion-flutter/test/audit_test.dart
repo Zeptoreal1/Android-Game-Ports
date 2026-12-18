@@ -1,0 +1,193 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:chat_fusion/engine/diff.dart';
+import 'package:chat_fusion/engine/engine.dart';
+import 'package:chat_fusion/engine/models.dart';
+import 'package:chat_fusion/ui/markdown.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// Regression tests for the 4.4.0 source audit fixes.
+void main() {
+  group('fences', () {
+    test('a fusion-ui block that lost its fence becomes a view, not raw JSON', () {
+      const raw = 'Here you go.\nfusion-ui {"blocks":[{"type":"callout","tone":"info","text":"Hi {there}"}]}\nDone.';
+      final f = splitFences(raw);
+      expect(f.map((x) => x.lang), [null, 'fusion-ui', null]);
+      expect(jsonDecode(f[1].body)['blocks'][0]['type'], 'callout');
+      expect(f[1].closed, isTrue);
+      expect(f.any((x) => x.lang == null && x.body.contains('"blocks"')), isFalse);
+    });
+
+    test('the label on its own line, JSON below, also works', () {
+      final f = splitFences('fusion-ui\n{"title":"T","blocks":[]}');
+      expect(f.single.lang, 'fusion-ui');
+    });
+
+    test('an unfinished object while streaming is an open view', () {
+      final f = splitFences('Look:\nfusion-ui {"blocks":[{"type":"text"');
+      expect(f.last.lang, 'fusion-ui');
+      expect(f.last.closed, isFalse);
+    });
+
+    test('ordinary text mentioning fusion-ui is left alone', () {
+      final f = splitFences('Use a fusion-ui block to show stats.');
+      expect(f.single.lang, isNull);
+    });
+
+    test('real fences keep longer inner fences', () {
+      final f = splitFences('````writing\n```js\nx\n```\n````');
+      expect(f.single.lang, 'writing');
+      expect(f.single.body, '```js\nx\n```');
+    });
+  });
+
+  group('tool schemas', () {
+    test('update_plan keeps nested object fields out of the top level (the "missing text/status" bug)', () {
+      final s = schemaFromLine('update_plan {steps:[{text, status: pending|in_progress|completed}]} — show the plan');
+      expect(s['required'], ['steps']);
+      expect((s['properties'] as Map).keys, isNot(contains('text')));
+      expect((s['properties'] as Map).keys, isNot(contains('status')));
+      expect(schemaErrors(s, {'steps': [{'text': 'a', 'status': 'pending'}]}), isEmpty);
+    });
+
+    test('live_arrow takes arrays for its points', () {
+      final s = schemaFromLine('live_arrow {from: [x, y], to: [x, y], label?} — point');
+      expect(s['properties']['from']['type'], 'array');
+      expect(s['properties']['to']['type'], 'array');
+      expect(s['required'], ['from', 'to']);
+    });
+
+    test('schemaErrors names missing fields, wrong types and enums', () {
+      final schema = {
+        'type': 'object',
+        'required': ['n', 'mode'],
+        'properties': {'n': {'type': 'number'}, 'mode': {'type': 'string', 'enum': ['a', 'b']}},
+      };
+      expect(schemaErrors(schema, {'n': 1, 'mode': 'a'}), isEmpty);
+      final e = schemaErrors(schema, {'n': 'x', 'mode': 'c'});
+      expect(e.length, 2);
+      expect(schemaErrors(schema, {'mode': 'a'}).single, contains('n'));
+    });
+  });
+
+  group('files', () {
+    late Directory tmp;
+    setUp(() => tmp = Directory.systemTemp.createTempSync('cf'));
+    tearDown(() => tmp.deleteSync(recursive: true));
+
+    test('readLines reads a range and says where to continue', () async {
+      final f = File('${tmp.path}/a.txt')..writeAsStringSync(List.generate(1000, (i) => 'line ${i + 1}').join('\n'));
+      final r = await readLines(f, from: 10, to: 12);
+      expect(r['text'], 'line 10\nline 11\nline 12');
+      final cut = await readLines(f, maxChars: 50);
+      expect(cut['truncated'], isTrue);
+      expect(cut['next_from'], greaterThan(1));
+      final next = await readLines(f, from: cut['next_from'] as int, to: cut['next_from'] as int);
+      expect(next['text'], 'line ${cut['next_from']}');
+    });
+
+    test('a corrupt state file is kept and the backup restored', () async {
+      Store.root = tmp;
+      File('${tmp.path}/state.bak.json').writeAsStringSync('{"chats":[{"id":"x"}]}');
+      File('${tmp.path}/state.json').writeAsStringSync('{"chats":[{"id":');
+      final j = await Store.load();
+      expect(j['chats'], isA<List>());
+      expect(Store.notice, contains('backup'));
+      expect(tmp.listSync().any((e) => e.path.contains('state.unreadable-')), isTrue);
+    });
+
+    test('saves are queued and atomic: the last snapshot wins and parses', () async {
+      Store.root = tmp;
+      final all = [for (var i = 0; i < 20; i++) Store.save({'n': i})];
+      await Future.wait(all);
+      final j = jsonDecode(File('${tmp.path}/state.json').readAsStringSync());
+      expect(j['n'], 19);
+      expect(tmp.listSync().where((e) => e.path.endsWith('.tmp')), isEmpty);
+    });
+  });
+
+  group('models', () {
+    test('titles are cut on whole characters (emoji stay intact)', () {
+      final t = Engine.titleFrom('👩‍👩‍👧‍👦' * 60);
+      expect(t.runes.isNotEmpty, isTrue);
+      // Each family emoji is 7 code points; a cut inside one would leave a stray joiner.
+      expect(t.endsWith('\u200d'), isFalse);
+    });
+
+    test('an unreadable chat item is kept verbatim and saved back', () {
+      final c = Chat.fromJson({
+        'id': 'c1', 'projectId': 'scratch',
+        'items': [{'kind': 'user', 'text': 'hi'}, 42, {'kind': 'user', 'text': 'there'}],
+      });
+      expect(c.items.length, 2);
+      final back = c.toJson();
+      expect((back['items'] as List).length + (back['badItems'] as List).length, 3);
+    });
+
+    test('an unfinished tool is marked interrupted when loaded', () {
+      final c = Chat.fromJson({
+        'id': 'c1', 'projectId': 'scratch',
+        'items': [{'kind': 'tool', 'tool': 'exec', 'text': ''}],
+      });
+      expect(c.items.single.ok, isFalse);
+    });
+
+    test('writing documents round-trip with versions', () {
+      final d = WritingDoc('w0', 'Plan')..versions.add(WritingVersion.fromJson({'text': 'v1', 'by': 'agent'}));
+      final back = WritingDoc.fromJson(jsonDecode(jsonEncode(d.toJson())));
+      expect(back.id, 'w0');
+      expect(back.versions.single.text, 'v1');
+    });
+
+    test('settings keep the look and mods', () {
+      final s = Settings()..look = {'fontScale': 1.2}..mods = [{'id': 'm', 'place': 'panel', 'html': '<b>x</b>'}];
+      final t = Settings()..load(jsonDecode(jsonEncode(s.toJson())));
+      expect(t.look['fontScale'], 1.2);
+      expect(t.mods.single['id'], 'm');
+    });
+  });
+
+  group('diff', () {
+    test('random edits always reconstruct both sides', () {
+      final r = Random(7);
+      for (var round = 0; round < 60; round++) {
+        final a = [for (var i = 0; i < r.nextInt(60); i++) 'l${r.nextInt(12)}'];
+        final b = [...a];
+        for (var k = 0; k < r.nextInt(8); k++) {
+          final op = r.nextInt(3);
+          if (op == 0 && b.isNotEmpty) b.removeAt(r.nextInt(b.length));
+          if (op == 1) b.insert(b.isEmpty ? 0 : r.nextInt(b.length), 'n${r.nextInt(5)}');
+          if (op == 2 && b.isNotEmpty) b[r.nextInt(b.length)] = 'c${r.nextInt(5)}';
+        }
+        if (a.join('\n') == b.join('\n')) continue; // no change: no diff lines
+        final d = diffText('x', a.join('\n'), b.join('\n'), context: 100000, maxLines: 100000);
+        final old = [for (final l in d.lines) if (l.op == ' ' || l.op == '-') l.text];
+        final neu = [for (final l in d.lines) if (l.op == ' ' || l.op == '+') l.text];
+        expect(old, a, reason: 'round $round');
+        expect(neu, b, reason: 'round $round');
+      }
+    });
+
+    test('a newline change at the end of the file is shown', () {
+      final d = diffText('x', 'a\nb', 'a\nb\n');
+      expect(d.lines.any((l) => l.op == '@'), isTrue);
+    });
+  });
+
+  group('app control', () {
+    test('parseHex reads 3, 6 and 8 digit colours', () {
+      expect(parseHex('#fff'), 0xFFFFFFFF);
+      expect(parseHex('#102030'), 0xFF102030);
+      expect(parseHex('80102030'), 0x80102030);
+      expect(parseHex('nope'), isNull);
+    });
+
+    test('every highlight target names a real tab', () {
+      for (final v in appTargets.values) {
+        expect(appTabs.values, contains(v));
+      }
+    });
+  });
+}

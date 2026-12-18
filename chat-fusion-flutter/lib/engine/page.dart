@@ -23,12 +23,13 @@ class ChatGptPage {
     final p = ChatGptPage._(c)..url = start;
     await c.setJavaScriptMode(JavaScriptMode.unrestricted);
     await c.setNavigationDelegate(NavigationDelegate(
-      onPageStarted: (u) => c.runJavaScript(_shim!).catchError((_) {}),
+      onPageStarted: (u) => p._disposed ? null : c.runJavaScript(_shim!).catchError((_) {}),
       onPageFinished: (u) async {
         try {
           await c.runJavaScript(_shim!);
           await c.runJavaScript(_driver!);
         } catch (_) {}
+        if (p._disposed) return;
         if (u.startsWith('https://chatgpt.com/')) p.url = u;
         p._loaded.add(u);
       },
@@ -41,13 +42,31 @@ class ChatGptPage {
     return p;
   }
 
+  bool _disposed = false;
+  bool get disposed => _disposed;
+
+  /// Ends this page: its stream is closed, callbacks stop and the WebView drops chatgpt.com
+  /// (an empty document), so its scripts, sockets and memory are released even if the
+  /// platform view is kept for a moment by the widget tree.
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    await _loaded.close();
+    try {
+      await controller.setNavigationDelegate(NavigationDelegate());
+      await controller.loadHtmlString('<!doctype html><title></title>');
+    } catch (_) {}
+  }
+
   Future<void> load(String u) async {
+    if (_disposed) return;
     url = u;
     await controller.loadRequest(Uri.parse(u));
   }
 
   /// Runs `__fusion.<expr>` and returns its JSON result as a map.
   Future<Map<String, dynamic>> call(String expr) async {
+    if (_disposed) return {'ok': false, 'error': 'page closed'};
     final js = "(function(){try{if(!window.__fusion)return JSON.stringify({ok:false,loading:true,error:'page loading'});"
         'return JSON.stringify($expr);}catch(e){return JSON.stringify({ok:false,error:String(e)});}})()';
     try {

@@ -510,7 +510,9 @@ void showChatMenu(BuildContext context, Chat c, {void Function()? onRename}) {
             row(Icons.add_comment_outlined, 'New chat', () => engine.newChat(projectId: c.projectId)),
             row(Icons.open_in_browser_rounded, 'Open in ChatGPT', () => engine.showPage(c)),
             if (c.parent != null) row(Icons.arrow_upward_rounded, 'Back to lead chat', () => engine.open(engine.byId(c.parent)!)),
-            row(c.pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined, c.pinned ? 'Unpin' : 'Pin', () => engine.pin(c)),
+            // Helpers always sit under their lead, so pinning is offered on the lead only.
+            if (c.parent == null) row(c.pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined, c.pinned ? 'Unpin' : 'Pin', () => engine.pin(c))
+            else if (engine.byId(c.parent) case final lead?) row(lead.pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined, lead.pinned ? 'Unpin lead chat' : 'Pin lead chat', () => engine.pin(lead)),
             row(Icons.drive_file_rename_outline_rounded, 'Rename', () => onRename?.call()),
             if (engine.projects.length > 1) row(Icons.drive_file_move_outline, 'Move to project', () => _moveSheet(context, c)),
             if (p.repo != null) ...[
@@ -518,15 +520,16 @@ void showChatMenu(BuildContext context, Chat c, {void Function()? onRename}) {
                 try {
                   final ch = await engine.githubChanges(p);
                   if (!context.mounted) return;
-                  Navigator.of(context).push(MaterialPageRoute(builder: (_) => DiffPage(
-                      diffs: [for (final x in ch) diffText(x.path, x.before, x.after, maxLines: 400)], title: 'Changes in ${p.name}')));
+                  final diffs = [for (final x in ch) await diffTextAsync(x.path, x.before, x.after, maxLines: 400)];
+                  if (!context.mounted) return;
+                  Navigator.of(context).push(MaterialPageRoute(builder: (_) => DiffPage(diffs: diffs, title: 'Changes in ${p.name}', root: p.folder)));
                 } catch (e) {
                   engine.toast('$e');
                 }
               }),
               row(Icons.merge_type_rounded, 'Open a pull request', () => showPullRequestSheet(context, p), sub: p.repo),
             ],
-            row(Icons.delete_outline_rounded, 'Delete chat', () => engine.deleteChat(c), danger: true),
+            row(Icons.delete_outline_rounded, 'Delete chat', () => confirmDeleteChat(context, c), danger: true),
             const SizedBox(height: 8),
           ]),
         ),
@@ -535,20 +538,63 @@ void showChatMenu(BuildContext context, Chat c, {void Function()? onRename}) {
   );
 }
 
+/// Asks before deleting a chat (and says how many helpers go with it), then offers Undo.
+Future<void> confirmDeleteChat(BuildContext context, Chat c) async {
+  final helpers = engine.workersOf(c).length;
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      icon: const Icon(Icons.delete_outline_rounded),
+      title: const Text('Delete this chat?'),
+      content: Text('"${c.title}"${helpers > 0 ? ' and its $helpers helper chat${helpers == 1 ? '' : 's'}' : ''} will be removed from Chat Fusion. '
+          'The conversation on chatgpt.com and the project files are not touched.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete')),
+      ],
+    ),
+  );
+  if (ok != true) return;
+  final gone = engine.deleteChat(c);
+  messenger?.showSnackBar(SnackBar(
+    content: Text('Deleted "${c.title}"'),
+    duration: const Duration(seconds: 8),
+    action: SnackBarAction(label: 'Undo', onPressed: () => engine.restoreChats(gone)),
+  ));
+}
+
 void _moveSheet(BuildContext context, Chat c) {
+  final q = ValueNotifier('');
   showModalBottomSheet(
     context: context,
-    builder: (ctx) => SafeArea(
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        for (final p in engine.projects)
-          ListTile(
-            leading: Icon(p.repo != null ? Icons.cloud_outlined : Icons.folder_outlined),
-            title: Text(p.name),
-            subtitle: p.repo != null ? Text(p.repo!) : null,
-            selected: p.id == c.projectId,
-            onTap: () { c.projectId = p.id; engine.touch(c); Navigator.pop(ctx); },
-          ),
-      ]),
+    isScrollControlled: true,
+    builder: (ctx) => DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: .6,
+      maxChildSize: .92,
+      builder: (ctx, sc) => ValueListenableBuilder(
+        valueListenable: q,
+        builder: (ctx, query, _) {
+          final list = engine.projects.where((p) => query.isEmpty || p.name.toLowerCase().contains(query.toLowerCase()) || (p.repo ?? '').toLowerCase().contains(query.toLowerCase())).toList();
+          return ListView(controller: sc, children: [
+            if (engine.projects.length > 6)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: SearchBar(hintText: 'Find a project', leading: const Icon(Icons.search_rounded), elevation: const WidgetStatePropertyAll(0), onChanged: (v) => q.value = v),
+              ),
+            for (final p in list)
+              ListTile(
+                leading: Icon(p.repo != null ? Icons.cloud_outlined : Icons.folder_outlined),
+                title: Text(p.name),
+                subtitle: p.repo != null ? Text(p.repo!) : null,
+                selected: p.id == c.projectId,
+                onTap: () { c.projectId = p.id; engine.touch(c); Navigator.pop(ctx); },
+              ),
+            if (list.isEmpty) const Padding(padding: EdgeInsets.all(24), child: Text('No project matches.', textAlign: TextAlign.center)),
+          ]);
+        },
+      ),
     ),
   );
 }

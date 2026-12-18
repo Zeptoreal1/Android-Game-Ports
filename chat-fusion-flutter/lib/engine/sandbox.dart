@@ -15,7 +15,7 @@ class Sandbox {
   Completer<void>? _ready;
   var _n = 0;
   final _runs = <String, _SRun>{};
-  final _syntax = <String, Completer<String?>>{};
+  final _syntax = <String, Completer<SyntaxResult>>{};
 
   static const _html = r'''<!doctype html><html><head>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'">
@@ -43,24 +43,42 @@ window.__end = (id) => runs.delete(id);
 post({ type: 'ready' });
 </script></body></html>''';
 
-  Future<void> _ensure() async {
-    if (_ready != null) return _ready!.future;
+  /// One bounded start: every failure (a setup call that throws, or no "ready" within 10 s)
+  /// completes the shared future with the error and clears it, so later calls start afresh
+  /// instead of waiting forever on a sandbox that never came up.
+  Future<void> _ensure() {
+    final have = _ready;
+    if (have != null) return have.future;
     final ready = _ready = Completer<void>();
-    final c = WebViewController();
-    _c = c;
-    await c.setJavaScriptMode(JavaScriptMode.unrestricted);
-    await c.setNavigationDelegate(NavigationDelegate(onNavigationRequest: (r) => r.url.startsWith('about:') || r.url.startsWith('data:') ? NavigationDecision.navigate : NavigationDecision.prevent));
-    await c.addJavaScriptChannel('SandboxHost', onMessageReceived: (m) => _onMessage(m.message));
-    await c.loadHtmlString(_html);
-    return ready.future.timeout(const Duration(seconds: 10), onTimeout: () {
-      _ready = null;
-      throw Exception('The script sandbox did not start');
-    });
+    () async {
+      try {
+        final c = WebViewController();
+        _c = c;
+        await c.setJavaScriptMode(JavaScriptMode.unrestricted);
+        await c.setNavigationDelegate(NavigationDelegate(onNavigationRequest: (r) => r.url.startsWith('about:') || r.url.startsWith('data:') ? NavigationDecision.navigate : NavigationDecision.prevent));
+        await c.addJavaScriptChannel('SandboxHost', onMessageReceived: (m) => _onMessage(m.message));
+        await c.loadHtmlString(_html);
+      } catch (e) {
+        _fail(ready, e);
+      }
+    }();
+    Timer(const Duration(seconds: 10), () => _fail(ready, 'The script sandbox did not start within 10 s'));
+    return ready.future;
+  }
+
+  void _fail(Completer<void> ready, Object e) {
+    if (ready.isCompleted) return;
+    if (identical(_ready, ready)) _reset();
+    ready.completeError(Exception('$e'));
   }
 
   void _reset() {
     _c = null;
     _ready = null;
+    // Pending syntax checks of the dropped WebView can never answer now.
+    for (final k in _syntax.keys.toList()) {
+      _syntax.remove(k)?.complete(const SyntaxResult.timeout());
+    }
   }
 
   void _onMessage(String raw) {
@@ -70,7 +88,7 @@ post({ type: 'ready' });
       case 'ready':
         if (!(_ready?.isCompleted ?? true)) _ready!.complete();
       case 'syntax':
-        _syntax.remove(id)?.complete(m['error'] as String?);
+        _syntax.remove(id)?.complete(m['error'] == null ? const SyntaxResult.ok() : SyntaxResult.error('${m['error']}'));
       case 'log':
         final r = _runs[id];
         if (r != null && r.logs.length < 50) r.logs.add('${m['text']}');
@@ -93,17 +111,26 @@ post({ type: 'ready' });
     }
   }
 
-  /// null when the code compiles, else the error.
-  Future<String?> syntax(String code) async {
+  /// Whether [code] compiles. A check that gets no answer is a distinct timeout result,
+  /// never a pass.
+  Future<SyntaxResult> syntax(String code) async {
     try {
       await _ensure();
     } catch (e) {
-      return 'sandbox unavailable: $e';
+      return SyntaxResult.error('sandbox unavailable: $e');
     }
     final id = 's${++_n}';
-    final c = _syntax[id] = Completer<String?>();
-    await _c!.runJavaScript('__syntax(${jsonEncode(id)},${jsonEncode(code)})');
-    return c.future.timeout(const Duration(seconds: 3), onTimeout: () => null);
+    final c = _syntax[id] = Completer<SyntaxResult>();
+    try {
+      await _c!.runJavaScript('__syntax(${jsonEncode(id)},${jsonEncode(code)})');
+    } catch (e) {
+      _syntax.remove(id);
+      return SyntaxResult.error('sandbox error: $e');
+    }
+    return c.future.timeout(const Duration(seconds: 3), onTimeout: () {
+      _syntax.remove(id);
+      return const SyntaxResult.timeout();
+    });
   }
 
   Future<Map<String, dynamic>> run(String chatId, String code, Map<String, dynamic> args,
@@ -116,12 +143,16 @@ post({ type: 'ready' });
     final id = 'r${++_n}';
     final r = _SRun(chatId, inner, logs);
     _runs[id] = r;
-    final timer = Timer(Duration(milliseconds: timeoutMs.clamp(500, 60000)), () {
+    final timer = Timer(Duration(milliseconds: timeoutMs.clamp(500, 600000)), () {
       // The script may be stuck in a loop: drop this WebView; the next run gets a fresh one.
       r.end({'ok': false, 'error': 'Timed out after $timeoutMs ms'});
       _reset();
     });
-    await _c!.runJavaScript('__run(${jsonEncode(id)},${jsonEncode(code)},${jsonEncode(args)})');
+    try {
+      await _c!.runJavaScript('__run(${jsonEncode(id)},${jsonEncode(code)},${jsonEncode(args)})');
+    } catch (e) {
+      r.end({'ok': false, 'error': 'Sandbox error: $e'});
+    }
     final out = await r.done.future;
     timer.cancel();
     _runs.remove(id);
@@ -144,4 +175,14 @@ class _SRun {
   final done = Completer<Map<String, dynamic>>();
   var calls = 0;
   void end(Map<String, dynamic> v) { if (!done.isCompleted) done.complete(v); }
+}
+
+/// The outcome of a syntax check: ok, an error message, or no answer in time.
+class SyntaxResult {
+  const SyntaxResult.ok() : error = null, timedOut = false;
+  const SyntaxResult.error(String this.error) : timedOut = false;
+  const SyntaxResult.timeout() : error = null, timedOut = true;
+  final String? error;
+  final bool timedOut;
+  bool get ok => error == null && !timedOut;
 }

@@ -1,6 +1,5 @@
 package io.chatfusion.flutter;
 
-import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
@@ -18,7 +17,6 @@ import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.widget.CheckBox;
 import android.widget.EditText;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -31,7 +29,7 @@ import java.util.ArrayList;
  * A floating Chat Fusion bubble that stays over every app while phone control is on.
  * Tap it to talk to the current chat without leaving the app you are in: with "Share
  * screen" ticked, each message carries a fresh screenshot of what is under the bubble.
- * It also draws the tap marker (the "mouse") wherever ChatGPT taps or swipes.
+ * It also owns the cursor (TapCursor) that shows where ChatGPT taps or swipes.
  */
 final class OverlayBubble {
     private final PhoneControlService svc;
@@ -46,9 +44,27 @@ final class OverlayBubble {
     private TextView micBtn;
     private SpeechRecognizer recognizer;
     private boolean listening;
+    /** The on-screen cursor that shows where ChatGPT taps (see TapCursor). */
+    final TapCursor cursor;
+    /**
+     * What the person chose in this session, kept outside the panel so reopening it does not
+     * reset it. Screen sharing starts off until they tick it; it is never assumed.
+     */
+    private boolean shareConsent = false, liveConsent = false;
+    /** Text typed in the panel; kept until the app confirms it took the message. */
+    private String draft = "";
+    private String pendingText;
+    private final Runnable notDelivered = () -> {
+        if (pendingText == null) return;
+        draft = pendingText;
+        pendingText = null;
+        if (input != null && input.getText().length() == 0) input.setText(draft);
+        if (status != null) status.setText("Not delivered. Open Chat Fusion, then tap Send again.");
+    };
 
     OverlayBubble(PhoneControlService svc) {
         this.svc = svc; // the service is not attached yet here; see init()
+        this.cursor = new TapCursor(svc);
     }
 
     private void init() {
@@ -99,6 +115,7 @@ final class OverlayBubble {
     }
 
     void hide() {
+        cursor.hide();
         stopListening();
         if (panel != null) { try { wm.removeView(panel); } catch (Exception ignored) { } panel = null; }
         if (bubble != null) { try { wm.removeView(bubble); } catch (Exception ignored) { } bubble = null; }
@@ -140,8 +157,10 @@ final class OverlayBubble {
         p.addView(sv, new LinearLayout.LayoutParams(-1, (int) (180 * d)));
 
         LinearLayout opts = row();
-        share = check("Share screen", true);
-        live = check("Live voice", false);
+        share = check("Share screen", shareConsent);
+        live = check("Live voice", liveConsent);
+        share.setOnCheckedChangeListener((b, on) -> shareConsent = on);
+        live.setOnCheckedChangeListener((b, on) -> liveConsent = on);
         opts.addView(share); opts.addView(live);
         p.addView(opts);
 
@@ -154,6 +173,12 @@ final class OverlayBubble {
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         input.setImeOptions(EditorInfo.IME_ACTION_SEND);
         input.setOnEditorActionListener((v, id, ev) -> { send(); return true; });
+        input.setText(draft);
+        input.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence c, int a, int b, int e) { }
+            @Override public void onTextChanged(CharSequence c, int a, int b, int e) { }
+            @Override public void afterTextChanged(android.text.Editable e) { draft = e.toString(); }
+        });
         in.addView(input, new LinearLayout.LayoutParams(0, -2, 1));
         micBtn = button("🎤", "#eceeeb", v -> { if (listening) stopListening(); else listen(); });
         in.addView(micBtn);
@@ -178,6 +203,14 @@ final class OverlayBubble {
 
     void setReply(String text, String state) {
         svc.runOnMain(() -> {
+            if ("received".equals(state)) {
+                // The app has the message: now the draft can go.
+                svc.cancelOnMain(notDelivered);
+                pendingText = null;
+                draft = "";
+                if (status != null) status.setText("Sent — ChatGPT is working…");
+                return;
+            }
             if (text != null) lastReply = text;
             if (reply != null && text != null) reply.setText(text);
             if (status != null) status.setText(state == null ? "" : state);
@@ -196,8 +229,10 @@ final class OverlayBubble {
         if (input == null) return;
         String t = input.getText().toString().trim();
         if (t.isEmpty()) return;
+        if (pendingText != null) return; // one message at a time until the app confirms it
+        pendingText = t;
         input.setText("");
-        final boolean withShot = share == null || share.isChecked();
+        final boolean withShot = share != null && share.isChecked();
         status.setText(withShot ? "Taking a screenshot…" : "Sending…");
         setVisible(false);
         Runnable go = () -> {
@@ -213,9 +248,16 @@ final class OverlayBubble {
             if (shotJson != null) o.put("shot", new JSONObject(shotJson));
             if (MainActivity.current != null) {
                 MainActivity.current.emit("overlaySend", o.toString());
-                if (status != null) status.setText("Sent — ChatGPT is working…");
-            } else if (status != null) status.setText("Open Chat Fusion once, then try again.");
-        } catch (Exception e) { if (status != null) status.setText(String.valueOf(e.getMessage())); }
+                if (status != null) status.setText("Sending…");
+                // No confirmation within 8 s: the text comes back to the box.
+                svc.runOnMainDelayed(notDelivered, 8000);
+            } else {
+                svc.runOnMain(notDelivered);
+            }
+        } catch (Exception e) {
+            svc.runOnMain(notDelivered);
+            if (status != null) status.setText(String.valueOf(e.getMessage()));
+        }
     }
 
     // ---- voice ---------------------------------------------------------------------
@@ -261,39 +303,6 @@ final class OverlayBubble {
         listening = false;
         if (micBtn != null) micBtn.setText("🎤");
         if (recognizer != null) { try { recognizer.destroy(); } catch (Exception ignored) { } recognizer = null; }
-    }
-
-    // ---- tap marker ("mouse") ------------------------------------------------------
-
-    /** Shows a ring where a gesture lands; for swipes it travels from start to end. */
-    void marker(float x1, float y1, float x2, float y2, long ms) {
-        svc.runOnMain(() -> {
-            init();
-            int size = (int) (34 * d);
-            View ring = new View(svc);
-            GradientDrawable g = new GradientDrawable();
-            g.setShape(GradientDrawable.OVAL);
-            g.setColor(Color.parseColor("#55b0cbed"));
-            g.setStroke((int) (3 * d), Color.parseColor("#b0cbed"));
-            ring.setBackground(g);
-            FrameLayout holder = new FrameLayout(svc);
-            holder.addView(ring, new FrameLayout.LayoutParams(size, size));
-            WindowManager.LayoutParams lp = overlayParams(size, size, false);
-            lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-            lp.gravity = Gravity.TOP | Gravity.START;
-            lp.x = (int) x1 - size / 2; lp.y = (int) y1 - size / 2;
-            try { wm.addView(holder, lp); } catch (Exception e) { return; }
-            long dur = Math.max(450, ms);
-            ValueAnimator a = ValueAnimator.ofFloat(0f, 1f).setDuration(dur);
-            a.addUpdateListener(an -> {
-                float f = (float) an.getAnimatedValue();
-                lp.x = (int) (x1 + (x2 - x1) * f) - size / 2; lp.y = (int) (y1 + (y2 - y1) * f) - size / 2;
-                ring.setScaleX(1f - 0.3f * f); ring.setScaleY(1f - 0.3f * f);
-                try { wm.updateViewLayout(holder, lp); } catch (Exception ignored) { }
-            });
-            a.start();
-            svc.runOnMainDelayed(() -> { try { wm.removeView(holder); } catch (Exception ignored) { } }, dur + 350);
-        });
     }
 
     // ---- helpers -------------------------------------------------------------------

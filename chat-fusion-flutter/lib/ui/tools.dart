@@ -10,6 +10,7 @@ import '../main.dart';
 import 'expressive.dart';
 import 'github_ui.dart';
 import 'markdown.dart';
+import 'look.dart';
 
 /// Connect ChatGPT (MCP connector through a tunnel, as in Chat On Steroids) and the custom tool manager.
 class ToolsScreen extends StatefulWidget {
@@ -60,9 +61,9 @@ class _ToolsScreenState extends State<ToolsScreen> {
         final running = engine.mcp['running'] == true;
         final tools = engine.customTools;
         return Scaffold(
-          backgroundColor: cs.surface,
+          backgroundColor: surfaceOf(context),
           body: CustomScrollView(slivers: [
-            SliverAppBar.large(title: const Text('Tools'), backgroundColor: cs.surface),
+            SliverAppBar.large(title: const Text('Tools'), backgroundColor: surfaceOf(context)),
             SliverList.list(children: [
               const GitHubGroup(),
               Group(title: 'Connect ChatGPT', icon: Icons.hub_outlined, children: [
@@ -229,7 +230,13 @@ class _Steps extends StatelessWidget {
   }
 }
 
-String toolStatusLabel(Map x) => x['status'] == 'registered' ? (x['enabled'] == true ? 'Live' : 'Disabled') : '${x['status']}'[0].toUpperCase() + '${x['status']}'.substring(1);
+String toolStatusLabel(Map x) {
+  final st = '${x['status'] ?? 'draft'}';
+  if (st == 'registered') return x['enabled'] == true ? 'Live' : 'Disabled';
+  if (st == 'test_failed') return 'Test failed';
+  if (st.isEmpty) return 'Draft';
+  return st[0].toUpperCase() + st.substring(1).replaceAll('_', ' ');
+}
 
 class _ToolTile extends StatelessWidget {
   const _ToolTile({required this.x});
@@ -323,11 +330,25 @@ class _ToolSheetState extends State<ToolSheet> {
             const SizedBox(height: 12),
             Wrap(spacing: 8, runSpacing: 8, children: [
               btn('tool_validate', 'Validate', Icons.rule_rounded),
-              Builder(builder: (_) {
-                Map<String, dynamic> a;
-                try { a = Map<String, dynamic>.from(jsonDecode(args.text.trim().isEmpty ? '{}' : args.text)); } catch (_) { a = {}; }
-                return btn('tool_test', 'Test', Icons.science_outlined, extra: {'args': a});
-              }),
+              FilledButton.tonalIcon(
+                onPressed: busy != null
+                    ? null
+                    : () {
+                        final raw = args.text.trim().isEmpty ? '{}' : args.text;
+                        Object? a;
+                        try { a = jsonDecode(raw); } catch (e) {
+                          setState(() => last = {'ok': false, 'error': 'Test arguments are not valid JSON: ${'$e'.replaceFirst('FormatException: ', '')}'});
+                          return;
+                        }
+                        if (a is! Map) {
+                          setState(() => last = {'ok': false, 'error': 'Test arguments must be a JSON object, like {"text": "hi"}.'});
+                          return;
+                        }
+                        run('tool_test', {'args': Map<String, dynamic>.from(a)});
+                      },
+                icon: busy == 'tool_test' ? const SizedBox(width: 18, height: 18, child: LoadingIndicator()) : const Icon(Icons.science_outlined),
+                label: const Text('Test'),
+              ),
               if (!registered) btn('tool_register', 'Register', Icons.verified_rounded, primary: true),
               if (registered && x['enabled'] == true) btn('tool_disable', 'Disable', Icons.pause_circle_outline_rounded),
               if (registered && x['enabled'] != true) btn('tool_enable', 'Enable', Icons.play_circle_outline_rounded, primary: true),
@@ -341,7 +362,7 @@ class _ToolSheetState extends State<ToolSheet> {
                           context: context,
                           builder: (c) => AlertDialog(
                             title: Text('Delete ${x['name']}?'),
-                            content: const Text('Its versions and logs go too.'),
+                            content: const Text('The tool, its saved versions and its logs are removed. This cannot be undone.'),
                             actions: [TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
                               FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Delete'))],
                           ),

@@ -12,9 +12,21 @@ import 'phone.dart';
 import 'space.dart';
 import 'settings.dart';
 import 'tools.dart';
+import 'look.dart';
 
 /// Which tab the floating pill shows; other screens switch tabs through this.
 final tab = ValueNotifier<int>(0);
+
+/// Whether the keyboard is open, published by the shell (which sees the real inset: its
+/// Scaffold strips the inset from everything below it). Widgets that read it rebuild when it
+/// changes, so the composer can never be left floating or hidden behind the pill.
+class KeyboardState extends InheritedWidget {
+  const KeyboardState({super.key, required this.open, required super.child});
+  final bool open;
+  static bool of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<KeyboardState>()?.open ?? MediaQuery.viewInsetsOf(context).bottom > 0;
+  @override
+  bool updateShouldNotify(KeyboardState old) => old.open != open;
+}
 
 /// The app: the four sections behind a floating pill bar, and the ChatGPT pages underneath
 /// (each chat's WebView stays alive under the UI; "Open in ChatGPT" slides the UI away).
@@ -40,24 +52,55 @@ class _AppShellState extends State<AppShell> {
   @override
   void initState() {
     super.initState();
+    engine.navRequest.addListener(_onNav);
     _toasts = engine.toasts.listen((s) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
     });
+    // What loading had to recover from (an unreadable file, a restored backup, chats this
+    // version could not open) is told once, and stays until dismissed.
+    final notice = engine.startupNotice;
+    if (notice != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showMaterialBanner(MaterialBanner(
+          content: Text(notice),
+          leading: const Icon(Icons.restore_rounded),
+          actions: [TextButton(onPressed: () => ScaffoldMessenger.of(context).hideCurrentMaterialBanner(), child: const Text('OK'))],
+        ));
+        engine.startupNotice = null;
+      });
+    }
+  }
+
+  void _onNav() {
+    final r = engine.navRequest.value;
+    if (r == null) return;
+    if (engine.shownPage != null) engine.hidePage();
+    tab.value = r.$1;
   }
 
   @override
   void dispose() {
+    engine.navRequest.removeListener(_onNav);
     _toasts?.cancel();
     _signInWatch?.cancel();
     super.dispose();
   }
 
+  /// Watches the sign-in page while it is shown. The timer field is cleared whenever it
+  /// stops (signed in, or the page closed), so the next time the page opens it starts again.
   void _watchSignIn() {
     _signInWatch?.cancel();
     _signInWatch = Timer.periodic(const Duration(seconds: 2), (t) async {
+      if (engine.shownPage != 'signin') {
+        t.cancel();
+        if (identical(_signInWatch, t)) _signInWatch = null;
+        return;
+      }
       final st = await engine.signInPage?.status() ?? {};
       if (st['signedIn'] == true && st['composer'] == true) {
         t.cancel();
+        if (identical(_signInWatch, t)) _signInWatch = null;
         engine.update((s) => s.signedIn = true);
         engine.hidePage();
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Signed in to ChatGPT')));
@@ -67,7 +110,6 @@ class _AppShellState extends State<AppShell> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
     return ListenableBuilder(
       listenable: Listenable.merge([engine, tab]),
       builder: (context, _) {
@@ -96,12 +138,15 @@ class _AppShellState extends State<AppShell> {
               curve: shown ? Curves.easeInCubic : const SpringCurve(),
               child: IgnorePointer(
                 ignoring: shown,
-                child: Scaffold(
-                  backgroundColor: cs.surface,
+                child: AppBackdrop(child: Scaffold(
+                  backgroundColor: Colors.transparent,
                   extendBody: true,
-                  body: IndexedStack(index: tab.value, children: const [
-                    ChatScreen(), ChatsScreen(), SpaceScreen(), PhoneScreen(), ToolsScreen(), SettingsScreen(),
-                  ]),
+                  body: KeyboardState(
+                    open: keyboard,
+                    child: IndexedStack(index: tab.value, children: const [
+                      ChatScreen(), ChatsScreen(), SpaceScreen(), PhoneScreen(), ToolsScreen(), SettingsScreen(),
+                    ]),
+                  ),
                   bottomNavigationBar: AnimatedSlide(
                     offset: keyboard ? const Offset(0, 1.6) : Offset.zero,
                     duration: const Duration(milliseconds: 280),
@@ -111,9 +156,10 @@ class _AppShellState extends State<AppShell> {
                       tab.value = i;
                     }),
                   ),
-                ),
+                )),
               ),
             ),
+            if (!shown) HighlightLayer(onTab: (i) => tab.value = i),
           ]),
         );
       },
@@ -149,9 +195,12 @@ class _PillBar extends StatelessWidget {
               padding: const EdgeInsets.all(6),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 for (var i = 0; i < dests.length; i++)
-                  _PillItem(
-                    icon: dests[i].$1, selectedIcon: dests[i].$2, label: dests[i].$3, selected: i == index, onTap: () => onTap(i),
-                    badge: i == 0 && waiting > 0 ? '$waiting' : i == 1 && running > 0 ? '$running' : null,
+                  HighlightTarget(
+                    id: 'tab.${dests[i].$3.toLowerCase()}',
+                    child: _PillItem(
+                      icon: dests[i].$1, selectedIcon: dests[i].$2, label: dests[i].$3, selected: i == index, onTap: () => onTap(i),
+                      badge: i == 0 && waiting > 0 ? '$waiting' : i == 1 && running > 0 ? '$running' : null,
+                    ),
                   ),
               ]),
             ),

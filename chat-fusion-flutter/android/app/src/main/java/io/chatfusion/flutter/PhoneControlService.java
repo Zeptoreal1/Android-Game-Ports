@@ -10,6 +10,7 @@ import android.graphics.Color;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.animation.ValueAnimator;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
@@ -63,7 +64,21 @@ public class PhoneControlService extends AccessibilityService {
     @Override public boolean onUnbind(Intent i) { io.chatfusion.flutter.live.LiveSession.end("accessibility off"); bubble.hide(); hideBar(); instance = null; return super.onUnbind(i); }
 
     void runOnMain(Runnable r) { main.post(r); }
+
+    /**
+     * Views (the pill, the bubble, the cursor) may only be touched on the main thread. Calls
+     * from the bridge's worker pool hop over here first; this returns true when it re-posted.
+     */
+    private boolean offMain(Runnable r) {
+        if (Looper.myLooper() == Looper.getMainLooper()) return false;
+        main.post(r);
+        return true;
+    }
+    static void assertMain(String what) {
+        if (Looper.myLooper() != Looper.getMainLooper()) android.util.Log.w("ChatFusion", what + " called off the main thread");
+    }
     void runOnMainDelayed(Runnable r, long ms) { main.postDelayed(r, ms); }
+    void cancelOnMain(Runnable r) { main.removeCallbacks(r); }
     @Override public void onInterrupt() { }
 
     @Override
@@ -146,69 +161,107 @@ public class PhoneControlService extends AccessibilityService {
      */
     void screenshot(Callback cb, boolean legacy, int attempt) {
         if (Build.VERSION.SDK_INT < 30) { cb.done("{\"ok\":false,\"error\":\"Screenshots need Android 11 or newer\"}"); return; }
+        // Hiding the pill touches views: that was the "Screenshot failed" from a worker thread.
+        if (offMain(() -> screenshot(cb, legacy, attempt))) return;
         final long t0 = android.os.SystemClock.elapsedRealtime();
         final boolean hadBar = bar != null && bar.getVisibility() == View.VISIBLE;
         if (hadBar) bar.setVisibility(View.INVISIBLE);
         final boolean hadBubble = bubble.isShown();
         if (hadBubble) bubble.setVisible(false);
         int hideDelay = (hadBar || hadBubble) ? (legacy ? 150 : 40) : 0;
-        main.postDelayed(() -> takeScreenshot(Display.DEFAULT_DISPLAY, legacy ? Executors.newSingleThreadExecutor() : shotPool, new TakeScreenshotCallback() {
+        // The benchmark's legacy path owns its own executor and shuts it down when done.
+        final java.util.concurrent.ExecutorService exec = legacy ? Executors.newSingleThreadExecutor() : shotPool;
+        final Runnable restore = () -> { if (hadBar && bar != null) bar.setVisibility(View.VISIBLE); if (hadBubble) bubble.setVisible(true); };
+        main.postDelayed(() -> takeScreenshot(Display.DEFAULT_DISPLAY, exec, new TakeScreenshotCallback() {
             @Override public void onSuccess(ScreenshotResult r) {
                 long t1 = android.os.SystemClock.elapsedRealtime();
-                main.post(() -> { if (hadBar && bar != null) bar.setVisibility(View.VISIBLE); if (hadBubble) bubble.setVisible(true); });
+                main.post(restore);
+                Bitmap hw = null, sw = null, scaled = null, thumb = null;
                 try {
-                    Bitmap hw = Bitmap.wrapHardwareBuffer(r.getHardwareBuffer(), r.getColorSpace());
-                    Bitmap sw = hw.copy(Bitmap.Config.ARGB_8888, false);
-                    hw.recycle();
-                    r.getHardwareBuffer().close();
+                    hw = Bitmap.wrapHardwareBuffer(r.getHardwareBuffer(), r.getColorSpace());
+                    if (hw == null) throw new java.io.IOException("Android returned an empty screenshot");
+                    sw = hw.copy(Bitmap.Config.ARGB_8888, false);
                     int w = VIEW_WIDTH, h = Math.round(sw.getHeight() * (VIEW_WIDTH / (float) sw.getWidth()));
-                    Bitmap scaled = Bitmap.createScaledBitmap(sw, w, h, true);
-                    sw.recycle();
+                    // createScaledBitmap returns the same object when the size already matches
+                    // (a 720 px wide screen): only recycle what this code owns, once, at the end.
+                    scaled = Bitmap.createScaledBitmap(sw, w, h, true);
                     String id = "shot-" + System.currentTimeMillis();
                     File dir = new File(getCacheDir(), "shots");
                     //noinspection ResultOfMethodCallIgnored
                     dir.mkdirs();
-                    File[] old = dir.listFiles();
-                    if (old != null && old.length > 30) for (File f : old) //noinspection ResultOfMethodCallIgnored
-                        f.delete();
-                    try (FileOutputStream o = new FileOutputStream(new File(dir, id + ".jpg"))) { scaled.compress(Bitmap.CompressFormat.JPEG, legacy ? 82 : 78, o); }
-                    Bitmap thumb = Bitmap.createScaledBitmap(scaled, 180, Math.round(h * 180f / w), legacy);
+                    NativeUtil.evictShots(dir);
+                    File out = new File(dir, id + ".jpg"), tmp = new File(dir, id + ".part");
+                    try (FileOutputStream o = new FileOutputStream(tmp)) { scaled.compress(Bitmap.CompressFormat.JPEG, legacy ? 82 : 78, o); }
+                    if (!tmp.renameTo(out)) throw new java.io.IOException("Could not save the screenshot");
+                    thumb = Bitmap.createScaledBitmap(scaled, 180, Math.max(1, Math.round(h * 180f / w)), true);
                     ByteArrayOutputStream tb = new ByteArrayOutputStream();
                     thumb.compress(Bitmap.CompressFormat.JPEG, 70, tb);
-                    scaled.recycle(); thumb.recycle();
                     long t2 = android.os.SystemClock.elapsedRealtime();
+                    DisplayMetrics m = metrics();
                     cb.done(new JSONObject().put("ok", true).put("image", id).put("width", w).put("height", h).put("app", foregroundPackage)
+                            .put("screen", new JSONObject().put("width", m.widthPixels).put("height", m.heightPixels))
+                            .put("mode", "accessibility")
                             .put("ms", t2 - t0).put("captureMs", t1 - t0).put("encodeMs", t2 - t1).put("legacy", legacy).put("attempt", attempt)
                             .put("thumb", "data:image/jpeg;base64," + Base64.encodeToString(tb.toByteArray(), Base64.NO_WRAP)).toString());
-                } catch (Exception e) { cb.done(err(e)); }
+                } catch (Exception e) {
+                    cb.done(err(e));
+                } finally {
+                    try { r.getHardwareBuffer().close(); } catch (Exception ignored) { }
+                    recycle(thumb, scaled, sw, hw);
+                    if (legacy) exec.shutdown();
+                }
             }
             @Override public void onFailure(int code) {
-                main.post(() -> { if (hadBar && bar != null) bar.setVisibility(View.VISIBLE); if (hadBubble) bubble.setVisible(true); });
+                main.post(restore);
+                if (legacy) exec.shutdown();
                 // 3 = ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT: Android allows about one per second.
                 if (!legacy && code == 3 && attempt == 0) { main.postDelayed(() -> screenshot(cb, false, 1), 1000); return; }
-                cb.done("{\"ok\":false,\"error\":\"Screenshot failed (code " + code + "). Some apps block screenshots.\"}");
+                String why = code == 3 ? "Android allows about one screenshot per second; try again in a moment"
+                        : code == 2 ? "This screen is protected (the app blocks screenshots)"
+                        : code == 1 ? "Android had an internal error taking the screenshot"
+                        : code == 4 ? "The screen is not available (it may be off or locked)"
+                        : "Android refused the screenshot";
+                cb.done("{\"ok\":false,\"code\":" + code + ",\"error\":" + JSONObject.quote("Screenshot failed: " + why + " (code " + code + ")") + "}");
             }
         }), hideDelay);
     }
 
+    /** Recycles each distinct bitmap once (createScaledBitmap may hand back its input). */
+    private static void recycle(Bitmap... all) {
+        java.util.Set<Bitmap> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        for (Bitmap b : all) if (b != null && seen.add(b) && !b.isRecycled()) b.recycle();
+    }
+
+
     // ---- actions ------------------------------------------------------------------
 
+    /** The cursor glides to the point first (at most ~300 ms), then the touch happens there. */
     void tap(double x, double y, long ms, Callback cb) {
-        Path p = new Path();
-        p.moveTo(toScreen(x), toScreen(y));
-        bubble.marker(toScreen(x), toScreen(y), toScreen(x), toScreen(y), ms);
-        gesture(new GestureDescription.StrokeDescription(p, 0, Math.max(1, ms)), cb);
+        if (offMain(() -> tap(x, y, ms, cb))) return;
+        int sx = toScreen(x), sy = toScreen(y);
+        bubble.cursor.moveTo(sx, sy, () -> {
+            bubble.cursor.press(sx, sy);
+            Path p = new Path();
+            p.moveTo(sx, sy);
+            gesture(new GestureDescription.StrokeDescription(p, 0, Math.max(1, ms)), cb);
+        });
     }
 
     void swipe(double x1, double y1, double x2, double y2, long ms, Callback cb) {
-        Path p = new Path();
-        p.moveTo(toScreen(x1), toScreen(y1));
-        p.lineTo(toScreen(x2), toScreen(y2));
-        bubble.marker(toScreen(x1), toScreen(y1), toScreen(x2), toScreen(y2), ms);
-        gesture(new GestureDescription.StrokeDescription(p, 0, Math.max(50, Math.min(ms, 5000))), cb);
+        if (offMain(() -> swipe(x1, y1, x2, y2, ms, cb))) return;
+        int ax = toScreen(x1), ay = toScreen(y1), bx = toScreen(x2), by = toScreen(y2);
+        long dur = Math.max(50, Math.min(ms, 5000));
+        bubble.cursor.moveTo(ax, ay, () -> {
+            Path p = new Path();
+            p.moveTo(ax, ay);
+            p.lineTo(bx, by);
+            bubble.cursor.drag(bx, by, dur);
+            gesture(new GestureDescription.StrokeDescription(p, 0, dur), cb);
+        });
     }
 
     private void gesture(GestureDescription.StrokeDescription s, Callback cb) {
+        assertMain("gesture");
         GestureDescription g = new GestureDescription.Builder().addStroke(s).build();
         final boolean hadBubble = bubble.isShown();
         if (hadBubble) bubble.setVisible(false); // never tap our own bubble
@@ -220,21 +273,33 @@ public class PhoneControlService extends AccessibilityService {
     }
 
     void doubleTap(double x, double y, Callback cb) {
+        if (offMain(() -> doubleTap(x, y, cb))) return;
         int sx = toScreen(x), sy = toScreen(y);
-        Path a = new Path(); a.moveTo(sx, sy);
-        Path b = new Path(); b.moveTo(sx, sy);
-        bubble.marker(sx, sy, sx, sy, 200);
-        GestureDescription g = new GestureDescription.Builder()
-                .addStroke(new GestureDescription.StrokeDescription(a, 0, 40))
-                .addStroke(new GestureDescription.StrokeDescription(b, 140, 40)).build();
-        run(g, cb);
+        bubble.cursor.moveTo(sx, sy, () -> {
+            bubble.cursor.press(sx, sy);
+            main.postDelayed(() -> bubble.cursor.press(sx, sy), 140);
+            Path a = new Path(); a.moveTo(sx, sy);
+            Path b = new Path(); b.moveTo(sx, sy);
+            GestureDescription g = new GestureDescription.Builder()
+                    .addStroke(new GestureDescription.StrokeDescription(a, 0, 40))
+                    .addStroke(new GestureDescription.StrokeDescription(b, 140, 40)).build();
+            run(g, cb);
+        });
     }
 
     /** Long-press at the start, then move to the end (drag and drop, rearranging icons, sliders). */
     void drag(double x1, double y1, double x2, double y2, long holdMs, long moveMs, Callback cb) {
+        if (offMain(() -> drag(x1, y1, x2, y2, holdMs, moveMs, cb))) return;
         int ax = toScreen(x1), ay = toScreen(y1), bx = toScreen(x2), by = toScreen(y2);
         long hold = Math.max(100, Math.min(holdMs, 3000)), move = Math.max(100, Math.min(moveMs, 5000));
-        bubble.marker(ax, ay, bx, by, hold + move);
+        bubble.cursor.moveTo(ax, ay, () -> {
+            bubble.cursor.press(ax, ay);
+            main.postDelayed(() -> bubble.cursor.drag(bx, by, move), hold);
+            dragNow(ax, ay, bx, by, hold, move, cb);
+        });
+    }
+
+    private void dragNow(int ax, int ay, int bx, int by, long hold, long move, Callback cb) {
         if (Build.VERSION.SDK_INT >= 26) {
             Path p1 = new Path(); p1.moveTo(ax, ay); p1.lineTo(ax + 1, ay);
             GestureDescription.StrokeDescription s1 = new GestureDescription.StrokeDescription(p1, 0, hold, true);
@@ -252,11 +317,13 @@ public class PhoneControlService extends AccessibilityService {
 
     /** Cancels any gesture in flight by dispatching a 1 ms touch off to the side. */
     void interrupt() {
+        if (offMain(this::interrupt)) return;
         Path p = new Path(); p.moveTo(1, 1);
         dispatchGesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 1)).build(), null, main);
     }
 
     private void run(GestureDescription g, Callback cb) {
+        assertMain("run");
         final boolean hadBubble = bubble.isShown();
         if (hadBubble) bubble.setVisible(false);
         boolean sent = dispatchGesture(g, new GestureResultCallback() {
@@ -472,8 +539,13 @@ public class PhoneControlService extends AccessibilityService {
             if (bar == null) return;
             final View v = bar;
             bar = null;
+            main.removeCallbacks(barCollapse);
+            if (barAnim != null) barAnim.cancel();
+            barDetail = null;
+            barOpen = false;
+            bubble.cursor.hide();
             if (pendingAsk != null) { pendingAsk.done("{\"ok\":true,\"allowed\":false}"); pendingAsk = null; }
-            v.animate().alpha(0f).translationY(-dp(10)).setDuration(160).withEndAction(() -> {
+            v.animate().alpha(0f).scaleX(.9f).scaleY(.9f).translationY(-dp(10)).setDuration(200).withEndAction(() -> {
                 try { ((WindowManager) getSystemService(WINDOW_SERVICE)).removeView(v); } catch (Exception ignored) { }
             }).start();
         });
@@ -516,79 +588,183 @@ public class PhoneControlService extends AccessibilityService {
 
     private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
+    // ---- the pill: M3 Expressive, expands to show what ChatGPT is doing ---------------
+
+    private TextView barDetail;
+    private GradientDrawable barBg;
+    private View barDot;
+    private ValueAnimator barAnim;
+    private boolean barOpen;
+    private final Runnable barCollapse = () -> setExpanded(false);
+
+    /** The step line ("Tapping Send"): one line in the pill, crossfaded when it changes. */
     private void setBarText(String text) {
         String t = text == null ? "" : text.replaceFirst("^Chat Fusion · ", "");
         if (t.contentEquals(barText.getText())) return;
         barText.animate().cancel();
-        barText.animate().alpha(0f).setDuration(80).withEndAction(() -> {
+        barText.animate().alpha(0f).translationY(-dp(4)).setDuration(90).withEndAction(() -> {
             barText.setText(t);
-            barText.animate().alpha(1f).setDuration(120).start();
+            barText.setTranslationY(dp(4));
+            barText.animate().alpha(1f).translationY(0).setDuration(160)
+                    .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
         }).start();
+        // A long step opens the pill so the whole line can be read.
+        if (barText.getPaint().measureText(t) > dp(190)) live(t);
+    }
+
+    /** The live text (reasoning, the reply as it is written): the pill grows to show it, then settles. */
+    void barLive(String text) {
+        main.post(() -> {
+            if (bar == null || text == null || text.trim().isEmpty()) return;
+            live(text.trim());
+        });
+    }
+
+    private void live(String t) {
+        if (barDetail == null) return;
+        if (!t.contentEquals(barDetail.getText())) {
+            barDetail.animate().cancel();
+            barDetail.setAlpha(barOpen ? .4f : 0f);
+            barDetail.setText(t);
+            barDetail.animate().alpha(1f).setDuration(200).start();
+        }
+        setExpanded(true);
+        main.removeCallbacks(barCollapse);
+        main.postDelayed(barCollapse, 4500);
+    }
+
+    /** Springs the detail area open or closed; the pill's corners morph from round to 26 dp. */
+    private void setExpanded(boolean open) {
+        if (bar == null || barDetail == null || open == barOpen) return;
+        barOpen = open;
+        if (barAnim != null) barAnim.cancel();
+        int fromH = barDetail.getVisibility() == View.VISIBLE ? barDetail.getHeight() : 0;
+        barDetail.setVisibility(View.VISIBLE);
+        int targetW = dp(280);
+        barDetail.measure(View.MeasureSpec.makeMeasureSpec(targetW, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        int toH = open ? barDetail.getMeasuredHeight() : 0;
+        int fromW = barDetail.getLayoutParams().width > 0 ? barDetail.getLayoutParams().width : bar.getWidth() - bar.getPaddingLeft() - bar.getPaddingRight();
+        int toW = open ? Math.max(targetW, fromW) : Math.max(1, fromW);
+        float fromR = barBg.getCornerRadius(), toR = open ? dp(26) : dp(28);
+        barAnim = ValueAnimator.ofFloat(0f, 1f);
+        barAnim.setDuration(open ? 420 : 300);
+        barAnim.setInterpolator(open ? new android.view.animation.OvershootInterpolator(.9f) : new android.view.animation.DecelerateInterpolator());
+        barAnim.addUpdateListener(an -> {
+            float f = (float) an.getAnimatedValue();
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) barDetail.getLayoutParams();
+            lp.height = Math.max(0, Math.round(fromH + (toH - fromH) * f));
+            lp.width = Math.max(1, Math.round(fromW + (toW - fromW) * Math.min(1f, f)));
+            barDetail.setLayoutParams(lp);
+            barBg.setCornerRadius(fromR + (toR - fromR) * Math.min(1f, f));
+        });
+        barAnim.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(android.animation.Animator a) {
+                if (!barOpen && barDetail != null) {
+                    barDetail.setVisibility(View.GONE);
+                    LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) barDetail.getLayoutParams();
+                    lp.width = LinearLayout.LayoutParams.WRAP_CONTENT;
+                    lp.height = LinearLayout.LayoutParams.WRAP_CONTENT;
+                    barDetail.setLayoutParams(lp);
+                }
+            }
+        });
+        barAnim.start();
     }
 
     private void enter() {
         bar.setAlpha(0f);
-        bar.setTranslationY(-dp(12));
-        bar.animate().alpha(1f).translationY(0).setDuration(220).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+        bar.setScaleX(.86f);
+        bar.setScaleY(.86f);
+        bar.setTranslationY(-dp(14));
+        bar.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0).setDuration(380)
+                .setInterpolator(new android.view.animation.OvershootInterpolator(1.1f)).start();
     }
 
+    private int accent() {
+        if (Build.VERSION.SDK_INT >= 31) return getColor(android.R.color.system_accent1_200);
+        return Color.parseColor("#B9D3F5");
+    }
+    private int onAccent() {
+        if (Build.VERSION.SDK_INT >= 31) return getColor(android.R.color.system_accent1_800);
+        return Color.parseColor("#0C1A2B");
+    }
+    private static int withAlpha(int c, int a) { return (c & 0x00FFFFFF) | (a << 24); }
+
     /**
-     * The floating status pill shown while ChatGPT works in other apps: a pulsing dot, what it is
-     * doing, a button back to Chat Fusion and Stop. Allow / Deny appear under it when asked.
+     * The floating status pill shown while ChatGPT works in other apps: a breathing indicator,
+     * what it is doing, a button back to Chat Fusion and Stop. It grows to show the live text
+     * and Allow / Deny when asked, then settles back into a pill.
      */
     private void buildBar() {
+        int acc = accent();
         bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor("#F2151619"));
-        bg.setCornerRadius(dp(28));
-        bg.setStroke(dp(1), Color.parseColor("#2EFFFFFF"));
-        bar.setBackground(bg);
-        bar.setElevation(dp(10));
-        bar.setPadding(dp(14), dp(6), dp(6), dp(6));
+        barBg = new GradientDrawable();
+        barBg.setColor(Color.parseColor("#F21D1B20")); // M3 dark surface container
+        barBg.setCornerRadius(dp(28));
+        barBg.setStroke(dp(1), withAlpha(acc, 0x40));
+        bar.setBackground(barBg);
+        bar.setElevation(dp(12));
+        bar.setPadding(dp(12), dp(6), dp(6), dp(6));
 
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        View dot = new View(this);
+        // A breathing dot in the accent colour (scale, not a hard blink).
+        barDot = new View(this);
         GradientDrawable dg = new GradientDrawable();
         dg.setShape(GradientDrawable.OVAL);
-        dg.setColor(Color.parseColor("#7EE2A8"));
-        dot.setBackground(dg);
-        row.addView(dot, new LinearLayout.LayoutParams(dp(8), dp(8)));
-        android.animation.ObjectAnimator pulse = android.animation.ObjectAnimator.ofFloat(dot, "alpha", 1f, .25f);
-        pulse.setDuration(700);
-        pulse.setRepeatMode(android.animation.ValueAnimator.REVERSE);
-        pulse.setRepeatCount(android.animation.ValueAnimator.INFINITE);
-        pulse.start();
+        dg.setColor(acc);
+        barDot.setBackground(dg);
+        row.addView(barDot, new LinearLayout.LayoutParams(dp(10), dp(10)));
+        ValueAnimator breathe = ValueAnimator.ofFloat(.65f, 1f);
+        breathe.setDuration(900);
+        breathe.setRepeatMode(ValueAnimator.REVERSE);
+        breathe.setRepeatCount(ValueAnimator.INFINITE);
+        breathe.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
+        breathe.addUpdateListener(an -> { float v = (float) an.getAnimatedValue(); barDot.setScaleX(v); barDot.setScaleY(v); barDot.setAlpha(.55f + .45f * v); });
+        breathe.start();
 
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
         texts.setPadding(dp(10), 0, dp(8), 0);
         TextView title = new TextView(this);
         title.setText("Chat Fusion");
-        title.setTextColor(Color.parseColor("#99FFFFFF"));
+        title.setTextColor(withAlpha(acc, 0xD0));
         title.setTextSize(11);
-        title.setLetterSpacing(.02f);
+        title.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        title.setLetterSpacing(.03f);
         texts.addView(title);
         barText = new TextView(this);
-        barText.setTextColor(Color.WHITE);
+        barText.setTextColor(Color.parseColor("#E6E0E9"));
         barText.setTextSize(14);
         barText.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
         barText.setSingleLine(true);
         barText.setEllipsize(android.text.TextUtils.TruncateAt.END);
         barText.setMaxWidth(dp(190));
         texts.addView(barText);
-        texts.setOnClickListener(v -> openSelf());
+        texts.setOnClickListener(v -> { if (barOpen) setExpanded(false); else if (barDetail.getText().length() > 0) live(barDetail.getText().toString()); });
         row.addView(texts, new LinearLayout.LayoutParams(-2, -2));
-        row.addView(round("↩", "#2AFFFFFF", "#FFFFFF", v -> openSelf()));
+        row.addView(round("↩", String.format("#%08X", withAlpha(acc, 0x33)), "#E6E0E9", v -> openSelf()));
         View gap = new View(this);
         row.addView(gap, new LinearLayout.LayoutParams(dp(6), 1));
-        row.addView(round("■", "#33FF6B6B", "#FF8A8A", v -> {
+        row.addView(round("■", "#4D8C1D18", "#FFB4AB", v -> {
             if (pendingAsk != null) answer(false);
             if (MainActivity.current != null) MainActivity.current.emit("phoneStop", "{}");
             setBarText("Stopped");
         }));
         bar.addView(row);
+
+        barDetail = new TextView(this);
+        barDetail.setTextColor(Color.parseColor("#CAC4D0"));
+        barDetail.setTextSize(13);
+        barDetail.setLineSpacing(dp(2), 1f);
+        barDetail.setMaxLines(4);
+        barDetail.setEllipsize(android.text.TextUtils.TruncateAt.START);
+        barDetail.setPadding(dp(4), dp(8), dp(8), dp(6));
+        barDetail.setVisibility(View.GONE);
+        barDetail.setOnClickListener(v -> setExpanded(false));
+        bar.addView(barDetail, new LinearLayout.LayoutParams(-2, -2));
+        barOpen = false;
 
         askRow = new LinearLayout(this);
         askRow.setOrientation(LinearLayout.VERTICAL);
@@ -600,13 +776,18 @@ public class PhoneControlService extends AccessibilityService {
         askRow.addView(askText);
         LinearLayout btns = new LinearLayout(this);
         btns.setPadding(0, dp(8), 0, 0);
-        btns.addView(pill("Allow", "#B9D3F5", "#0C1A2B", v -> answer(true)));
+        btns.addView(pill("Allow", String.format("#%08X", acc), String.format("#%08X", onAccent()), v -> answer(true)));
         View g2 = new View(this);
         btns.addView(g2, new LinearLayout.LayoutParams(dp(8), 1));
         btns.addView(pill("Deny", "#2AFFFFFF", "#FFFFFF", v -> answer(false)));
         askRow.addView(btns);
         askRow.setVisibility(View.GONE);
         bar.addView(askRow);
+        // Asking and answering resize the pill smoothly.
+        android.animation.LayoutTransition lt = new android.animation.LayoutTransition();
+        lt.enableTransitionType(android.animation.LayoutTransition.CHANGING);
+        lt.setDuration(260);
+        bar.setLayoutTransition(lt);
 
         int top = 0;
         int res = getResources().getIdentifier("status_bar_height", "dimen", "android");

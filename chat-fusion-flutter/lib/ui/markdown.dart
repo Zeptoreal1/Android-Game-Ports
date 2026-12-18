@@ -1,5 +1,10 @@
+import 'dart:convert';
+
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../engine/native.dart';
 
 /// Keyword sets and aliases from the web-view app's highlighter (app.js), ported to Dart.
 const _kw = {
@@ -73,7 +78,7 @@ TextSpan highlight(String code, String lang, CodeColors k, TextStyle base) {
       spans.add(s(m.group(2)!, isKey ? k.keyword : k.string));
     } else if (m.group(3) != null) {
       spans.add(s(m.group(3)!, k.number));
-    } else if (g4 != null && (kw.contains(g4) || (lang == 'html' && g4.startsWith('<')))) {
+    } else if (g4 != null && (kw.contains(lang == 'sql' ? g4.toLowerCase() : g4) || (lang == 'html' && g4.startsWith('<')))) {
       spans.add(s(g4, k.keyword, w: FontWeight.w600));
     } else if (g4 != null && RegExp(r'^[A-Z]').hasMatch(g4) && lang != 'sh') {
       spans.add(s(g4, k.type));
@@ -102,7 +107,8 @@ class CodeCard extends StatelessWidget {
     final l = detectLang(code, lang);
     final label = lang.isNotEmpty ? lang : (_names[l] ?? 'Text');
     final base = TextStyle(fontFamily: 'JetBrainsMono', fontSize: 13, height: 1.55, color: cs.onSurface);
-    var shown = code;
+    // The copy button copies [code] exactly; only the display drops trailing blank lines.
+    var shown = code.trimRight();
     if (maxLines != null) {
       final lines = code.split('\n');
       if (lines.length > maxLines!) shown = '${lines.take(maxLines!).join('\n')}\n…';
@@ -145,7 +151,7 @@ class CodeCard extends StatelessWidget {
   }
 }
 
-/// Markdown-lite for replies: headings, lists, quotes, rules, **bold**, *italic*, `code`, fenced blocks.
+/// Markdown-lite for replies: headings, lists, quotes, rules, **bold**, *italic*, ==highlight==, `code`, fenced blocks.
 class RichReply extends StatelessWidget {
   const RichReply({super.key, required this.text, this.special});
   final String text;
@@ -155,20 +161,18 @@ class RichReply extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final parts = <Widget>[];
-    final re = RegExp(r'```([\w+#.-]*)[ \t]*\n?([\s\S]*?)(```|$)');
-    var last = 0;
-    for (final m in re.allMatches(text)) {
-      _blocks(context, text.substring(last, m.start), parts);
-      final body = m.group(2)!.trimRight();
-      final custom = special?.call(m.group(1)!, body, m.group(3) == '```');
+    for (final seg in splitFences(text)) {
+      if (seg.lang == null) {
+        _blocks(context, seg.body, parts);
+        continue;
+      }
+      final custom = special?.call(seg.lang!, seg.body, seg.closed);
       if (custom != null) {
         parts.add(custom);
-      } else if (body.isNotEmpty) {
-        parts.add(CodeCard(code: body, lang: m.group(1)!));
+      } else if (seg.body.trim().isNotEmpty) {
+        parts.add(CodeCard(code: seg.body, lang: seg.lang!));
       }
-      last = m.end;
     }
-    _blocks(context, text.substring(last), parts);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       for (final p in parts) Padding(padding: const EdgeInsets.only(bottom: 12), child: p),
     ]);
@@ -224,11 +228,12 @@ class RichReply extends StatelessWidget {
         out.add(Padding(
           padding: EdgeInsets.only(left: 4 + (l.length - l.trimLeft().length) * 6.0),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            SizedBox(
-              width: 22,
+            // The marker column grows with long numbers ("100.") instead of overflowing.
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 22),
               child: num
-                  ? Text(bullet.group(1)!, style: body?.copyWith(color: cs.primary, fontWeight: FontWeight.w600))
-                  : Padding(padding: const EdgeInsets.only(top: 11), child: Container(width: 6, height: 6, decoration: BoxDecoration(color: cs.primary, shape: BoxShape.circle))),
+                  ? Padding(padding: const EdgeInsets.only(right: 6), child: Text(bullet.group(1)!, style: body?.copyWith(color: cs.primary, fontWeight: FontWeight.w600)))
+                  : Padding(padding: const EdgeInsets.only(top: 11, right: 16), child: Container(width: 6, height: 6, decoration: BoxDecoration(color: cs.primary, shape: BoxShape.circle))),
             ),
             Expanded(child: SelectableText.rich(inline(context, bullet.group(2)!, body))),
           ]),
@@ -244,7 +249,7 @@ class RichReply extends StatelessWidget {
 
 TextSpan inline(BuildContext context, String s, TextStyle? base) {
   final cs = Theme.of(context).colorScheme;
-  final re = RegExp(r'\*\*(.+?)\*\*|`([^`]+)`|(?<![\w*])\*(?!\s)(.+?)\*(?!\w)|\[([^\]]+)\]\(([^)]+)\)');
+  final re = RegExp(r'\*\*(.+?)\*\*|`([^`]+)`|(?<![\w*])\*(?!\s)(.+?)\*(?!\w)|\[([^\]]+)\]\(([^)]+)\)|==(?!\s)(.+?)==|<mark>(.+?)</mark>');
   final spans = <InlineSpan>[];
   var last = 0;
   for (final m in re.allMatches(s)) {
@@ -253,18 +258,136 @@ TextSpan inline(BuildContext context, String s, TextStyle? base) {
       spans.add(TextSpan(text: m.group(1), style: TextStyle(fontWeight: FontWeight.w600, color: cs.onSurface)));
     } else if (m.group(2) != null) {
       spans.add(TextSpan(
-        text: ' ${m.group(2)} ',
+        text: m.group(2),
         style: TextStyle(fontFamily: 'JetBrainsMono', fontSize: (base?.fontSize ?? 16) * .85, letterSpacing: 0, color: cs.primary, backgroundColor: cs.surfaceContainerHighest),
       ));
     } else if (m.group(3) != null) {
       spans.add(TextSpan(text: m.group(3), style: const TextStyle(fontStyle: FontStyle.italic)));
+    } else if (m.group(6) != null || m.group(7) != null) {
+      // ==highlighted== (or <mark>): a marker-pen tint for what matters most.
+      spans.add(TextSpan(text: m.group(6) ?? m.group(7), style: TextStyle(backgroundColor: cs.tertiaryContainer, color: cs.onTertiaryContainer, fontWeight: FontWeight.w500)));
     } else {
-      spans.add(TextSpan(text: m.group(4), style: TextStyle(color: cs.primary, decoration: TextDecoration.underline, decorationColor: cs.primary)));
+      final url = m.group(5)!.trim();
+      final safe = RegExp(r'^(https?://|mailto:)', caseSensitive: false).hasMatch(url);
+      spans.add(TextSpan(
+        text: m.group(4),
+        style: TextStyle(color: cs.primary, decoration: safe ? TextDecoration.underline : null, decorationColor: cs.primary),
+        recognizer: safe ? (TapGestureRecognizer()..onTap = () => openLink(context, url)) : null,
+        semanticsLabel: safe ? '${m.group(4)}, link' : null,
+      ));
     }
     last = m.end;
   }
   if (last < s.length) spans.add(TextSpan(text: s.substring(last)));
   return TextSpan(style: base, children: spans);
+}
+
+/// Asks before leaving the app, showing where the link goes, then opens it.
+Future<void> openLink(BuildContext context, String url) async {
+  final uri = Uri.tryParse(url);
+  if (uri == null) return;
+  final where = uri.scheme == 'mailto' ? uri.path : uri.host;
+  final go = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Open link?'),
+      content: Text(url, maxLines: 6, overflow: TextOverflow.ellipsis),
+      actions: [
+        TextButton(onPressed: () { Clipboard.setData(ClipboardData(text: url)); Navigator.pop(ctx, false); }, child: const Text('Copy')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text('Open $where')),
+      ],
+    ),
+  );
+  if (go == true) await Native.raw('openUrl', [url]);
+}
+
+/// One piece of a reply: plain Markdown (lang == null) or a fenced block.
+class Fence {
+  const Fence(this.lang, this.body, this.closed);
+  final String? lang;
+  final String body;
+  final bool closed;
+}
+
+/// Splits Markdown into text and fenced blocks, CommonMark-style: a fence opens with three or
+/// more backticks (or tildes) at the start of a line and closes only with a line of the same
+/// character at least as long. So ````writing can hold ``` code inside it. The body is kept
+/// exactly, without the newline that belongs to the closing fence.
+List<Fence> splitFences(String text) {
+  final out = <Fence>[];
+  final lines = text.split('\n');
+  final open = RegExp(r'^ {0,3}(`{3,}|~{3,})[ \t]*([^`\s]*)[^`]*$');
+  final buf = <String>[];
+  var i = 0;
+  while (i < lines.length) {
+    final m = open.firstMatch(lines[i]);
+    if (m == null) { buf.add(lines[i]); i++; continue; }
+    if (buf.isNotEmpty) { out.add(Fence(null, buf.join('\n'), true)); buf.clear(); }
+    final fence = m.group(1)!;
+    final close = RegExp('^ {0,3}${RegExp.escape(fence[0])}{${fence.length},}[ \t]*\$');
+    final body = <String>[];
+    var closed = false;
+    i++;
+    while (i < lines.length) {
+      if (close.hasMatch(lines[i])) { closed = true; i++; break; }
+      body.add(lines[i]);
+      i++;
+    }
+    out.add(Fence(m.group(2) ?? '', body.join('\n'), closed));
+  }
+  if (buf.isNotEmpty) out.add(Fence(null, buf.join('\n'), true));
+  return [for (final f in out) ...(f.lang == null ? unfencedUi(f.body) : [f])];
+}
+
+/// A fusion-ui block whose fence was lost on the way (copied from the page as plain text it
+/// reads "fusion-ui {"blocks": …}") is still a view: the label followed by a JSON object
+/// becomes a fusion-ui fence, so the raw JSON is never shown. A label with an object that is
+/// not finished yet (still streaming) becomes an open fence.
+List<Fence> unfencedUi(String text) {
+  final label = RegExp(r'(^|\n)[ \t]*(fusion-ui|fusion_ui)[ \t]*\n?[ \t]*(?=\{)');
+  final out = <Fence>[];
+  var rest = text;
+  while (true) {
+    final m = label.firstMatch(rest);
+    if (m == null) break;
+    final start = m.end;
+    final end = _objectEnd(rest, start);
+    final before = rest.substring(0, m.start + m.group(1)!.length);
+    if (end == null) {
+      if (before.trim().isNotEmpty) out.add(Fence(null, before, true));
+      out.add(Fence('fusion-ui', rest.substring(start), false));
+      return out;
+    }
+    final json = rest.substring(start, end);
+    try {
+      jsonDecode(json);
+    } catch (_) {
+      // Not JSON after all: leave it as text.
+      out.add(Fence(null, rest.substring(0, end), true));
+      rest = rest.substring(end);
+      continue;
+    }
+    if (before.trim().isNotEmpty) out.add(Fence(null, before, true));
+    out.add(Fence('fusion-ui', json, true));
+    rest = rest.substring(end);
+  }
+  if (out.isEmpty) return [Fence(null, text, true)];
+  if (rest.trim().isNotEmpty) out.add(Fence(null, rest, true));
+  return out;
+}
+
+/// The index just after the JSON object starting at [i], or null when it is not closed.
+int? _objectEnd(String t, int i) {
+  var depth = 0, inStr = false, esc = false;
+  for (var j = i; j < t.length; j++) {
+    final ch = t[j];
+    if (inStr) {
+      if (esc) { esc = false; } else if (ch == '\\') { esc = true; } else if (ch == '"') { inStr = false; }
+      continue;
+    }
+    if (ch == '"') { inStr = true; } else if (ch == '{') { depth++; } else if (ch == '}' && --depth == 0) { return j + 1; }
+  }
+  return null;
 }
 
 List<String> _cells(String line) {
@@ -285,9 +408,16 @@ class MdTable extends StatelessWidget {
     final n = rows.fold<int>(0, (m, r) => r.length > m ? r.length : m);
     final style = (body ?? Theme.of(context).textTheme.bodyMedium)?.copyWith(fontSize: 14.5, height: 1.45);
     List<String> pad(List<String> r) => [...r, for (var k = r.length; k < n; k++) ''];
-    return Container(
+    // Each column gets at least 120 px; wider tables scroll sideways instead of squeezing.
+    return LayoutBuilder(builder: (context, box) {
+      final width = box.maxWidth.isFinite ? (n * 120.0 > box.maxWidth ? n * 120.0 : box.maxWidth) : n * 120.0;
+      return Container(
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(color: cs.surfaceContainerLow, borderRadius: BorderRadius.circular(18), border: Border.all(color: cs.outlineVariant.withValues(alpha: .5))),
+      child: SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: SizedBox(
+      width: width,
       child: Table(
         defaultVerticalAlignment: TableCellVerticalAlignment.top,
         columnWidths: {for (var k = 0; k < n; k++) k: FlexColumnWidth(k == 0 ? 1 : 1.3)},
@@ -306,6 +436,9 @@ class MdTable extends StatelessWidget {
             ),
         ],
       ),
+      ),
+      ),
     );
+    });
   }
 }

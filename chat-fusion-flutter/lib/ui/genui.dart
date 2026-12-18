@@ -46,21 +46,35 @@ class GenUi extends StatelessWidget {
         ]),
       );
     }
-    final blocks = [for (final b in (spec['blocks'] as List? ?? [])) if (b is Map) Map<String, dynamic>.from(b)];
+    final rawBlocks = spec['blocks'];
+    final blocks = [for (final b in (rawBlocks is List ? rawBlocks : const [])) if (b is Map) Map<String, dynamic>.from(b)];
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 8),
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       decoration: BoxDecoration(color: cs.surfaceContainerLow, borderRadius: BorderRadius.circular(24), border: Border.all(color: cs.outlineVariant.withValues(alpha: .5))),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (spec['title'] != null) Padding(padding: const EdgeInsets.only(bottom: 10), child: Text('${spec['title']}', style: t.titleMedium)),
-        for (final (i, b) in blocks.indexed) Padding(padding: EdgeInsets.only(top: i == 0 ? 0 : 12), child: _block(context, b)),
+        for (final (i, b) in blocks.indexed) Padding(padding: EdgeInsets.only(top: i == 0 ? 0 : 12), child: _safeBlock(context, b)),
       ]),
     );
   }
 
+  /// A malformed block (wrong types from the model) shows a small note instead of breaking the reply.
+  Widget _safeBlock(BuildContext context, Map<String, dynamic> b) {
+    try {
+      return _block(context, b);
+    } catch (e) {
+      final cs = Theme.of(context).colorScheme;
+      return Text('A "${b['type']}" block could not be shown.', style: Theme.of(context).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant));
+    }
+  }
+
   Widget _block(BuildContext context, Map<String, dynamic> b) {
     final cs = Theme.of(context).colorScheme, t = Theme.of(context).textTheme;
-    List<Map<String, dynamic>> items() => [for (final x in (b['items'] as List? ?? [])) if (x is Map) Map<String, dynamic>.from(x) else {'title': '$x', 'label': '$x'}];
+    List<Map<String, dynamic>> items() {
+      final raw = b['items'];
+      return [for (final x in (raw is List ? raw : const [])) if (x is Map) Map<String, dynamic>.from(x) else {'title': '$x', 'label': '$x'}];
+    }
     switch ('${b['type']}') {
       case 'text':
         return RichReply(text: '${b['text'] ?? ''}');
@@ -78,8 +92,9 @@ class GenUi extends StatelessWidget {
             ),
         ]);
       case 'list':
-        return Column(children: [
-          for (final x in items().take(60))
+        final all = items();
+        return _Capped(count: all.length, limit: 60, noun: 'items', builder: (n) => Column(children: [
+          for (final x in all.take(n))
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -97,7 +112,7 @@ class GenUi extends StatelessWidget {
                 ),
               ]),
             ),
-        ]);
+        ]));
       case 'progress':
         final v = (b['value'] is num ? (b['value'] as num).toDouble() : double.tryParse('${b['value']}') ?? 0).clamp(0.0, 1.0);
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -109,9 +124,11 @@ class GenUi extends StatelessWidget {
           ClipRRect(borderRadius: BorderRadius.circular(6), child: LinearProgressIndicator(value: v, minHeight: 8)),
         ]);
       case 'table':
-        final cols = [for (final c in (b['columns'] as List? ?? [])) '$c'];
-        final rows = [for (final r in (b['rows'] as List? ?? [])) if (r is List) [for (final c in r) '$c']];
-        return SingleChildScrollView(
+        final rc = b['columns'], rr = b['rows'];
+        final cols = [for (final c in (rc is List ? rc : const [])) '$c'];
+        final rows = [for (final r in (rr is List ? rr : const [])) if (r is List) [for (final c in r) '$c'] else if (r is Map) [for (final c in cols) '${r[c] ?? ''}']];
+        if (cols.isEmpty) return const SizedBox.shrink();
+        return _Capped(count: rows.length, limit: 100, noun: 'rows', builder: (n) => SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: DataTable(
             headingRowHeight: 40,
@@ -121,11 +138,11 @@ class GenUi extends StatelessWidget {
             horizontalMargin: 4,
             columns: [for (final c in cols) DataColumn(label: Text(c, style: t.labelLarge))],
             rows: [
-              for (final r in rows.take(100))
+              for (final r in rows.take(n))
                 DataRow(cells: [for (var i = 0; i < cols.length; i++) DataCell(Text(i < r.length ? r[i] : ''))]),
             ],
           ),
-        );
+        ));
       case 'callout':
         final tone = '${b['tone'] ?? 'info'}';
         final (icon, fg, bg) = switch (tone) {
@@ -140,7 +157,7 @@ class GenUi extends StatelessWidget {
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Icon(icon, size: 20, color: fg),
             const SizedBox(width: 10),
-            Expanded(child: Text('${b['text'] ?? ''}', style: t.bodyMedium?.copyWith(color: fg))),
+            Expanded(child: Text.rich(inline(context, '${b['text'] ?? ''}', t.bodyMedium?.copyWith(color: fg)))),
           ]),
         );
       case 'chips':
@@ -218,6 +235,34 @@ class _WebCard extends StatelessWidget {
   }
 }
 
+/// Shows the first [limit] entries and says how many are hidden, with a button to show them all.
+class _Capped extends StatefulWidget {
+  const _Capped({required this.count, required this.limit, required this.noun, required this.builder});
+  final int count, limit;
+  final String noun;
+  final Widget Function(int shown) builder;
+  @override
+  State<_Capped> createState() => _CappedState();
+}
+
+class _CappedState extends State<_Capped> {
+  bool all = false;
+  @override
+  Widget build(BuildContext context) {
+    final hidden = widget.count - widget.limit;
+    if (hidden <= 0 || all) return widget.builder(widget.count);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      widget.builder(widget.limit),
+      const SizedBox(height: 6),
+      TextButton.icon(
+        onPressed: () => setState(() => all = true),
+        icon: const Icon(Icons.expand_more_rounded),
+        label: Text('Showing ${widget.limit} of ${widget.count} ${widget.noun} · Show all'),
+      ),
+    ]);
+  }
+}
+
 /// A full-screen preview of an HTML file from the workspace (a web page or game ChatGPT built).
 /// It can load files next to it but nothing from the app; the page has no bridge to the app.
 class WebPreviewPage extends StatefulWidget {
@@ -239,17 +284,69 @@ class _WebPreviewPageState extends State<WebPreviewPage> {
       p.setAllowFileAccess(true);
       p.setMediaPlaybackRequiresUserGesture(false);
     }
-    _c.loadFile(widget.file.path);
+    _c.setNavigationDelegate(NavigationDelegate(
+      onPageStarted: (_) { if (mounted) setState(() { _loading = true; _error = null; }); },
+      onPageFinished: (_) { if (mounted) setState(() => _loading = false); },
+      onWebResourceError: (e) {
+        // Only a failure of the page itself replaces the view; a missing image inside it does not.
+        if (e.isForMainFrame == false || !mounted) return;
+        setState(() { _loading = false; _error = e.description.isEmpty ? 'Error ${e.errorCode}' : e.description; });
+      },
+    ));
+    _load();
+  }
+
+  bool _loading = true;
+  String? _error;
+
+  Future<void> _load() async {
+    setState(() { _error = null; _loading = true; });
+    if (!await widget.file.exists()) {
+      if (mounted) setState(() { _loading = false; _error = 'The file is gone: ${widget.file.path}'; });
+      return;
+    }
+    try {
+      await _c.loadFile(widget.file.path);
+    } catch (e) {
+      if (mounted) setState(() { _loading = false; _error = '$e'; });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-        actions: [IconButton(tooltip: 'Reload', icon: const Icon(Icons.refresh_rounded), onPressed: () => _c.reload())],
+        actions: [IconButton(tooltip: 'Reload', icon: const Icon(Icons.refresh_rounded), onPressed: _load)],
       ),
-      body: SafeArea(top: false, child: WebViewWidget(controller: _c)),
+      body: SafeArea(
+        top: false,
+        child: Stack(children: [
+          WebViewWidget(controller: _c),
+          if (_loading) const LinearProgressIndicator(),
+          if (_error != null)
+            Positioned.fill(
+              child: ColoredBox(
+                color: cs.surface,
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(32),
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(Icons.error_outline_rounded, size: 40, color: cs.error),
+                      const SizedBox(height: 12),
+                      Text('This page could not be opened', style: Theme.of(context).textTheme.titleMedium),
+                      const SizedBox(height: 6),
+                      Text(_error!, textAlign: TextAlign.center, style: TextStyle(color: cs.onSurfaceVariant)),
+                      const SizedBox(height: 16),
+                      FilledButton.icon(onPressed: _load, icon: const Icon(Icons.refresh_rounded), label: const Text('Retry')),
+                    ]),
+                  ),
+                ),
+              ),
+            ),
+        ]),
+      ),
     );
   }
 }

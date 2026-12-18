@@ -30,8 +30,16 @@ public class KeepAliveService extends Service {
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && STOP.equals(intent.getAction())) {
+            // Stop means stop the work, not only the notification: the app cancels every task,
+            // and whatever runs without it (the MCP server, Live Assist, the phone pill) ends here.
             MainActivity a = MainActivity.current;
             if (a != null) a.emit("persistentStopped", "{}");
+            McpServer.stop();
+            io.chatfusion.flutter.live.LiveSession.end("notification");
+            PhoneControlService p = PhoneControlService.instance;
+            if (p != null) p.hideBar();
+            running = false;
+            stopForeground(true);
             stopSelf();
             return START_NOT_STICKY;
         }

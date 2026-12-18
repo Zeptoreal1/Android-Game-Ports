@@ -87,7 +87,7 @@ extension LiveAssist on Engine {
   Chat? get liveChat => live.on ? byId(live.chatId) : null;
 
   List<String> liveToolLines(Chat c) => c.mode != 'live' ? const [] : [
-        'live_look {force?: false} — the current screen: a screenshot (only when it changed) and its elements. Picture coordinates are 720 px wide.',
+        'live_look {force?: false} — the current screen: a screenshot (only when it changed) and its elements. Picture coordinates are 720 px wide. Your own cursor (a small rounded arrow) can appear in it where you last pointed; it is not part of the app.',
         'live_tap {x, y, what} — tap with the on-screen pointer; "what" names the target, e.g. "Send button"',
         'live_long_press {x, y, what}', 'live_double_tap {x, y, what}',
         'live_swipe {x1, y1, x2, y2, ms?: 300} — swipe or scroll',

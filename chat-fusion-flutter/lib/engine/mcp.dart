@@ -143,10 +143,12 @@ extension Mcp on Engine {
         }
       case 'overlaySend':
         _onOverlaySend(d);
-      case 'phoneStop':
-        for (final c in chats.where((c) => c.running).toList()) { stop(c); }
+      case 'phoneStop' || 'stopAll':
+        stopAll();
       case 'persistentStopped':
+        // The notification's Stop: end the work too, not only the notification.
         settings.persistent = false;
+        stopAll();
         touch();
       case 'shizukuPermission':
         toast(d['granted'] == true ? 'Shizuku allowed' : '${d['error'] ?? 'Shizuku permission denied'}');
@@ -169,11 +171,14 @@ extension Mcp on Engine {
     if (shot != null && shot['ok'] != true) push(c, Item(kind: 'note', text: 'Screenshot failed: ${shot['error']}', error: true));
     final text = '${d['text'] ?? ''}';
     if (c.running) {
-      steerChat(c, text);
+      steerChat(c, text, files: shot?['ok'] == true ? [{'id': shot!['image'], 'thumb': shot['thumb'], 'name': 'screenshot.jpg'}] : const []);
+      Native.raw('bubbleReply', [null, 'received']);
       Native.raw('bubbleReply', [null, 'Added as steering to the running task']);
       return;
     }
     _bubbleChats.add(c.id);
+    // The bubble keeps the typed text until this arrives, so nothing is lost if the app was busy.
+    Native.raw('bubbleReply', [null, 'received']);
     sendMessage(c, text + (shot?['ok'] == true ? '\n\n(Sent from the floating bubble with a screenshot of what I am looking at.)' : ''),
         files: shot?['ok'] == true ? [{'id': shot!['image'], 'thumb': shot['thumb'], 'name': 'screenshot.jpg'}] : const []);
   }
@@ -182,11 +187,16 @@ extension Mcp on Engine {
   void _afterTurn(Chat c) {
     final last = Engine.stripTools(c.items.lastWhere((i) => i.kind == 'assistant', orElse: () => Item(kind: 'assistant')).text);
     if (_bubbleChats.remove(c.id)) Native.raw('bubbleReply', [last.length > 600 ? '${last.substring(0, 600)}…' : last, 'done']);
-    if (c.kind == 'checkin' && last.isNotEmpty && !RegExp(r'^NOTHING\b', caseSensitive: false).hasMatch(last)) {
+    final silent = c.kind == 'checkin' && (last.isEmpty || RegExp(r'^\W*NOTHING\W*$', caseSensitive: false).hasMatch(last.trim()));
+    if (c.kind == 'checkin' && !silent) {
       Native.raw('notify', ['Chat Fusion', last.length > 300 ? last.substring(0, 300) : last]);
-      if (settings.speakReplies) Native.raw('speak', [last]);
     }
-    if (c.parent == null && c.kind == 'chat' && c.status == 'done' && c.continuations > 0) {
+    // The one place replies are spoken: the turn's final reply, never a silent check-in,
+    // never Live Assist (it speaks for itself) or a helper chat.
+    if (settings.speakReplies && !silent && last.isNotEmpty && c.parent == null && c.mode != 'live' && c.status != 'cancelled') {
+      Native.raw('speak', [last]);
+    }
+    if (c.parent == null && c.kind == 'chat' && (c.status == 'done' || c.status == 'stopped' || c.status == 'stalled') && c.continuations > 0) {
       Native.raw('notify', ['Chat Fusion · ${c.title}', c.finished ?? 'Stopped after ${c.continuations} continuations']);
     }
   }
@@ -202,7 +212,8 @@ extension Mcp on Engine {
     if (c == null) {
       c = newChat(title: 'Check-ins', select: false)..kind = 'checkin';
     }
-    final recent = chats.where((x) => x.parent == null && x.kind == 'chat').take(5).map((x) {
+    final byRecent = chats.where((x) => x.parent == null && x.kind == 'chat').toList()..sort((a, b) => b.updated.compareTo(a.updated));
+    final recent = byRecent.take(5).map((x) {
       final l = Engine.stripTools(x.items.lastWhere((i) => i.kind == 'assistant', orElse: () => Item(kind: 'assistant')).text).replaceAll('\n', ' ');
       return '- ${x.title} [${x.status}]: ${_clip(l, 200)}';
     }).join('\n');
@@ -211,11 +222,21 @@ extension Mcp on Engine {
   }
 
   // ---- voice
+  /// One dictation. Ends with the text, or null (no speech, denied, cancelled); the native
+  /// side always answers, and a newer request or [stopListening] ends an older one.
   Future<String?> listen() async {
     speech.value = '';
-    final r = await Native.async('listen');
+    final r = await Native.async('listen', const [], const Duration(seconds: 90), 'listen');
+    if (r['cancelled'] == true) return null;
     if (r['ok'] != true) { toast('${r['error'] ?? 'No speech'}'); return null; }
     return '${r['text'] ?? ''}';
+  }
+
+  /// Cancels the recogniser and drops any late result.
+  void stopListening() {
+    Native.cancel('listen');
+    Native.raw('stopListening');
+    speech.value = '';
   }
 
   Future<List<Map<String, dynamic>>> pickFiles() async {
@@ -226,6 +247,9 @@ extension Mcp on Engine {
       final m = Map<String, dynamic>.from(f as Map);
       if (m['ok'] == true) { out.add(m); } else { toast('${m['name']}: ${m['error']}'); }
     }
+    // Files that were not attached are named, never dropped silently.
+    final skipped = [for (final x in (r['skipped'] as List? ?? const [])) if (x is Map) '${x['name']} (${x['error']})'];
+    if (skipped.isNotEmpty) toast('Not attached: ${skipped.take(3).join(', ')}${skipped.length > 3 ? ' and ${skipped.length - 3} more' : ''}');
     return out;
   }
 }
