@@ -58,5 +58,11 @@ void main() {
     expect(Engine.stripTools('Done.\n```fusion-tool\n{"tool":"read"'), 'Done.');
     expect(Engine.stripTools('Plain answer with no tools.'), 'Plain answer with no tools.');
   });
+  test('a half-written tool fence at the end is hidden', () {
+    expect(Engine.stripTools('No malware yet.\n\nfus'), 'No malware yet.');
+    expect(Engine.stripTools('Done.\n\n```fusion-to'), 'Done.');
+    expect(Engine.stripTools('Done.\n\n```'), 'Done.');
+    expect(Engine.stripTools('Code:\n```js\nx()\n```'), 'Code:\n```js\nx()\n```');
+    expect(Engine.stripTools('Use fusion for this'), 'Use fusion for this');
+  });
 }
-

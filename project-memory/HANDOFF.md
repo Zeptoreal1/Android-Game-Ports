@@ -178,3 +178,11 @@ Codex reads this file and CI.json at the start of repository work. The scheduled
 - **Shizuku screenshot fallback:** `NativeBridge.shizukuScreenshot` runs `screencap -p` through Shizuku and saves `shots/<id>.jpg` like the accessibility path. Compiled only; not run on a device.
 - **Fonts:** Inter 4.1 (converted from the `inter-ui` npm woff2 files with fontTools) and JetBrains Mono, both OFL, bundled with licence files.
 - **Naming:** mode id `always` is unchanged in stored data; only its label is now "Persistent".
+
+## Chat Fusion 4.3.0 Flutter (verified facts)
+- **Space tab** (`lib/ui/space.dart`, shell index 2): browses `workspace/projects/<id>`; file preview; "Change with ChatGPT" starts a new chat in that project; save to Downloads via `NativeBridge.saveToDownloads` (MediaStore on Android 10+, refuses paths outside the workspace). Download path compiled only, not run on a device.
+- **Background running:** `chatgpt-page.js` overrides `document.visibilityState`/`hidden`/`hasFocus`, swallows visibilitychange/blur and adds a rAF timeout fallback; every run starts KeepAliveService. jsdom check only; not confirmed on a device that WebView keeps streaming while backgrounded.
+- **Overlay pill** (`PhoneControlService.buildBar`) and auto-return (`openSelf()` from the accessibility service, `settings.returnToApp`) are compiled only; the native overlay can't be rendered in tests.
+- **Header:** "Chat" title and `MysteryPill` removed; its sweep-gradient edge is now `GlowEdge` around the model chip.
+- **Tested here:** `flutter analyze` with no errors or warnings, 13 engine/diff tests, 15 screen goldens (`docs/flutter`), release APK arm64 versionName 4.3.0 (code 104).
+

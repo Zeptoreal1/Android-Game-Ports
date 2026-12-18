@@ -39,7 +39,7 @@ Chat sampleChat() {
     Item(kind: 'tool', tool: 'exec', args: {'command': 'mkdir -p notes/work notes/ideas notes/recipes && mv notes/standup.md notes/work/'}, status: 'Done', ok: true, result: '{"ok": true, "exitCode": 0}'),
     write,
     edit,
-    Item(kind: 'assistant', text: 'Done. The notes are sorted into three topics.\n\n```fusion-ui\n{"title":"Notes sorted","blocks":[{"type":"stats","items":[{"label":"Notes","value":"14"},{"label":"Folders","value":"3"},{"label":"Moved","value":"11"}]},{"type":"progress","label":"Indexed","value":0.8},{"type":"chips","items":["work","ideas","recipes"]},{"type":"buttons","items":[{"label":"Show the index","send":"Show me INDEX.md"},{"label":"Undo","send":"Undo the move"}]}]}\n```\n\nWant me to tag each note as well?'),
+    Item(kind: 'assistant', text: 'Done. The notes are sorted into three topics.\n\n| Folder | Notes | Example |\n| --- | --- | --- |\n| work | 6 | standup.md |\n| ideas | 5 | app.md |\n| recipes | 3 | **pasta.md** |\n\n```fusion-ui\n{"title":"Notes sorted","blocks":[{"type":"stats","items":[{"label":"Notes","value":"14"},{"label":"Folders","value":"3"},{"label":"Moved","value":"11"}]},{"type":"progress","label":"Indexed","value":0.8},{"type":"chips","items":["work","ideas","recipes"]},{"type":"buttons","items":[{"label":"Show the index","send":"Show me INDEX.md"},{"label":"Undo","send":"Undo the move"}]}]}\n```\n\nWant me to tag each note as well?'),
     Item(kind: 'changes', text: '2 files changed')..diffs = [write.diffs!.first, edit.diffs!.first],
     Item(kind: 'user', text: 'Yes, tag them, and check the recipes for duplicates'),
     Item(kind: 'tool', tool: 'phone_observe', args: {}, status: 'Phone control is off', ok: false, meta: 'needs-accessibility'),
@@ -119,10 +119,6 @@ void main() {
       showModeSheet(t.element(find.byType(ChatScreen)), c);
       await t.pump(const Duration(milliseconds: 800));
     });
-    await shot(t, '6-mystery', act: (t) async {
-      showMysteryCard(t.element(find.byType(ChatScreen)));
-      await t.pump(const Duration(milliseconds: 800));
-    });
     await shot(t, '7-menu', act: (t) async {
       showChatMenu(t.element(find.byType(ChatScreen)), c);
       await t.pump(const Duration(milliseconds: 800));
@@ -136,12 +132,31 @@ void main() {
     await shot(t, '9-chats');
     engine.phone = {'enabled': true};
     engine.shz = {'ok': true, 'installed': true, 'running': true, 'granted': false};
+    // Space: files written in the Scratch project.
+    final ws = '${Store.workspace.path}/projects/scratch';
+    Directory('$ws/notes').createSync(recursive: true);
+    File('$ws/notes/INDEX.md').writeAsStringSync(_after);
+    File('$ws/index.html').writeAsStringSync('<!doctype html><title>Tip calculator</title><h1>Tip calculator</h1>');
+    File('$ws/tip.js').writeAsStringSync('// Splits a bill with a tip.\nfunction split(total, people, tip = 0.15) {\n  const each = (total * (1 + tip)) / people;\n  return Math.round(each * 100) / 100;\n}\n\nconsole.log(split(84.5, 3));\n');
+    File('$ws/budget.csv').writeAsStringSync('month,spent\nJan,420\nFeb,388\n');
     tab.value = 2;
-    await shot(t, '10-phone');
+    await shot(t, '10-space');
+    await shot(t, '10b-space-folder', act: (t) async {
+      await t.tap(find.text('Scratch'));
+      await t.pump(const Duration(milliseconds: 600));
+    });
+    await shot(t, '10c-space-preview', act: (t) async {
+      await t.tap(find.text('Scratch'));
+      await t.pump(const Duration(milliseconds: 600));
+      await t.tap(find.text('tip.js'));
+      await t.pump(const Duration(milliseconds: 800));
+    });
     tab.value = 3;
-    await shot(t, '11-tools');
+    await shot(t, '11-phone');
     tab.value = 4;
-    await shot(t, '12-settings', dark: false);
+    await shot(t, '12-tools');
+    tab.value = 5;
+    await shot(t, '13-settings', dark: false);
     tab.value = 0;
     c.status = 'idle';
   });

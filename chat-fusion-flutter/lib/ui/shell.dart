@@ -9,6 +9,7 @@ import 'chat.dart';
 import 'chats.dart';
 import 'expressive.dart';
 import 'phone.dart';
+import 'space.dart';
 import 'settings.dart';
 import 'tools.dart';
 
@@ -30,6 +31,7 @@ class _AppShellState extends State<AppShell> {
   static const _dests = [
     (Icons.chat_bubble_outline_rounded, Icons.chat_bubble_rounded, 'Chat'),
     (Icons.forum_outlined, Icons.forum_rounded, 'Chats'),
+    (Icons.folder_outlined, Icons.folder_rounded, 'Space'),
     (Icons.phone_android_outlined, Icons.phone_android_rounded, 'Phone'),
     (Icons.handyman_outlined, Icons.handyman_rounded, 'Tools'),
     (Icons.tune_outlined, Icons.tune_rounded, 'Settings'),
@@ -98,7 +100,7 @@ class _AppShellState extends State<AppShell> {
                   backgroundColor: cs.surface,
                   extendBody: true,
                   body: IndexedStack(index: tab.value, children: const [
-                    ChatScreen(), ChatsScreen(), PhoneScreen(), ToolsScreen(), SettingsScreen(),
+                    ChatScreen(), ChatsScreen(), SpaceScreen(), PhoneScreen(), ToolsScreen(), SettingsScreen(),
                   ]),
                   bottomNavigationBar: AnimatedSlide(
                     offset: keyboard ? const Offset(0, 1.6) : Offset.zero,
@@ -138,7 +140,7 @@ class _PillBar extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
         child: Center(
           heightFactor: 1,
-          child: Material(
+          child: FittedBox(fit: BoxFit.scaleDown, child: Material(
             color: cs.surfaceContainerHighest,
             elevation: 3,
             shadowColor: cs.shadow.withValues(alpha: .35),
@@ -153,7 +155,7 @@ class _PillBar extends StatelessWidget {
                   ),
               ]),
             ),
-          ),
+          )),
         ),
       ),
     );
@@ -183,7 +185,7 @@ class _PillItem extends StatelessWidget {
           duration: const Duration(milliseconds: 420),
           curve: const SpringCurve(damping: .72),
           height: 48,
-          padding: EdgeInsets.symmetric(horizontal: selected ? 18 : 13),
+          padding: EdgeInsets.symmetric(horizontal: selected ? 16 : 11),
           decoration: ShapeDecoration(shape: const StadiumBorder(), color: selected ? cs.primary : Colors.transparent),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             Badge(

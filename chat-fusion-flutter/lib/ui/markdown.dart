@@ -197,6 +197,14 @@ class RichReply extends StatelessWidget {
         flush();
         final style = h.group(1)!.length <= 1 ? t.headlineSmall : h.group(1)!.length == 2 ? t.titleLarge : t.titleMedium;
         out.add(Padding(padding: const EdgeInsets.only(top: 8), child: SelectableText.rich(inline(context, h.group(2)!, style?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.3)))));
+      } else if (l.trimLeft().startsWith('|') && i + 1 < lines.length && RegExp(r'^\s*\|?\s*:?-{3,}').hasMatch(lines[i + 1])) {
+        flush();
+        final rows = <List<String>>[];
+        rows.add(_cells(l));
+        i += 2;
+        while (i < lines.length && lines[i].trimLeft().startsWith('|')) { rows.add(_cells(lines[i])); i++; }
+        out.add(MdTable(rows: rows, body: body));
+        continue;
       } else if (RegExp(r'^\s*(-{3,}|\*{3,})\s*$').hasMatch(l)) {
         flush();
         out.add(Divider(color: cs.outlineVariant));
@@ -257,4 +265,47 @@ TextSpan inline(BuildContext context, String s, TextStyle? base) {
   }
   if (last < s.length) spans.add(TextSpan(text: s.substring(last)));
   return TextSpan(style: base, children: spans);
+}
+
+List<String> _cells(String line) {
+  var t = line.trim();
+  if (t.startsWith('|')) t = t.substring(1);
+  if (t.endsWith('|') && !t.endsWith('\\|')) t = t.substring(0, t.length - 1);
+  return t.split(RegExp(r'(?<!\\)\|')).map((c) => c.trim().replaceAll('\\|', '|')).toList();
+}
+
+/// A markdown table as a rounded card: a tinted header row, thin row lines, text that wraps.
+class MdTable extends StatelessWidget {
+  const MdTable({super.key, required this.rows, this.body});
+  final List<List<String>> rows;
+  final TextStyle? body;
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final n = rows.fold<int>(0, (m, r) => r.length > m ? r.length : m);
+    final style = (body ?? Theme.of(context).textTheme.bodyMedium)?.copyWith(fontSize: 14.5, height: 1.45);
+    List<String> pad(List<String> r) => [...r, for (var k = r.length; k < n; k++) ''];
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(color: cs.surfaceContainerLow, borderRadius: BorderRadius.circular(18), border: Border.all(color: cs.outlineVariant.withValues(alpha: .5))),
+      child: Table(
+        defaultVerticalAlignment: TableCellVerticalAlignment.top,
+        columnWidths: {for (var k = 0; k < n; k++) k: FlexColumnWidth(k == 0 ? 1 : 1.3)},
+        border: TableBorder(horizontalInside: BorderSide(color: cs.outlineVariant.withValues(alpha: .45))),
+        children: [
+          for (final (ri, r) in rows.indexed)
+            TableRow(
+              decoration: ri == 0 ? BoxDecoration(color: cs.surfaceContainerHigh) : null,
+              children: [
+                for (final c in pad(r))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    child: SelectableText.rich(inline(context, c, ri == 0 ? style?.copyWith(fontWeight: FontWeight.w600, color: cs.onSurface) : style)),
+                  ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
 }

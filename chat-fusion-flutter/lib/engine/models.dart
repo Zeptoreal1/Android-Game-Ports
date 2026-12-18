@@ -169,6 +169,7 @@ class Settings {
   bool mcpAskAll = true;
   String tunnelUrl = '';
   bool persistent = false;
+  bool returnToApp = true; // bring Chat Fusion back when a task that used other apps ends
   int checkinMin = 0;
   bool speakReplies = false;
   bool bubble = false;
@@ -184,7 +185,7 @@ class Settings {
         'write': write, 'exec': exec, 'phoneSee': phoneSee, 'phoneAct': phoneAct, 'files': files, 'shizuku': shizuku, 'read': read,
         'finish': finish, 'workers': workers, 'makeTools': makeTools, 'themeTool': themeTool, 'autoInstant': autoInstant, 'dark': dark,
         'dynamicColor': dynamicColor, 'seed': seed, 'maxRounds': maxRounds, 'signedIn': signedIn, 'transport': transport,
-        'mcpOn': mcpOn, 'mcpPort': mcpPort, 'mcpAskAll': mcpAskAll, 'tunnelUrl': tunnelUrl, 'persistent': persistent,
+        'mcpOn': mcpOn, 'mcpPort': mcpPort, 'mcpAskAll': mcpAskAll, 'tunnelUrl': tunnelUrl, 'persistent': persistent, 'returnToApp': returnToApp,
         'checkinMin': checkinMin, 'speakReplies': speakReplies, 'bubble': bubble, 'defaultMode': defaultMode,
         'alwaysBudget': alwaysBudget, 'retryLimit': retryLimit, 'taskMinutes': taskMinutes, 'githubUser': githubUser, 'customTools': customTools,
       };
@@ -196,7 +197,7 @@ class Settings {
     autoInstant = v('autoInstant', autoInstant); dark = v('dark', dark); dynamicColor = v('dynamicColor', dynamicColor);
     seed = v('seed', seed); maxRounds = v('maxRounds', maxRounds); signedIn = v('signedIn', signedIn);
     transport = v('transport', transport); mcpOn = v('mcpOn', mcpOn); mcpPort = v('mcpPort', mcpPort); mcpAskAll = v('mcpAskAll', mcpAskAll);
-    tunnelUrl = v('tunnelUrl', tunnelUrl); persistent = v('persistent', persistent); checkinMin = v('checkinMin', checkinMin);
+    tunnelUrl = v('tunnelUrl', tunnelUrl); persistent = v('persistent', persistent); returnToApp = v('returnToApp', returnToApp); checkinMin = v('checkinMin', checkinMin);
     speakReplies = v('speakReplies', speakReplies); bubble = v('bubble', bubble); defaultMode = v('defaultMode', defaultMode);
     alwaysBudget = v('alwaysBudget', alwaysBudget); retryLimit = v('retryLimit', retryLimit); taskMinutes = v('taskMinutes', taskMinutes); githubUser = v('githubUser', githubUser);
     customTools = [for (final t in (j['customTools'] as List? ?? [])) if (t is Map) Map<String, dynamic>.from(t)];

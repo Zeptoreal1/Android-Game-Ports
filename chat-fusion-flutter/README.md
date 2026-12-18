@@ -1,8 +1,17 @@
-# Chat Fusion 4.2.1 (Flutter, Material 3 Expressive)
+# Chat Fusion 4.3.0 (Flutter, Material 3 Expressive)
 
 A native Flutter rewrite of Chat Fusion. It sits next to the web-view app in `chat-fusion-android/`, which keeps working. It uses its own package name, `io.chatfusion.flutter`, so both can be installed side by side.
 
 ![Chat Fusion 4.2](../docs/flutter/promo-4.2.png)
+
+## 4.3.0
+- **Space tab:** every project's folder and the files ChatGPT wrote. Tap a file to preview it (code, Markdown, images, web pages); tap "Change with ChatGPT" to start a chat that edits it; hold a file (or use the download button) to copy it into the phone's Downloads. The diff page has a Preview button for the changed file.
+- **Header:** the "Chat" title and the "???" pill are gone; the chat's name is the title, with project and mode below. The glowing turning edge from the old pill is now on the model chip.
+- **Composer:** every control sits on the same centre line as the send button.
+- **Working outside the app:** each run keeps a foreground service on; the ChatGPT page always reports itself as visible, so it keeps streaming in the background; approvals can be answered from the overlay pill when the app isn't open.
+- **Overlay pill:** a small floating pill (pulsing dot, current step, a button to return to the app, a Stop button, Allow/Deny when asked) replaces the full-width bar. After a run that used phone control, the app comes back to the front ("Come back when done" in Settings).
+- **Faster:** replies are checked twice as often and a finished reply is detected sooner; phone actions time out after 25 s instead of 90.
+- **Replies:** tables in ChatGPT replies render as tables; a half-written tool call ("fus…") at the end of a reply is hidden.
 
 ## 4.2.1
 - **Text:** Inter for the whole app and JetBrains Mono for code (both SIL Open Font License, bundled in `assets/fonts` with their licences); replies are a little larger with more line spacing.

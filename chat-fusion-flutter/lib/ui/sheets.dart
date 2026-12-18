@@ -1,5 +1,3 @@
-import 'dart:ui' show ImageFilter;
-
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -22,82 +20,57 @@ const modeBlurbs = {
   'plan': 'Writes a plan first and waits for your approval',
 };
 
-// ------------------------------------------------------------------ frosted "???"
+// ------------------------------------------------------------------ glowing edge
 
-/// The frosted black "???" pill next to the title.
-class MysteryPill extends StatelessWidget {
-  const MysteryPill({super.key});
+/// A slowly turning glow around a pill-shaped child (the model chip). Presses scale it down.
+class GlowEdge extends StatefulWidget {
+  const GlowEdge({super.key, required this.child, this.radius = 20});
+  final Widget child;
+  final double radius;
+  @override
+  State<GlowEdge> createState() => _GlowEdgeState();
+}
+
+class _GlowEdgeState extends State<GlowEdge> with SingleTickerProviderStateMixin {
+  late final _spin = AnimationController(vsync: this, duration: const Duration(seconds: 4))..repeat();
+  bool _down = false;
+
+  @override
+  void dispose() {
+    _spin.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: () { HapticFeedback.lightImpact(); showMysteryCard(context); },
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+    final cs = Theme.of(context).colorScheme;
+    return Listener(
+      onPointerDown: (_) => setState(() => _down = true),
+      onPointerUp: (_) => setState(() => _down = false),
+      onPointerCancel: (_) => setState(() => _down = false),
+      child: AnimatedScale(
+        scale: _down ? .93 : 1,
+        duration: const Duration(milliseconds: 140),
+        curve: Curves.easeOut,
+        child: AnimatedBuilder(
+          animation: _spin,
+          builder: (context, child) => Container(
+            padding: const EdgeInsets.all(1.4),
             decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: Theme.of(context).brightness == Brightness.dark ? .62 : .86),
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: Colors.white.withValues(alpha: .14)),
+              borderRadius: BorderRadius.circular(widget.radius),
+              gradient: SweepGradient(
+                transform: GradientRotation(_spin.value * 6.2832),
+                colors: [cs.primary, cs.onSurface.withValues(alpha: .12), cs.tertiary, cs.onSurface.withValues(alpha: .12), cs.primary],
+              ),
+              boxShadow: [BoxShadow(color: cs.primary.withValues(alpha: .25), blurRadius: 14, spreadRadius: -2)],
             ),
-            child: const Text('???', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, letterSpacing: 2.5, fontSize: 14)),
+            child: child,
           ),
+          child: ClipRRect(borderRadius: BorderRadius.circular(widget.radius - 1.4), child: widget.child),
         ),
       ),
     );
   }
-}
-
-void showMysteryCard(BuildContext context) {
-  showGeneralDialog(
-    context: context,
-    barrierDismissible: true,
-    barrierLabel: 'Close',
-    barrierColor: Colors.black.withValues(alpha: .35),
-    transitionDuration: const Duration(milliseconds: 320),
-    transitionBuilder: (ctx, a, _, child) {
-      final v = Curves.easeOutBack.transform(a.value);
-      return BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 10 * a.value, sigmaY: 10 * a.value),
-        child: Opacity(opacity: a.value, child: Transform.scale(scale: .9 + .1 * v, child: child)),
-      );
-    },
-    pageBuilder: (ctx, _, _) => Center(
-      child: Padding(
-        padding: const EdgeInsets.all(28),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(32),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-            child: Material(
-              color: Colors.black.withValues(alpha: .72),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(32), side: BorderSide(color: Colors.white.withValues(alpha: .12))),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(28, 32, 28, 20),
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  const Text('???', style: TextStyle(color: Colors.white, fontSize: 44, fontWeight: FontWeight.w800, letterSpacing: 8)),
-                  const SizedBox(height: 14),
-                  Text('A new mode is on its way.', textAlign: TextAlign.center,
-                      style: TextStyle(color: Colors.white.withValues(alpha: .92), fontSize: 18, fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 8),
-                  Text("It isn't ready yet. Keep an eye on this spot.", textAlign: TextAlign.center,
-                      style: TextStyle(color: Colors.white.withValues(alpha: .65), fontSize: 15, height: 1.4)),
-                  const SizedBox(height: 22),
-                  TextButton(
-                    onPressed: () => Navigator.pop(ctx),
-                    style: TextButton.styleFrom(foregroundColor: Colors.white),
-                    child: const Text('Close'),
-                  ),
-                ]),
-              ),
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
 }
 
 // ------------------------------------------------------------------ modes

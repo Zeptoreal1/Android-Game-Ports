@@ -28,6 +28,25 @@
 
   var state = { sendSeq: 0, lastSend: null, modelResult: null };
 
+  // The page keeps working while Chat Fusion is in the background (the user is in another app
+  // that ChatGPT is controlling): report the page as visible and focused, swallow
+  // visibilitychange, and let animation frames fall back to timers while the view is hidden.
+  try {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: function () { return 'visible'; } });
+    Object.defineProperty(document, 'hidden', { configurable: true, get: function () { return false; } });
+    document.hasFocus = function () { return true; };
+    var stopVis = function (e) { e.stopImmediatePropagation(); };
+    window.addEventListener('visibilitychange', stopVis, true);
+    document.addEventListener('visibilitychange', stopVis, true);
+    window.addEventListener('blur', stopVis, true);
+    var raf = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = function (cb) {
+      var done = false;
+      var t = setTimeout(function () { if (!done) { done = true; cb(performance.now()); } }, 50);
+      return raf(function (ts) { if (!done) { done = true; clearTimeout(t); cb(ts); } });
+    };
+  } catch (e) { /* keep going without it */ }
+
   function $(sel, root) { return (root || document).querySelector(sel); }
   function $all(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
   function visible(el) { return !!el && el.getClientRects().length > 0; }
@@ -131,12 +150,25 @@
     var c = el.querySelector('code') || el.querySelector('.cm-content') || el;
     return c.textContent || '';
   }
+  // A rendered table back to markdown, so the app can draw it as a table.
+  function tableMd(t) {
+    var rows = $all('tr', t).map(function (tr) {
+      return $all('th, td', tr).map(function (c) { return (c.innerText || c.textContent || '').replace(/\s*\n\s*/g, ' ').replace(/\|/g, '\\|').trim(); });
+    }).filter(function (r) { return r.length; });
+    if (!rows.length) return '';
+    var n = Math.max.apply(null, rows.map(function (r) { return r.length; }));
+    var line = function (r) { var x = r.slice(); while (x.length < n) x.push(''); return '| ' + x.join(' | ') + ' |'; };
+    var sep = '|' + new Array(n + 1).join(' --- |');
+    return [line(rows[0]), sep].concat(rows.slice(1).map(line)).join('\n');
+  }
+
   function mdText(el) {
     if (el.matches && el.matches(CODEBOX)) {
       var box = el.closest('pre') || el;
       return '```' + codeLang(box) + '\n' + codeText(el).replace(/\n$/, '') + '\n```';
     }
-    if (!el.querySelector(CODEBOX)) return el.innerText || el.textContent || '';
+    if (el.tagName === 'TABLE') return tableMd(el);
+    if (!el.querySelector(CODEBOX + ', table')) return el.innerText || el.textContent || '';
     var parts = [];
     for (var i = 0; i < el.children.length; i++) { var t = mdText(el.children[i]); if (t.trim()) parts.push(t.replace(/^\n+|\n+$/g, '')); }
     return parts.join('\n\n');

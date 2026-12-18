@@ -186,7 +186,12 @@ public class NativeBridge {
     @JavascriptInterface public void phoneAsk(String question, String cb) { phoneAsync(cb, (p, d) -> p.ask(question, d)); }
     @JavascriptInterface public void phoneBar(String text) { PhoneControlService p = PhoneControlService.instance; if (p != null) p.showBar(text); }
     @JavascriptInterface public void phoneBarHide() { PhoneControlService p = PhoneControlService.instance; if (p != null) p.hideBar(); }
-    @JavascriptInterface public void appToFront() { act.runOnMain(act::bringToFront); }
+    /** Back to Chat Fusion. Through the accessibility service when it is on: Android lets it open
+     *  activities from the background, which a plain app may not do on Android 10+. */
+    @JavascriptInterface public void appToFront() {
+        PhoneControlService p = PhoneControlService.instance;
+        if (p != null) p.openSelf(); else act.runOnMain(act::bringToFront);
+    }
     @JavascriptInterface public void appToBack() { act.runOnMain(() -> act.moveTaskToBack(true)); }
 
     // ---- persistent mode + MCP server ------------------------------------------------
@@ -573,6 +578,46 @@ public class NativeBridge {
         if (!f.getPath().equals(root) && !f.getPath().startsWith(root + File.separator))
             throw new IOException("Path is outside the workspace: " + rel);
         return f;
+    }
+
+    /** Copies a workspace file into the phone's public Downloads folder (MediaStore on 10+, no permission). */
+    @JavascriptInterface public String saveToDownloads(String path) {
+        try {
+            File src = new File(path).getCanonicalFile();
+            String root = workspace.getCanonicalPath();
+            if (!src.getPath().startsWith(root + File.separator)) throw new IOException("Only workspace files can be saved");
+            if (!src.isFile()) throw new IOException("Not a file: " + src.getName());
+            String name = src.getName();
+            String mime = java.net.URLConnection.guessContentTypeFromName(name);
+            if (mime == null) mime = "application/octet-stream";
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                android.content.ContentValues v = new android.content.ContentValues();
+                v.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
+                v.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime);
+                v.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS);
+                android.content.ContentResolver cr = act.getContentResolver();
+                android.net.Uri uri = cr.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                if (uri == null) throw new IOException("Downloads refused the file");
+                try (InputStream in = new FileInputStream(src); OutputStream out = cr.openOutputStream(uri)) {
+                    if (out == null) throw new IOException("Could not open Downloads");
+                    byte[] b = new byte[65536]; int n;
+                    while ((n = in.read(b)) > 0) out.write(b, 0, n);
+                }
+                return ok(new JSONObject().put("name", name));
+            }
+            File dir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS);
+            dir.mkdirs();
+            File dst = new File(dir, name);
+            for (int i = 1; dst.exists(); i++) {
+                int dot = name.lastIndexOf('.');
+                dst = new File(dir, dot > 0 ? name.substring(0, dot) + " (" + i + ")" + name.substring(dot) : name + " (" + i + ")");
+            }
+            try (InputStream in = new FileInputStream(src); OutputStream out = new FileOutputStream(dst)) {
+                byte[] b = new byte[65536]; int n;
+                while ((n = in.read(b)) > 0) out.write(b, 0, n);
+            }
+            return ok(new JSONObject().put("name", dst.getName()));
+        } catch (Exception e) { return err(e); }
     }
 
     @JavascriptInterface public String workspaceRoot() { return workspace.getAbsolutePath(); }

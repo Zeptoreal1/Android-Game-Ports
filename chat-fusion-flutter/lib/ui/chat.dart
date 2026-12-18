@@ -113,7 +113,7 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  /// "Chat" with the frosted "???" pill; the chat's name and project below; model and menu.
+  /// The chat's name, with its project and mode below; the glowing model chip and the menu.
   PreferredSizeWidget _appBar(BuildContext context, Chat? c) {
     final t = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
@@ -122,14 +122,11 @@ class _ChatScreenState extends State<ChatScreen> {
       titleSpacing: 20,
       toolbarHeight: 68,
       title: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-        Row(mainAxisSize: MainAxisSize.min, children: [
-          Text('Chat', style: t.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
-          const SizedBox(width: 10),
-          const MysteryPill(),
-        ]),
+        Text(c?.title ?? 'New chat', maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: t.titleLarge?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -.3)),
         if (c != null)
           Text(
-            '${c.title} · ${engine.projectOf(c).name}${c.parent != null ? ' · helper' : ''}',
+            '${engine.projectOf(c).name} · ${modeLabels[c.mode] ?? c.mode}${c.parent != null ? ' · helper' : ''}',
             maxLines: 1, overflow: TextOverflow.ellipsis,
             style: t.labelMedium?.copyWith(color: cs.onSurfaceVariant),
           ),
@@ -156,7 +153,7 @@ class _ModelChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme, t = Theme.of(context).textTheme;
-    return Material(
+    return GlowEdge(child: Material(
       color: cs.surfaceContainerHigh,
       shape: const StadiumBorder(),
       child: InkWell(
@@ -172,7 +169,7 @@ class _ModelChip extends StatelessWidget {
           ]),
         ),
       ),
-    );
+    ));
   }
 }
 
@@ -545,10 +542,11 @@ class _Composer extends StatelessWidget {
           ),
         Container(
           decoration: BoxDecoration(color: cs.surfaceContainerHigh, borderRadius: BorderRadius.circular(30)),
-          padding: const EdgeInsets.fromLTRB(4, 4, 6, 4),
+          padding: const EdgeInsets.all(5),
           child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            IconButton(tooltip: 'Mode', onPressed: c == null ? null : () => showModeSheet(context, c), icon: Icon(modeIcons[c?.mode ?? 'normal'], color: cs.primary)),
-            if (!running) IconButton(tooltip: 'Attach files', onPressed: onAttach, icon: const Icon(Icons.add_circle_outline_rounded)),
+            // Every control is 56 tall, so icons, text and the send button share one centre line.
+            _Slot(IconButton(tooltip: 'Mode', onPressed: c == null ? null : () => showModeSheet(context, c), icon: Icon(modeIcons[c?.mode ?? 'normal'], color: cs.primary))),
+            if (!running) _Slot(IconButton(tooltip: 'Attach files', onPressed: onAttach, icon: const Icon(Icons.add_circle_outline_rounded))),
             Expanded(
               child: TextField(
                 controller: input,
@@ -558,16 +556,17 @@ class _Composer extends StatelessWidget {
                 decoration: InputDecoration(
                   hintText: listening ? 'Listening…' : running ? (redirect ? 'Redirect now…' : 'Steer while it works…') : 'Message ChatGPT',
                   border: InputBorder.none,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 14),
+                  isCollapsed: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 16),
                 ),
               ),
             ),
-            IconButton(
+            _Slot(IconButton(
               tooltip: 'Voice',
               onPressed: onMic,
               style: listening ? IconButton.styleFrom(backgroundColor: cs.secondaryContainer, foregroundColor: cs.onSecondaryContainer) : null,
               icon: Icon(listening ? Icons.graphic_eq_rounded : Icons.mic_none_rounded),
-            ),
+            )),
             MorphSendButton(
               running: running && input.text.trim().isEmpty,
               enabled: input.text.trim().isNotEmpty || files.isNotEmpty || running,
@@ -579,6 +578,14 @@ class _Composer extends StatelessWidget {
       ]),
     );
   }
+}
+
+/// A 56-tall box that centres a composer control on the send button's line.
+class _Slot extends StatelessWidget {
+  const _Slot(this.child);
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => SizedBox(height: 56, child: Center(child: child));
 }
 
 /// While a task runs: a round pause / resume button, redirect and stop, and how far along it is

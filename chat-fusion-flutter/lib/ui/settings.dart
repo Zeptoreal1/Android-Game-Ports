@@ -71,6 +71,12 @@ class SettingsScreen extends StatelessWidget {
                 SwitchListTile(title: const Text('Read files'), subtitle: const Text('Read and search the project folder'), value: s.read, onChanged: (v) => engine.update((x) => x.read = v)),
                 AskAutoOff(title: 'Write files', subtitle: 'Create and change files in the project', value: s.write, onChanged: (v) => engine.update((x) => x.write = v)),
                 AskAutoOff(title: 'Run commands', subtitle: 'Android shell, no root', value: s.exec, onChanged: (v) => engine.update((x) => x.exec = v)),
+                SwitchListTile(
+                  title: const Text('Come back when done'),
+                  subtitle: const Text('After ChatGPT works in other apps, return to Chat Fusion when the task ends'),
+                  value: s.returnToApp,
+                  onChanged: (v) => engine.update((x) => x.returnToApp = v),
+                ),
                 AskAutoOff(title: 'See the screen', subtitle: 'Screenshots and on-screen elements', value: s.phoneSee, onChanged: (v) => engine.update((x) => x.phoneSee = v)),
                 AskAutoOff(title: 'Control the phone', subtitle: 'Tap, swipe, type, open apps', value: s.phoneAct, onChanged: (v) => engine.update((x) => x.phoneAct = v)),
                 AskAutoOff(title: 'Phone files', subtitle: 'Shared storage (/sdcard); deleting always asks', value: s.files, onChanged: (v) => engine.update((x) => x.files = v)),

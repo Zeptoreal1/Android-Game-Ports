@@ -56,6 +56,7 @@ class _Run {
   bool denied = false;
   int mcpInFlight = 0;
   final images = <String>[]; // screenshot / file ids to attach to the next message
+  bool usedPhone = false; // this task worked in other apps: bring the user back when it ends
   String lastReply = '';
   String thinking = '';
   /// Files as they were before this task first changed them (null = did not exist).
@@ -94,6 +95,9 @@ class Engine extends ChangeNotifier {
   List<Chat> workersOf(Chat c) => chats.where((w) => w.parent == c.id).toList();
   _Run _rt(Chat c) => _runs.putIfAbsent(c.id, _Run.new);
   void toast(String s) => _toasts.add(s);
+
+  /// Whether Chat Fusion is on screen (set from the app lifecycle in main.dart).
+  bool foreground = true;
 
   Future<void> init({bool withPages = true}) async {
     await Store.init();
@@ -318,6 +322,7 @@ class Engine extends ChangeNotifier {
       '- Project "${projectOf(c).name}": ${folderOf(c)} (paths are relative to the app workspace; stay inside this project).',
       "- Commands run in Android's /system/bin/sh with toybox as the app's sandbox user: no root, no python/node/git by default. For things only the user can run (e.g. in Termux), use ask_user_to_run.",
       '- exec times out after 120 s unless you pass "timeout" (max 600) and has no stdin, so never run interactive commands. Never scan / or /proc.',
+      '- When the user asks for a file (a document, page, script, data, a game), create it with the write tool in this project folder. Every file you write shows up in the user\'s Space tab, where they can preview it, save it to Downloads or ask you to change it.',
       if (phoneOn) ...[
         '',
         '## Phone control',
@@ -405,6 +410,10 @@ class Engine extends ChangeNotifier {
     final open = RegExp(r'(fusion-tool\s*)?\{\s*"tool"\s*:').firstMatch(s);
     if (open != null) s = s.substring(0, open.start);
     s = s.replaceAll(RegExp(r'```(json|fusion[-\w]*)\s*$'), '');
+    // While streaming, the start of a tool block can show as a last line like "fus" or
+    // "```fusion-to": drop a final line that is only the beginning of a tool fence.
+    s = s.replaceAll(RegExp(r'\n\s*(`{1,3}\s*)?(fus|fusi|fusio|fusion|fusion-[a-z]*)\s*$'), '');
+    if (RegExp('```').allMatches(s).length.isOdd) s = s.replaceAll(RegExp(r'\n\s*```\s*$'), '');
     return s.replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
   }
 
@@ -494,7 +503,9 @@ class Engine extends ChangeNotifier {
     var rounds = 0, retries = 0;
     var sent = false;
     // A timed run keeps the app alive (foreground notification) even if persistent mode is off.
-    final keepAlive = c.timed && !settings.persistent;
+    // Every run keeps the app alive (a foreground notification), so it keeps going while the
+    // user, or ChatGPT, is in another app. Turned off again when no run is left.
+    final keepAlive = !settings.persistent;
     if (keepAlive) Native.raw('persistent', [true]);
     try {
       while (!rt.abort) {
@@ -603,7 +614,9 @@ class Engine extends ChangeNotifier {
       push(c, Item(kind: 'note', text: '$e'.replaceFirst('Exception: ', ''), error: true));
     } finally {
       await _pushChanges(c, rt);
-      if (keepAlive && !settings.persistent && !chats.any((x) => x != c && x.running && x.timed)) Native.raw('persistent', [false]);
+      if (keepAlive && !settings.persistent && !chats.any((x) => x != c && x.running)) Native.raw('persistent', [false]);
+      // ChatGPT sent the user into other apps: come back to the chat when the task ends.
+      if (rt.usedPhone && !foreground && settings.returnToApp) Native.raw('appToFront');
       _unlockPage(c);
       for (final it in c.items) { it.streaming = false; }
       if (!chats.any((x) => x.running)) Native.raw('phoneBarHide');
@@ -730,7 +743,8 @@ class Engine extends ChangeNotifier {
     Item? item;
     var lastText = '', stable = 0, resends = 0, attempts = 0, limitSwitched = false, slowNoted = false;
     while (true) {
-      await Future.delayed(const Duration(milliseconds: 800));
+      // Poll quickly (about 2.5 times a second); a finished turn is picked up within half a second.
+      await Future.delayed(const Duration(milliseconds: 400));
       if (rt.abort) { await p.stop(); return {'text': ''}; }
       final st = await p.status();
       if (st['ok'] != true) { if (st['loading'] == true) lastProgress = DateTime.now(); continue; }
@@ -791,7 +805,7 @@ class Engine extends ChangeNotifier {
         // Steer: an interrupt ends the current generation now; the steering goes out next.
         if (rt.interrupt && st['busy'] != true) { item.streaming = false; touch(c); return last; }
         // About 36 s with no change ends the turn even if a busy signal is stuck on.
-        if ((!busy && (st['lastComplete'] == true || stable >= 4)) || stable >= 45) {
+        if ((!busy && (st['lastComplete'] == true || stable >= 6)) || stable >= 90) {
           item.streaming = false;
           item.text = t;
           touch(c);
@@ -860,6 +874,10 @@ class Engine extends ChangeNotifier {
     final lead = byId(c.parent);
     if (lead != null) touch(lead);
     Native.raw('notify', ['Chat Fusion needs you', what]);
+    // In another app: ask on the floating pill too, so the user doesn't have to come back.
+    if (!foreground && phone['enabled'] == true) {
+      Native.async('phoneAsk', [what]).then((r) => a.resolve(r['allowed'] == true));
+    }
     final ok = await a.future;
     approvals.removeWhere((k, v) => v == a);
     card.status = prev;

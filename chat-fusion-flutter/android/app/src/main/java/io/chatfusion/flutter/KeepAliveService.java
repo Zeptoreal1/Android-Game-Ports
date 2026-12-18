@@ -44,7 +44,7 @@ public class KeepAliveService extends Service {
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, "persistent") : new Notification.Builder(this);
         Notification n = b.setSmallIcon(android.R.drawable.stat_notify_sync)
                 .setContentTitle("Chat Fusion is running")
-                .setContentText(McpServer.running() ? "Persistent mode · MCP server on" : "Persistent mode · tap to open")
+                .setContentText(McpServer.running() ? "Working · MCP server on · tap to open" : "Keeping your task running · tap to open")
                 .setContentIntent(open).setOngoing(true)
                 .addAction(new Notification.Action.Builder(null, "Stop", stop).build())
                 .build();
@@ -53,7 +53,7 @@ public class KeepAliveService extends Service {
         if (lock == null) {
             lock = ((PowerManager) getSystemService(POWER_SERVICE)).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "chatfusion:persistent");
             lock.setReferenceCounted(false);
-            lock.acquire(6 * 60 * 60 * 1000L); // capped at 6 hours per start
+            lock.acquire(25 * 60 * 60 * 1000L); // capped at 25 hours per start (Persistent runs last up to 24 h)
         }
         running = true;
         return START_STICKY;

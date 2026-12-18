@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +11,7 @@ import '../engine/models.dart';
 import '../engine/native.dart';
 import '../main.dart';
 import 'expressive.dart';
+import 'space.dart';
 import 'markdown.dart';
 
 /// What a step did, in words: a title ("Ran a command"), a detail line (the command, the path)
@@ -635,6 +637,19 @@ class _DiffPageState extends State<DiffPage> {
             TextSpan(text: '−$del', style: TextStyle(color: diffDelInk(cs))),
           ]), style: t.labelMedium?.copyWith(color: cs.onSurfaceVariant)),
         ]),
+        actions: [
+          if (cur != null && File('${Store.workspace.path}/${cur!.path}').existsSync())
+            TextButton.icon(
+              onPressed: () {
+                final rel = cur!.path, parts = rel.split('/');
+                final p = parts.length > 2 && parts[0] == 'projects' ? engine.projects.where((x) => x.id == parts[1]).firstOrNull : null;
+                openFilePreview(context, File('${Store.workspace.path}/$rel'), p);
+              },
+              icon: const Icon(Icons.visibility_outlined),
+              label: const Text('Preview'),
+            ),
+          const SizedBox(width: 6),
+        ],
       ),
       body: Column(children: [
         if (widget.diffs.length > 1)

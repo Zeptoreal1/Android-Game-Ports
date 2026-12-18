@@ -97,12 +97,15 @@ extension PhoneTools on Engine {
     if (level == 'off') return {'ok': false, 'error': '${see ? 'Seeing the screen' : 'Acting on the phone'} is turned off in Settings'};
     final what = describePhone(a);
     if (!await _approve(c, card, what, level)) return {'ok': false, 'error': 'The user denied this'};
-    Native.raw('phoneBar', ['Chat Fusion · $what']);
+    _rt(c).usedPhone = true;
+    Native.raw('phoneBar', [what]);
     return _phoneExec(c, card, a);
   }
 
   Future<Map<String, dynamic>> _phoneExec(Chat c, Item card, Map<String, dynamic> a) async {
-    Future<Map<String, dynamic>> n(String m, [List<Object?> args = const []]) => Native.async(m, args, const Duration(seconds: 90));
+    final waitMs = _i(a['ms'], 0) + _i(a['timeout_ms'], 0);
+    Future<Map<String, dynamic>> n(String m, [List<Object?> args = const []]) =>
+        Native.async(m, args, Duration(seconds: m == 'phoneWaitFor' ? 20 + waitMs ~/ 1000 : 25));
     switch ('${a['tool']}') {
       case 'phone_observe':
         final sw = Stopwatch()..start();
@@ -172,7 +175,7 @@ extension PhoneTools on Engine {
           final r = await _phoneExec(c, card, st)..remove('thumb');
           out.add({'step': i, 'tool': st['tool'], ...r});
           if (r['ok'] == false) break;
-          if (i < steps.length - 1) await Future.delayed(Duration(milliseconds: _i(a['delay_ms'], 300).clamp(0, 3000)));
+          if (i < steps.length - 1) await Future.delayed(Duration(milliseconds: _i(a['delay_ms'], 200).clamp(0, 3000)));
         }
         card.meta = '${out.length}/${steps.length} steps · ${sw.elapsedMilliseconds} ms';
         return {'ok': out.length == steps.length && out.every((r) => r['ok'] != false), 'ran': out.length, 'of': steps.length, 'results': out};

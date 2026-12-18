@@ -35,15 +35,19 @@ class _ChatFusionAppState extends State<ChatFusionApp> {
 
   String get _lookKey => '${engine.settings.dark}/${engine.settings.dynamicColor}/${engine.settings.seed}';
 
+  late final AppLifecycleListener _life;
+
   @override
   void initState() {
     super.initState();
     engine.addListener(_onEngine);
+    _life = AppLifecycleListener(onStateChange: (st) => engine.foreground = st == AppLifecycleState.resumed);
   }
 
   @override
   void dispose() {
     engine.removeListener(_onEngine);
+    _life.dispose();
     super.dispose();
   }
 

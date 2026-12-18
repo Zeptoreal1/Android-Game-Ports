@@ -458,30 +458,37 @@ public class PhoneControlService extends AccessibilityService {
 
     void showBar(String text) {
         main.post(() -> {
-            if (bar == null) buildBar();
-            barText.setText(text);
+            boolean fresh = bar == null;
+            if (fresh) buildBar();
+            setBarText(text);
             bar.setVisibility(View.VISIBLE);
+            if (fresh) enter();
         });
     }
 
     void hideBar() {
         main.post(() -> {
             if (bar == null) return;
-            try { ((WindowManager) getSystemService(WINDOW_SERVICE)).removeView(bar); } catch (Exception ignored) { }
+            final View v = bar;
             bar = null;
             if (pendingAsk != null) { pendingAsk.done("{\"ok\":true,\"allowed\":false}"); pendingAsk = null; }
+            v.animate().alpha(0f).translationY(-dp(10)).setDuration(160).withEndAction(() -> {
+                try { ((WindowManager) getSystemService(WINDOW_SERVICE)).removeView(v); } catch (Exception ignored) { }
+            }).start();
         });
     }
 
-    /** Shows Allow / Deny on the bar, over any app. */
+    /** Shows Allow / Deny on the pill, over any app. */
     void ask(String question, Callback cb) {
         main.post(() -> {
-            if (bar == null) buildBar();
+            boolean fresh = bar == null;
+            if (fresh) buildBar();
             if (pendingAsk != null) pendingAsk.done("{\"ok\":true,\"allowed\":false}");
             pendingAsk = cb;
             askText.setText(question);
             askRow.setVisibility(View.VISIBLE);
             bar.setVisibility(View.VISIBLE);
+            if (fresh) enter();
         });
     }
 
@@ -492,68 +499,154 @@ public class PhoneControlService extends AccessibilityService {
         if (cb != null) cb.done("{\"ok\":true,\"allowed\":" + allowed + "}");
     }
 
+    /** Opens Chat Fusion from here: the accessibility service may start activities from the background. */
+    void openSelf() {
+        main.post(() -> {
+            try {
+                Intent i = getPackageManager().getLaunchIntentForPackage(getPackageName());
+                if (i == null) i = new Intent(this, MainActivity.class);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                startActivity(i);
+            } catch (Exception e) {
+                if (MainActivity.current != null) MainActivity.current.bringToFront();
+            }
+        });
+    }
+
+    private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+
+    private void setBarText(String text) {
+        String t = text == null ? "" : text.replaceFirst("^Chat Fusion · ", "");
+        if (t.contentEquals(barText.getText())) return;
+        barText.animate().cancel();
+        barText.animate().alpha(0f).setDuration(80).withEndAction(() -> {
+            barText.setText(t);
+            barText.animate().alpha(1f).setDuration(120).start();
+        }).start();
+    }
+
+    private void enter() {
+        bar.setAlpha(0f);
+        bar.setTranslationY(-dp(12));
+        bar.animate().alpha(1f).translationY(0).setDuration(220).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+    }
+
+    /**
+     * The floating status pill shown while ChatGPT works in other apps: a pulsing dot, what it is
+     * doing, a button back to Chat Fusion and Stop. Allow / Deny appear under it when asked.
+     */
     private void buildBar() {
-        float d = getResources().getDisplayMetrics().density;
         bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor("#F0262725"));
-        bg.setCornerRadius(18 * d);
-        bg.setStroke((int) d, Color.parseColor("#3d5068"));
+        bg.setColor(Color.parseColor("#F2151619"));
+        bg.setCornerRadius(dp(28));
+        bg.setStroke(dp(1), Color.parseColor("#2EFFFFFF"));
         bar.setBackground(bg);
-        bar.setPadding((int) (14 * d), (int) (8 * d), (int) (8 * d), (int) (8 * d));
+        bar.setElevation(dp(10));
+        bar.setPadding(dp(14), dp(6), dp(6), dp(6));
 
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView dot = new TextView(this);
-        dot.setText("●  ");
-        dot.setTextColor(Color.parseColor("#63c795"));
-        row.addView(dot);
+        View dot = new View(this);
+        GradientDrawable dg = new GradientDrawable();
+        dg.setShape(GradientDrawable.OVAL);
+        dg.setColor(Color.parseColor("#7EE2A8"));
+        dot.setBackground(dg);
+        row.addView(dot, new LinearLayout.LayoutParams(dp(8), dp(8)));
+        android.animation.ObjectAnimator pulse = android.animation.ObjectAnimator.ofFloat(dot, "alpha", 1f, .25f);
+        pulse.setDuration(700);
+        pulse.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+        pulse.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+        pulse.start();
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setPadding(dp(10), 0, dp(8), 0);
+        TextView title = new TextView(this);
+        title.setText("Chat Fusion");
+        title.setTextColor(Color.parseColor("#99FFFFFF"));
+        title.setTextSize(11);
+        title.setLetterSpacing(.02f);
+        texts.addView(title);
         barText = new TextView(this);
-        barText.setTextColor(Color.parseColor("#eceeeb"));
-        barText.setTextSize(13);
-        barText.setMaxLines(2);
-        barText.setOnClickListener(v -> { if (MainActivity.current != null) MainActivity.current.bringToFront(); else openApp(getPackageName()); });
-        row.addView(barText, new LinearLayout.LayoutParams(0, -2, 1));
-        row.addView(button("Stop", "#ef8a8a", v -> {
+        barText.setTextColor(Color.WHITE);
+        barText.setTextSize(14);
+        barText.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        barText.setSingleLine(true);
+        barText.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        barText.setMaxWidth(dp(190));
+        texts.addView(barText);
+        texts.setOnClickListener(v -> openSelf());
+        row.addView(texts, new LinearLayout.LayoutParams(-2, -2));
+        row.addView(round("↩", "#2AFFFFFF", "#FFFFFF", v -> openSelf()));
+        View gap = new View(this);
+        row.addView(gap, new LinearLayout.LayoutParams(dp(6), 1));
+        row.addView(round("■", "#33FF6B6B", "#FF8A8A", v -> {
             if (pendingAsk != null) answer(false);
             if (MainActivity.current != null) MainActivity.current.emit("phoneStop", "{}");
-            barText.setText("Stopped");
+            setBarText("Stopped");
         }));
         bar.addView(row);
 
         askRow = new LinearLayout(this);
         askRow.setOrientation(LinearLayout.VERTICAL);
+        askRow.setPadding(dp(2), dp(8), dp(4), dp(4));
         askText = new TextView(this);
-        askText.setTextColor(Color.parseColor("#e8b866"));
-        askText.setTextSize(13);
-        askText.setPadding(0, (int) (6 * d), 0, (int) (4 * d));
+        askText.setTextColor(Color.parseColor("#F1D49A"));
+        askText.setTextSize(13.5f);
+        askText.setMaxWidth(dp(260));
         askRow.addView(askText);
         LinearLayout btns = new LinearLayout(this);
-        btns.addView(button("Allow", "#b0cbed", v -> answer(true)));
-        btns.addView(button("Deny", "#ef8a8a", v -> answer(false)));
+        btns.setPadding(0, dp(8), 0, 0);
+        btns.addView(pill("Allow", "#B9D3F5", "#0C1A2B", v -> answer(true)));
+        View g2 = new View(this);
+        btns.addView(g2, new LinearLayout.LayoutParams(dp(8), 1));
+        btns.addView(pill("Deny", "#2AFFFFFF", "#FFFFFF", v -> answer(false)));
         askRow.addView(btns);
         askRow.setVisibility(View.GONE);
         bar.addView(askRow);
 
+        int top = 0;
+        int res = getResources().getIdentifier("status_bar_height", "dimen", "android");
+        if (res > 0) top = getResources().getDimensionPixelSize(res);
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);
-        lp.gravity = Gravity.TOP;
-        lp.y = (int) (34 * d);
-        lp.horizontalMargin = 0.03f;
+        lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        lp.y = top + dp(6);
         ((WindowManager) getSystemService(WINDOW_SERVICE)).addView(bar, lp);
     }
 
-    private TextView button(String label, String color, View.OnClickListener l) {
-        float d = getResources().getDisplayMetrics().density;
+    private TextView round(String glyph, String bgColor, String fg, View.OnClickListener l) {
+        TextView b = new TextView(this);
+        b.setText(glyph);
+        b.setGravity(Gravity.CENTER);
+        b.setTextColor(Color.parseColor(fg));
+        b.setTextSize(15);
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(Color.parseColor(bgColor));
+        b.setBackground(g);
+        b.setLayoutParams(new LinearLayout.LayoutParams(dp(38), dp(38)));
+        b.setOnClickListener(l);
+        return b;
+    }
+
+    private TextView pill(String label, String bgColor, String fg, View.OnClickListener l) {
         TextView b = new TextView(this);
         b.setText(label);
-        b.setTextColor(Color.parseColor(color));
+        b.setGravity(Gravity.CENTER);
+        b.setTextColor(Color.parseColor(fg));
         b.setTextSize(14);
-        b.setPadding((int) (12 * d), (int) (8 * d), (int) (12 * d), (int) (8 * d));
+        b.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(Color.parseColor(bgColor));
+        g.setCornerRadius(dp(20));
+        b.setBackground(g);
+        b.setPadding(dp(18), dp(8), dp(18), dp(8));
         b.setOnClickListener(l);
         return b;
     }
