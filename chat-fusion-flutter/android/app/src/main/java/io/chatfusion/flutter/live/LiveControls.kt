@@ -79,12 +79,25 @@ internal class LiveControls(private val ax: AccessibilityService, private val li
     // The open part: the full status when it did not fit, and live captions.
     private val detail = TextView(ax).apply {
         textSize = 14.5f; setTextColor(0xFFCAC4D0.toInt()); setLineSpacing(dp(2f).toFloat(), 1f)
-        maxLines = 8; ellipsize = TextUtils.TruncateAt.END
+    }
+    // The whole text, scrollable, kept at the newest line (no cut-off).
+    private val detailScroll = ScrollView(ax).apply {
+        isVerticalScrollBarEnabled = false; isVerticalFadingEdgeEnabled = true; setFadingEdgeLength(dp(16f))
+        addView(detail)
     }
     private val detailBox = LinearLayout(ax).apply {
         orientation = LinearLayout.VERTICAL; visibility = View.GONE
         setPadding(dp(20f), 0, dp(18f), dp(12f))
-        addView(detail)
+        addView(detailScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+    }
+    private fun fitDetail() {
+        detail.post {
+            val cap = (ax.resources.displayMetrics.heightPixels * 0.4f).toInt()
+            val lp = detailScroll.layoutParams
+            val want = if (detail.height > cap) cap else LinearLayout.LayoutParams.WRAP_CONTENT
+            if (lp.height != want) { lp.height = want; detailScroll.layoutParams = lp }
+            detailScroll.post { detailScroll.fullScroll(View.FOCUS_DOWN) }
+        }
     }
     private var open = false
     private val collapse = Runnable { setOpen(false) }
@@ -219,9 +232,10 @@ internal class LiveControls(private val ax: AccessibilityService, private val li
         val t = text.trim()
         if (t.isEmpty()) return
         detail.text = if (who.isEmpty()) t else "$who: $t"
+        fitDetail()
         setOpen(true)
         root.removeCallbacks(collapse)
-        root.postDelayed(collapse, (3500L + t.length * 45L).coerceAtMost(12_000L))
+        root.postDelayed(collapse, (4000L + t.length * 45L).coerceAtMost(20_000L))
     }
 
     private fun setOpen(value: Boolean, sticky: Boolean = false) {

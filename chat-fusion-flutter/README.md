@@ -1,8 +1,13 @@
-# Chat Fusion 4.10.1 (Flutter, Material 3 Expressive)
+# Chat Fusion 4.10.2 (Flutter, Material 3 Expressive)
 
 A native Flutter rewrite of Chat Fusion. It sits next to the web-view app in `chat-fusion-android/`, which keeps working. It uses its own package name, `io.chatfusion.flutter`, so both can be installed side by side.
 
 ![Chat Fusion 4.2](../docs/flutter/promo-4.2.png)
+
+## 4.10.2
+
+- **Messages in Live always send:** in Live, what you type goes out right away. A message typed just as a run ended (queued for a next step that never came) is now sent as a new message instead of waiting forever.
+- **Full text:** the Live pill shows the AI's whole reply, scrollable and kept on the newest line, instead of cutting it off at 8 lines. In the chat, the reasoning and the code being written are open by default.
 
 ## 4.10.1
 

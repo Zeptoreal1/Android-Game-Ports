@@ -386,7 +386,8 @@ class Engine extends ChangeNotifier {
     if (files.isNotEmpty) _rt(c).images.addAll(files.map((f) => '${f['id']}'));
     final say = t.isEmpty ? '(see the attached file${files.length == 1 ? '' : 's'})' : t;
     c.steer.add(say);
-    final now = interrupt || c.mode == 'steer';
+    // In Live the AI is mid-conversation: what you type goes out now, not at the next step.
+    final now = interrupt || c.mode == 'steer' || c.mode == 'live';
     push(c, Item(kind: 'steer', text: say, status: now ? 'redirect' : 'queued')
       ..files = files.isEmpty ? null : [for (final f in files) {'name': f['name'], if (f['thumb'] != null) 'thumb': f['thumb']}]);
     for (final w in workersOf(c)) {
@@ -907,6 +908,14 @@ class Engine extends ChangeNotifier {
       } catch (e) {
         push(c, Item(kind: 'note', text: 'Could not build the file-change report: $e', error: true));
       }
+      // A message typed just as the run ended was queued for a next step that never came:
+      // send it now as a new message instead of leaving it waiting.
+      if (c.steer.isNotEmpty && !c.running && c.status != 'cancelled') {
+        final left = c.steer.join('\n');
+        c.steer.clear();
+        c.items.removeWhere((x) => x.kind == 'steer' && (x.status == 'queued' || x.status == 'redirect'));
+        Future.microtask(() => sendMessage(c, left));
+      }
     }
   }
 
@@ -1233,7 +1242,7 @@ class Engine extends ChangeNotifier {
           lastText = t; item.text = t; stable = 0; lastProgress = DateTime.now(); touch(c);
           if (rt.usedPhone && !foreground) {
             final shown = Engine.stripTools(t).trim();
-            if (shown.isNotEmpty) phoneBarLive(shown.length > 200 ? '…${shown.substring(shown.length - 200)}' : shown);
+            if (shown.isNotEmpty) phoneBarLive(shown.length > 1200 ? '…${shown.substring(shown.length - 1200)}' : shown);
           }
         } else { stable++; }
         if (rt.mcpInFlight > 0) { stable = 0; lastProgress = DateTime.now(); }

@@ -898,7 +898,8 @@ class ThinkingView extends StatefulWidget {
 
 class _ThinkingViewState extends State<ThinkingView> with SingleTickerProviderStateMixin {
   late final _shimmer = AnimationController(vsync: this, duration: const Duration(milliseconds: 1600))..repeat();
-  bool _open = false;
+  // Open by default: the full reasoning and the code being written show without a tap.
+  bool _open = true;
 
   @override
   void dispose() {
