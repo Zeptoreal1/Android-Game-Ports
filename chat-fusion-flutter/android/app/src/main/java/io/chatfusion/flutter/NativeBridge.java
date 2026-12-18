@@ -149,6 +149,31 @@ public class NativeBridge {
     }
     interface PhoneTask { void run(PhoneControlService p, PhoneControlService.Callback done) throws Exception; }
 
+    // ---- Live Assist (io.chatfusion.flutter.live) ---------------------------------------
+
+    private io.chatfusion.flutter.live.LiveSession.Reply liveReply(String cb) { return json -> act.reply(cb, json); }
+    @JavascriptInterface public void liveStart(String optsJson, String cb) {
+        PhoneControlService p = PhoneControlService.instance;
+        if (p == null) { act.reply(cb, "{\"ok\":false,\"error\":\"Turn on Chat Fusion in Android Settings → Accessibility first.\"}"); return; }
+        io.chatfusion.flutter.live.LiveSession.setEmitter((t, j) -> act.emit(t, j));
+        io.chatfusion.flutter.live.LiveSession.start(p, optsJson, liveReply(cb));
+    }
+    @JavascriptInterface public void liveEnd() { io.chatfusion.flutter.live.LiveSession.end("app"); }
+    @JavascriptInterface public void liveSet(String key, boolean on) { io.chatfusion.flutter.live.LiveSession.set(key, on); }
+    @JavascriptInterface public void liveFrame(boolean force, String cb) { io.chatfusion.flutter.live.LiveSession.frame(force, liveReply(cb)); }
+    @JavascriptInterface public void liveAct(String method, String paramsJson, String cb) { io.chatfusion.flutter.live.LiveSession.act(method, paramsJson, liveReply(cb)); }
+    @JavascriptInterface public void liveType(String text, boolean replaceAll, String cb) { io.chatfusion.flutter.live.LiveSession.type(text, replaceAll, liveReply(cb)); }
+    @JavascriptInterface public void liveKey(String key, String cb) { io.chatfusion.flutter.live.LiveSession.key(key, liveReply(cb)); }
+    @JavascriptInterface public void liveDraw(String json, String cb) { io.chatfusion.flutter.live.LiveSession.draw(json, liveReply(cb)); }
+    @JavascriptInterface public void livePoint(double x, double y) { io.chatfusion.flutter.live.LiveSession.point(x, y); }
+    @JavascriptInterface public void liveAnnounce(String text) { io.chatfusion.flutter.live.LiveSession.announce(text); }
+    @JavascriptInterface public void liveClear() { io.chatfusion.flutter.live.LiveSession.clear(); }
+    @JavascriptInterface public void liveStatusText(String text) { io.chatfusion.flutter.live.LiveSession.status(text); }
+    @JavascriptInterface public void liveSay(String text) { io.chatfusion.flutter.live.LiveSession.say(text); }
+    @JavascriptInterface public void liveStopSpeaking() { io.chatfusion.flutter.live.LiveSession.stopSpeaking(); }
+    @JavascriptInterface public void liveConfirm(String question, int seconds, String cb) { io.chatfusion.flutter.live.LiveSession.confirm(question, seconds, liveReply(cb)); }
+    @JavascriptInterface public String liveStats() { return io.chatfusion.flutter.live.LiveSession.stats(); }
+
     @JavascriptInterface public String phoneStatus() {
         try {
             return new JSONObject().put("enabled", PhoneControlService.instance != null)

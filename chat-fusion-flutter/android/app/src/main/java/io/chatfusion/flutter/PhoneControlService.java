@@ -60,7 +60,7 @@ public class PhoneControlService extends AccessibilityService {
     final OverlayBubble bubble = new OverlayBubble(this);
 
     @Override protected void onServiceConnected() { instance = this; }
-    @Override public boolean onUnbind(Intent i) { bubble.hide(); hideBar(); instance = null; return super.onUnbind(i); }
+    @Override public boolean onUnbind(Intent i) { io.chatfusion.flutter.live.LiveSession.end("accessibility off"); bubble.hide(); hideBar(); instance = null; return super.onUnbind(i); }
 
     void runOnMain(Runnable r) { main.post(r); }
     void runOnMainDelayed(Runnable r, long ms) { main.postDelayed(r, ms); }
@@ -70,6 +70,7 @@ public class PhoneControlService extends AccessibilityService {
     public void onAccessibilityEvent(AccessibilityEvent e) {
         if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && e.getPackageName() != null)
             foregroundPackage = e.getPackageName().toString();
+        io.chatfusion.flutter.live.LiveSession.onEvent(e);
     }
 
     // ---- geometry -----------------------------------------------------------------
