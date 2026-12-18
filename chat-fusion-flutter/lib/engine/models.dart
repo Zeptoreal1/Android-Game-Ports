@@ -88,6 +88,8 @@ class Chat {
   List<PlanStep> plan = [];
   /// Files the AI changed in this task (kept across continuations as a checkpoint).
   Set<String> touched = {};
+  /// Writing blocks by title: every version, ChatGPT's and the user's, oldest first.
+  Map<String, List<WritingVersion>> writings = {};
   DateTime updated = DateTime.now();
 
   bool get running => status == 'running' || status == 'paused';
@@ -99,6 +101,7 @@ class Chat {
         'status': running ? 'interrupted' : status, 'finished': finished, 'continuations': continuations, 'planApproved': planApproved,
         'workMinutes': workMinutes, 'workUntil': workUntil?.millisecondsSinceEpoch,
         'steer': steer, 'touched': touched.toList(),
+        'writings': {for (final e in writings.entries) e.key: [for (final v in e.value) v.toJson()]},
         'items': items.map((e) => e.toJson()).toList(), 'plan': plan.map((e) => e.toJson()).toList(),
         'updated': updated.millisecondsSinceEpoch,
       };
@@ -119,11 +122,27 @@ class Chat {
     c.workUntil = j['workUntil'] is num ? DateTime.fromMillisecondsSinceEpoch((j['workUntil'] as num).toInt()) : null;
     c.steer = [for (final s in (j['steer'] as List? ?? [])) '$s'];
     c.touched = {for (final s in (j['touched'] as List? ?? [])) '$s'};
+    if (j['writings'] is Map) {
+      for (final e in (j['writings'] as Map).entries) {
+        c.writings['${e.key}'] = [for (final v in (e.value as List? ?? [])) if (v is Map) WritingVersion.fromJson(v)];
+      }
+    }
     c.items = [for (final i in (j['items'] as List? ?? [])) Item.fromJson(Map<String, dynamic>.from(i))];
     c.plan = [for (final p in (j['plan'] as List? ?? [])) PlanStep(p['text'] ?? '', p['status'] ?? 'pending')];
     c.updated = DateTime.fromMillisecondsSinceEpoch(j['updated'] ?? 0);
     return c;
   }
+}
+
+/// One version of a writing block: who wrote it (agent | you) and when.
+class WritingVersion {
+  WritingVersion(this.text, this.by, this.at);
+  String text;
+  final String by;
+  DateTime at;
+  Map<String, dynamic> toJson() => {'text': text, 'by': by, 'at': at.millisecondsSinceEpoch};
+  static WritingVersion fromJson(Map j) =>
+      WritingVersion('${j['text'] ?? ''}', '${j['by'] ?? 'agent'}', DateTime.fromMillisecondsSinceEpoch((j['at'] as num?)?.toInt() ?? 0));
 }
 
 class Project {

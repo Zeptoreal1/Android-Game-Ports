@@ -8,6 +8,7 @@ import 'package:chat_fusion/engine/models.dart';
 import 'package:chat_fusion/main.dart';
 import 'package:chat_fusion/ui/chat.dart';
 import 'package:chat_fusion/ui/shell.dart';
+import 'package:chat_fusion/ui/writing.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -106,6 +107,30 @@ void main() {
       ..diffs = [diffText('notes/tags.json', '', '{\n  "work": ["standup", "roadmap"],\n  "ideas": ["app"]\n}\n')];
     c.items.add(pending);
     engine.approvals['w'] = Approval(pending, 'Write notes/tags.json (5 lines)');
+    // A writing block, its editor and version history.
+    final wr = Item(kind: 'assistant', text: "Here's a draft you can edit.\n\n```writing\n# Project instructions\n\nImplement a message editor with copy and editing controls.\n\n**Requirements**\n\n- Editable text content.\n- Markdown formatting support.\n- Copy the whole text with one tap.\n- Edits save on their own.\n- Works in light and dark themes.\n```", at: DateTime(2026, 12, 18, 17, 8));
+    final wc = Chat(id: 'wr', title: 'Project instructions', model: 'sol62')
+      ..items = [Item(kind: 'user', text: 'Write the instructions for the message editor'), wr];
+    wc.writings['Project instructions'] = [
+      WritingVersion("Implement a message editor with copy and editing controls.\n\n**Requirements**\n\n- Editable text content.\n- Markdown formatting support.\n- Copy the whole text with one tap.\n- Edits save on their own.\n- Works in light and dark themes.", 'agent', DateTime(2026, 12, 18, 17, 8)),
+      WritingVersion("Implement a fully functional message editor with native copy and editing controls.\n\n**Requirements**\n\n- Editable text content.\n- Markdown formatting support.\n- Copy the whole text with one tap.\n- Automatic saving of edits.\n- Responsive mobile and desktop layout.\n\nThe component must support both light and dark themes.", 'you', DateTime(2026, 12, 18, 17, 9)),
+    ];
+    engine.chats.add(wc);
+    engine.currentId = wc.id;
+    await shot(t, '2c-writing');
+    await shot(t, '2d-writing-editor', act: (t) async {
+      openWriting(t.element(find.byType(ChatScreen)), wc, 'Project instructions');
+      await t.pump(const Duration(milliseconds: 800));
+    }, dark: false);
+    await shot(t, '2e-writing-history', act: (t) async {
+      openWriting(t.element(find.byType(ChatScreen)), wc, 'Project instructions');
+      for (var i = 0; i < 8; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+      await t.tap(find.byIcon(Icons.history_rounded));
+      await t.pump(const Duration(milliseconds: 800));
+    }, dark: false);
+    engine.currentId = c.id;
     await shot(t, '3-approval', act: (t) async {
       await t.dragFrom(const Offset(200, 500), const Offset(0, -3000));
     });
@@ -141,16 +166,23 @@ void main() {
     File('$ws/budget.csv').writeAsStringSync('month,spent\nJan,420\nFeb,388\n');
     tab.value = 2;
     await shot(t, '10-space');
+    Directory('$ws/notes/work').createSync(recursive: true);
+    File('$ws/notes/work/standup.md').writeAsStringSync('Monday\n- ship the login fix\n');
+    File('$ws/notes/ideas.md').writeAsStringSync('# Ideas\n');
     await shot(t, '10b-space-folder', act: (t) async {
       await t.tap(find.text('Scratch'));
       await t.pump(const Duration(milliseconds: 600));
+      await t.tap(find.text('notes'));
+      await t.pump(const Duration(milliseconds: 400));
+      await t.tap(find.text('work'));
+      await t.pump(const Duration(milliseconds: 400));
     });
     await shot(t, '10c-space-preview', act: (t) async {
       await t.tap(find.text('Scratch'));
       await t.pump(const Duration(milliseconds: 600));
       await t.tap(find.text('tip.js'));
       await t.pump(const Duration(milliseconds: 800));
-    });
+    }, dark: false);
     tab.value = 3;
     await shot(t, '11-phone');
     tab.value = 4;

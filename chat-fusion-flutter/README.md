@@ -1,8 +1,14 @@
-# Chat Fusion 4.3.0 (Flutter, Material 3 Expressive)
+# Chat Fusion 4.4.0 (Flutter, Material 3 Expressive)
 
 A native Flutter rewrite of Chat Fusion. It sits next to the web-view app in `chat-fusion-android/`, which keeps working. It uses its own package name, `io.chatfusion.flutter`, so both can be installed side by side.
 
 ![Chat Fusion 4.2](../docs/flutter/promo-4.2.png)
+
+## 4.4.0
+- **Writing blocks:** ChatGPT can answer with a ```` ```writing ```` block (first line `# Title`, Markdown inside). It shows as a document card with copy and share; tap it for a full-screen editor with undo, redo, copy, share, version history (ChatGPT's versions and your edits, with restore) and an "Ask ChatGPT" bar that sends the current text with your request. A revised block with the same title becomes the next version. Edits save on their own.
+- **Files:** opening a file in Space gives an editor (saves as you type, undo/redo, copy, share, Markdown preview, open web pages, save to Downloads) with an "Ask ChatGPT to change it" bar.
+- **Space:** folders open in place as a tree with arrows and guide lines; the header shows file count and size, search, a + for new files and folders, and a menu (sort, collapse, new chat in the project, refresh).
+- **Composer:** fixed the gap between the message bar and the keyboard (the bar read the keyboard height from a place where it was always zero); the hint stays on one line.
 
 ## 4.3.0
 - **Space tab:** every project's folder and the files ChatGPT wrote. Tap a file to preview it (code, Markdown, images, web pages); tap "Change with ChatGPT" to start a chat that edits it; hold a file (or use the download button) to copy it into the phone's Downloads. The diff page has a Preview button for the changed file.

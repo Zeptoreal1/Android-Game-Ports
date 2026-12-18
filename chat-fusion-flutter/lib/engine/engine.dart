@@ -346,6 +346,10 @@ class Engine extends ChangeNotifier {
       '- Block types: {"type":"text","text"} · {"type":"stats","items":[{"label","value"}]} · {"type":"list","items":[{"title","subtitle"?,"icon"?}]} · {"type":"progress","label","value":0..1} · {"type":"table","columns":[...],"rows":[[...]]} · {"type":"callout","tone":"info|success|warning|error","text"} · {"type":"chips","items":["..."]} · {"type":"buttons","items":[{"label","send"}]} (tapping sends "send" as the user\'s next message) · {"type":"code","lang","text"} · {"type":"image","path"} (a workspace image) · {"type":"web","path","title"?} (opens a workspace HTML file, e.g. a game, in a preview).',
       '- icon names: file, folder, image, code, check, warning, error, phone, app, link, star, time, download, music, video, game.',
       '- fusion-ui is for showing; it never runs tools.',
+      '',
+      '## Writing blocks',
+      '- When you write something the user will copy, send or keep editing (an email, a message, a post, a letter, instructions, a plan, notes, a story), put it in a fenced block tagged `writing` whose first line is `# Title`, with Markdown inside. The app shows it as a document card the user can open, edit, copy and share.',
+      '- To revise a writing block, reply with a new `writing` block with exactly the same title and the full new text; it becomes the next version. Keep any short comment outside the block.',
     ].join('\n').replaceAll(RegExp(r'\n{3,}'), '\n\n');
   }
 

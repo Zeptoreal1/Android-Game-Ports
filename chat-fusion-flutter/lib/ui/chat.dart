@@ -10,6 +10,7 @@ import 'expressive.dart';
 import 'genui.dart';
 import 'markdown.dart';
 import 'sheets.dart';
+import 'writing.dart';
 import 'steps.dart';
 
 export 'sheets.dart';
@@ -327,7 +328,8 @@ class _UserBubble extends StatelessWidget {
   }
 }
 
-/// A reply, full width like a document. ```fusion-ui blocks render as real app UI.
+/// A reply, full width like a document. ```fusion-ui blocks render as real app UI, ```writing
+/// blocks as editable document cards.
 class _Reply extends StatelessWidget {
   const _Reply({required this.chat, required this.item});
   final Chat chat;
@@ -340,7 +342,11 @@ class _Reply extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: RichReply(
         text: text,
-        special: (lang, body, closed) => lang == 'fusion-ui' ? GenUi(source: body, chat: chat, closed: closed || !item.streaming) : null,
+        special: (lang, body, closed) => switch (lang) {
+          'fusion-ui' => GenUi(source: body, chat: chat, closed: closed || !item.streaming),
+          'writing' => WritingCard(chat: chat, item: item, source: body, closed: closed || !item.streaming),
+          _ => null,
+        },
       ),
     );
   }
@@ -524,7 +530,8 @@ class _Composer extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final c = chat;
     final running = c?.running ?? false;
-    final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
+    // The shell's Scaffold strips the keyboard inset from MediaQuery, so ask the view itself.
+    final keyboard = View.of(context).viewInsets.bottom > 0;
     return Padding(
       padding: EdgeInsets.fromLTRB(12, 4, 12, keyboard ? 8 : 88),
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -554,7 +561,8 @@ class _Composer extends StatelessWidget {
                 maxLines: 6,
                 textCapitalization: TextCapitalization.sentences,
                 decoration: InputDecoration(
-                  hintText: listening ? 'Listening…' : running ? (redirect ? 'Redirect now…' : 'Steer while it works…') : 'Message ChatGPT',
+                  hintText: listening ? 'Listening…' : running ? (redirect ? 'Redirect now…' : 'Steer it…') : 'Message ChatGPT',
+                  hintMaxLines: 1,
                   border: InputBorder.none,
                   isCollapsed: true,
                   contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 16),
@@ -585,7 +593,10 @@ class _Slot extends StatelessWidget {
   const _Slot(this.child);
   final Widget child;
   @override
-  Widget build(BuildContext context) => SizedBox(height: 56, child: Center(child: child));
+  Widget build(BuildContext context) => SizedBox(
+        height: 56,
+        child: Center(child: IconButtonTheme(data: IconButtonThemeData(style: IconButton.styleFrom(visualDensity: VisualDensity.compact)), child: child)),
+      );
 }
 
 /// While a task runs: a round pause / resume button, redirect and stop, and how far along it is

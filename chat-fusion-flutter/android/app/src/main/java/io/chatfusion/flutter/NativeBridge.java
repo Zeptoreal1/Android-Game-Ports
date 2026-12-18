@@ -580,6 +580,17 @@ public class NativeBridge {
         return f;
     }
 
+    /** Opens the system share sheet with some text. */
+    @JavascriptInterface public String shareText(String text, String subject) {
+        try {
+            Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text);
+            if (subject != null && !subject.isEmpty()) i.putExtra(Intent.EXTRA_SUBJECT, subject);
+            Intent chooser = Intent.createChooser(i, subject == null || subject.isEmpty() ? "Share" : subject);
+            act.runOnUiThread(() -> act.startActivity(chooser));
+            return ok(new JSONObject());
+        } catch (Exception e) { return err(e); }
+    }
+
     /** Copies a workspace file into the phone's public Downloads folder (MediaStore on 10+, no permission). */
     @JavascriptInterface public String saveToDownloads(String path) {
         try {

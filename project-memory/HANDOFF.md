@@ -186,3 +186,9 @@ Codex reads this file and CI.json at the start of repository work. The scheduled
 - **Header:** "Chat" title and `MysteryPill` removed; its sweep-gradient edge is now `GlowEdge` around the model chip.
 - **Tested here:** `flutter analyze` with no errors or warnings, 13 engine/diff tests, 15 screen goldens (`docs/flutter`), release APK arm64 versionName 4.3.0 (code 104).
 
+## Chat Fusion 4.4.0 Flutter (verified facts)
+- **Keyboard gap bug:** the shell's Scaffold removes the keyboard inset from MediaQuery, so `_Composer` saw 0 and kept its 88 px nav-bar padding above the keyboard. It now reads `View.of(context).viewInsets`. `test/composer_test.dart` checks the field ends within 24 px of the keyboard.
+- **Writing blocks** (`lib/ui/writing.dart`): versions are stored per chat in `Chat.writings[title]` (by `agent` or `you`); ChatGPT's version is added once its block is closed. Share uses the new `NativeBridge.shareText` (ACTION_SEND chooser), compiled only.
+- **Space** tree and file editor (`lib/ui/space.dart`): edits are written to the workspace file 600 ms after typing stops.
+- **Tested here:** `flutter analyze` with no errors or warnings, 14 tests, 18 screen goldens, release APK arm64 versionName 4.4.0 (code 105). Not run on a device.
+
