@@ -1,8 +1,12 @@
-# Chat Fusion 4.9.0 (Flutter, Material 3 Expressive)
+# Chat Fusion 4.10.0 (Flutter, Material 3 Expressive)
 
 A native Flutter rewrite of Chat Fusion. It sits next to the web-view app in `chat-fusion-android/`, which keeps working. It uses its own package name, `io.chatfusion.flutter`, so both can be installed side by side.
 
 ![Chat Fusion 4.2](../docs/flutter/promo-4.2.png)
+
+## 4.10.0
+
+- **Run Python and JavaScript:** new `run_code {language, code | file}` tool. Python 3.12 runs through Pyodide, with numpy, pandas, matplotlib and scipy loaded when the code imports them. JavaScript runs too. Both run in a hidden, sandboxed web view and return stdout, stderr and the last value. Python downloads once (about 10 MB) from cdn.jsdelivr.net. The shell (`exec`) is unchanged.
 
 ## 4.9.0
 

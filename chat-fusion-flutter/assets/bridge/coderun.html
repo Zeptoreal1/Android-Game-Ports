@@ -1,0 +1,23 @@
+<!doctype html><html><head><meta charset="utf-8"><script src="https://cdn.jsdelivr.net/pyodide/v0.27.7/full/pyodide.js"></script></head><body><script>
+var R = {};
+var py = null;
+function out(id, k, s) { R[id][k] += s + '\n'; }
+window.__run = function (id, lang, code) {
+  R[id] = { done: false, stdout: '', stderr: '', result: null };
+  var finish = function (v, e) { if (e) out(id, 'stderr', String(e && e.stack || e)); R[id].result = v === undefined ? null : String(v); R[id].done = true; };
+  if (lang === 'javascript') {
+    var log = function () { out(id, 'stdout', Array.prototype.map.call(arguments, function (x) { return typeof x === 'string' ? x : JSON.stringify(x); }).join(' ')); };
+    var c = { log: log, info: log, warn: log, error: function () { out(id, 'stderr', Array.prototype.join.call(arguments, ' ')); } };
+    try { Promise.resolve(new Function('console', '"use strict";return (async()=>{' + code + '\n})()')(c)).then(function (v) { finish(v); }, function (e) { finish(null, e); }); } catch (e) { finish(null, e); }
+    return 'started';
+  }
+  (py ? Promise.resolve(py) : loadPyodide().then(function (p) { py = p; return p; })).then(function (p) {
+    p.setStdout({ batched: function (s) { out(id, 'stdout', s); } });
+    p.setStderr({ batched: function (s) { out(id, 'stderr', s); } });
+    return p.loadPackagesFromImports(code).then(function () { return p.runPythonAsync(code); });
+  }).then(function (v) { finish(v); }, function (e) { finish(null, e); });
+  return 'started';
+};
+window.__take = function (id) { var r = R[id]; if (r && r.done) delete R[id]; return JSON.stringify(r || null); };
+window.__ready = true;
+</script></body></html>

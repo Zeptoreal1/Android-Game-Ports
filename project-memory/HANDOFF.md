@@ -251,3 +251,8 @@ Codex reads this file and CI.json at the start of repository work. The scheduled
 - Not verified on a device or on live chatgpt.com: the thinking toggle selector, image detection and download, the faster completion thresholds (a slow page could end a reply early; the second look guards this), and storage browsing on Android 11+.
 - Open (from user report, not addressed): when the app is swiped away from recents, the run ends while ChatGPT keeps generating. The keep-alive foreground service runs during tasks, but the page lives in the activity.
 
+## Chat Fusion 4.10.0 Flutter (verified facts)
+
+- `run_code` (`lib/engine/coderun.dart`, `assets/bridge/coderun.html`): Pyodide v0.27.7 from cdn.jsdelivr.net plus JavaScript in a hidden WebViewController; read-only (no approval). The HTML was checked in headless Chromium (JS, numpy import, a Python traceback). Not checked in an Android WebView, where the controller is not attached to a view.
+- Decision: no native python/node binaries (Android 10+ blocks running files from app storage; they would have to ship as jniLibs).
+

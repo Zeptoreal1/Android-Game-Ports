@@ -46,6 +46,7 @@ StepInfo stepInfo(Item it) {
     'write' => StepInfo(Icons.note_add_outlined, '${d?.isNew ?? false ? 'Created' : running ? 'Writing' : 'Wrote'} ${_base(a['path'])}', '${a['path'] ?? ''}',
         mono: true, added: d?.added ?? 0, removed: d?.removed ?? 0),
     'edit' => StepInfo(Icons.edit_outlined, '${running ? 'Editing' : 'Edited'} ${_base(a['path'])}', '${a['path'] ?? ''}', mono: true, added: d?.added ?? 0, removed: d?.removed ?? 0),
+    'run_code' => StepInfo(Icons.code_rounded, '${running ? 'Running' : 'Ran'} ${a['language'] ?? 'code'}', _one(a['file'] ?? a['code']), mono: true),
     'exec' => StepInfo(Icons.terminal_rounded, running ? 'Running a command' : 'Ran a command', _one(a['command']), mono: true),
     'shizuku_exec' => StepInfo(Icons.admin_panel_settings_outlined, running ? 'Running through Shizuku' : 'Ran through Shizuku', _one(a['command']), mono: true),
     'ask_user_to_run' => StepInfo(Icons.front_hand_outlined, 'A step for you', '${a['purpose'] ?? _one(a['command'])}'),

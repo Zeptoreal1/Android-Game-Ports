@@ -12,6 +12,7 @@ import 'diff.dart';
 import 'models.dart';
 import 'native.dart';
 import 'page.dart';
+import 'coderun.dart';
 import 'sandbox.dart';
 
 part 'tools_core.dart';
@@ -93,6 +94,7 @@ class _Run {
 bool isVideoPath(String path) => RegExp(r'\.(mp4|webm|mkv|mov|3gp|m4v)$', caseSensitive: false).hasMatch(path);
 
 class Engine extends ChangeNotifier {
+  final codeRunner = CodeRunner();
   final settings = Settings();
   final List<Chat> chats = [];
   final List<Project> projects = [Project('scratch', 'Scratch')];
@@ -439,6 +441,7 @@ class Engine extends ChangeNotifier {
         if (settings.read) ...['read {path, from?, to?} — read a file or list a folder', 'find {path?, name?, text?} — find files by glob name and/or regex text'],
         if (settings.write != 'off') ...['write {path, content} — create or replace a file', 'edit {path, old, new} — replace text that occurs exactly once'],
         if (settings.exec != 'off') 'exec {command, cwd?, timeout?} — run a shell command (Android /system/bin/sh and toybox; no root); output streams live',
+        'run_code {language: python|javascript, code?, file?, timeout?: 120} — run Python 3.12 (Pyodide: numpy, pandas, matplotlib, scipy and more load on import) or JavaScript in a sandbox and get stdout, stderr and the last value. file runs a .py/.js file from the project. Use it to calculate, test logic or check data like a code interpreter; it cannot touch phone files (pass data in the code).',
         'ask_user_to_run {command, cwd?, purpose, expect} — hand the user a step only they can do; you get their reply',
         'update_plan {steps:[{text, status: pending|in_progress|completed}]} — show or refresh the task plan',
         if (settings.workers && c.parent == null)
@@ -487,7 +490,7 @@ class Engine extends ChangeNotifier {
       '',
       '## Workspace',
       '- Project "${projectOf(c).name}": ${folderOf(c)} (paths are relative to the app workspace; stay inside this project).',
-      "- Commands run in Android's /system/bin/sh with toybox as the app's sandbox user: no root, no python/node/git by default. For things only the user can run (e.g. in Termux), use ask_user_to_run.",
+      "- Commands run in Android's /system/bin/sh with toybox as the app's sandbox user: no root, no python/node/git in the shell (use run_code for Python and JavaScript). For things only the user can run (e.g. in Termux), use ask_user_to_run.",
       '- exec times out after 120 s unless you pass "timeout" (max 600) and has no stdin, so never run interactive commands. Never scan / or /proc.',
       '- When the user asks for a file (a document, page, script, data, a game), create it with the write tool in this project folder. Every file you write shows up in the user\'s Space tab, where they can preview it, save it to Downloads or ask you to change it.',
       '- You can make images yourself (ChatGPT image generation) when asked: each image you make is saved into this project under images/ and shown in the chat with a save button.',

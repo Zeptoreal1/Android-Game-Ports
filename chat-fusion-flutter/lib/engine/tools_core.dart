@@ -1,7 +1,7 @@
 part of 'engine.dart';
 
 const _readOnlyTools = {
-  'read', 'find', 'update_plan', 'phone_observe', 'phone_find', 'phone_state', 'phone_wait_for', 'phone_list_apps', 'phone_wait',
+  'read', 'find', 'update_plan', 'run_code', 'phone_observe', 'phone_find', 'phone_state', 'phone_wait_for', 'phone_list_apps', 'phone_wait',
   'tool_list', 'tool_inspect', 'tool_logs',
 };
 
@@ -255,6 +255,20 @@ extension CoreTools on Engine {
         return {'ok': true, 'edited': a['path']};
       case 'exec':
         return _exec(c, card, a);
+      case 'run_code':
+        var code = '${a['code'] ?? ''}';
+        var lang = '${a['language'] ?? ''}';
+        if (a['file'] != null && '${a['file']}'.isNotEmpty) {
+          final f = File(_inProject(c, '${a['file']}'));
+          if (!await f.exists()) return {'ok': false, 'error': 'No file ${a['file']}'};
+          code = await f.readAsString();
+          if (lang.isEmpty) lang = f.path.endsWith('.py') ? 'python' : 'javascript';
+        }
+        if (code.trim().isEmpty) return {'ok': false, 'error': 'Give code or file'};
+        final sw = Stopwatch()..start();
+        final r = await codeRunner.run(lang.isEmpty ? 'python' : lang, code, timeout: Duration(seconds: ((num.tryParse('${a['timeout'] ?? 120}') ?? 120).toInt()).clamp(5, 600)));
+        card.meta = '${r['language'] ?? lang} · ${sw.elapsedMilliseconds} ms';
+        return r;
       case 'ask_user_to_run':
         card.text = '${a['command'] ?? ''}';
         final ok = await _approve(c, card, 'Step for you: ${a['purpose'] ?? 'run this'}', 'ask');
