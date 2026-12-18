@@ -1,0 +1,8 @@
+.dart_tool/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+*.iml
+android/local.properties
+android/.gradle/
+android/app/src/main/java/io/flutter/

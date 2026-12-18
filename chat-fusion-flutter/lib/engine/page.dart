@@ -1,0 +1,76 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/services.dart' show rootBundle;
+import 'package:webview_flutter/webview_flutter.dart';
+
+/// One ChatGPT page (chatgpt.com in a WebView) driven by the same page driver as the
+/// web-view app (assets/bridge/chatgpt-page.js, `window.__fusion`). ChatGPT's own scripts get
+/// no bridge to the app: the app only evaluates the driver's functions and reads their JSON.
+class ChatGptPage {
+  ChatGptPage._(this.controller);
+
+  final WebViewController controller;
+  static String? _shim, _driver;
+  String url = 'https://chatgpt.com/';
+  final _loaded = StreamController<String>.broadcast();
+  Stream<String> get onPage => _loaded.stream;
+
+  static Future<ChatGptPage> create() async {
+    _shim ??= await rootBundle.loadString('assets/bridge/page-start.js');
+    _driver ??= await rootBundle.loadString('assets/bridge/chatgpt-page.js');
+    final c = WebViewController();
+    final p = ChatGptPage._(c);
+    await c.setJavaScriptMode(JavaScriptMode.unrestricted);
+    await c.setNavigationDelegate(NavigationDelegate(
+      onPageStarted: (u) => c.runJavaScript(_shim!).catchError((_) {}),
+      onPageFinished: (u) async {
+        try {
+          await c.runJavaScript(_shim!);
+          await c.runJavaScript(_driver!);
+        } catch (_) {}
+        if (u.startsWith('https://chatgpt.com/')) p.url = u;
+        p._loaded.add(u);
+      },
+      onNavigationRequest: (r) {
+        final s = Uri.tryParse(r.url)?.scheme ?? '';
+        return (s == 'https' || s == 'http') ? NavigationDecision.navigate : NavigationDecision.prevent;
+      },
+    ));
+    await c.loadRequest(Uri.parse(p.url));
+    return p;
+  }
+
+  Future<void> load(String u) async {
+    url = u;
+    await controller.loadRequest(Uri.parse(u));
+  }
+
+  /// Runs `__fusion.<expr>` and returns its JSON result as a map.
+  Future<Map<String, dynamic>> call(String expr) async {
+    final js = "(function(){try{if(!window.__fusion)return JSON.stringify({ok:false,loading:true,error:'page loading'});"
+        'return JSON.stringify($expr);}catch(e){return JSON.stringify({ok:false,error:String(e)});}})()';
+    try {
+      Object? v = await controller.runJavaScriptReturningResult(js);
+      // Android returns the JSON string itself, sometimes quoted once more.
+      for (var i = 0; i < 2 && v is String; i++) {
+        try {
+          v = jsonDecode(v);
+        } catch (_) {
+          break;
+        }
+      }
+      if (v is Map) return Map<String, dynamic>.from(v);
+      return {'ok': false, 'error': 'no result'};
+    } catch (e) {
+      return {'ok': false, 'error': '$e'};
+    }
+  }
+
+  Future<Map<String, dynamic>> status() => call('__fusion.status()');
+  Future<Map<String, dynamic>> send(String text) => call('__fusion.send(${jsonEncode(text)})');
+  Future<Map<String, dynamic>> resend(String text, int usersBefore) => call('__fusion.resend(${jsonEncode(text)},$usersBefore)');
+  Future<Map<String, dynamic>> stop() => call('__fusion.stop()');
+  Future<Map<String, dynamic>> selectModel(Map<String, dynamic> model, String effort) =>
+      call('__fusion.selectModel(${jsonEncode(model)},${jsonEncode(effort)})');
+}

@@ -129,3 +129,14 @@ Codex reads this file and CI.json at the start of repository work. The scheduled
 - **UI:** a Material 3 layer, `assets/app/m3.css`, loaded after app.css. It covers shapes, type, top app bar, bottom sheets with a handle, M3 switch, segmented buttons, outlined fields, menus, navigation drawer, snackbar, a touch ripple (app.js `m3Touch`) and motion.
   - Colours still come from the theme tokens, so themes and theme_set are unchanged.
 - **Tested:** the preview only (shoot2 errors [], tm.js, tb.js, tcf.js). Not tested on a device.
+
+## Chat Fusion 4.0 Flutter, stage 1 (verified facts)
+- **User request:** "use the actual material 3 expressive use flutter". The user chose Flutter over Compose and over upgrading the web-view app.
+- **Project:** `chat-fusion-flutter/`, Flutter 3.50.3, Dart 3.14, `material_ui` 1.14.0. Package `io.chatfusion.flutter`, installs beside the web-view app.
+- **What `material_ui` provides:** `StyleVariant.material3Expressive` for icon, filled, text, outlined and elevated buttons and FABs; `LoadingIndicator(.contained)`; `MaterialShapes`; `MaterialShapeBorder`, which morphs when lerped.
+  - Not provided (built in `lib/ui/expressive.dart`): button groups, a morphing send button, spring curves.
+- **Engine port:** page driver unchanged, plus prompt, parse, send-and-wait and core tools. Phone control, Shizuku, MCP, tool builder, voice and projects are NOT ported yet.
+- **Gradle:** Maven Central returns 429 in the sandbox. Builds used a session-only `~/.gradle/init.d/mirror.gradle` that redirects Maven Central to maven-central.storage-download.googleapis.com. Nothing about this is in the repo.
+- **Tested:** `flutter analyze` (style notes only), engine unit tests (5 passing), and screen goldens rendered in `flutter test` (test/screens/out).
+  - The APK builds (arm64, 18.3 MB).
+  - Not run on a device; the WebView and ChatGPT parts are untested.
