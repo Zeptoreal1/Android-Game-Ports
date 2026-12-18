@@ -2,6 +2,7 @@
 // The ChatGPT page is not created here (no WebView in tests); everything else is the app.
 import 'dart:io';
 
+import 'package:chat_fusion/engine/diff.dart';
 import 'package:chat_fusion/engine/engine.dart';
 import 'package:chat_fusion/engine/models.dart';
 import 'package:chat_fusion/main.dart';
@@ -21,19 +22,31 @@ Future<void> loadFont(String family, List<String> files) async {
   await l.load();
 }
 
+const _before = '# Notes\n\nwork.md\nideas.md\nrecipes.md\n';
+const _after = '# Notes index\n\n## Work\n- work/standup.md\n- work/roadmap.md\n\n## Ideas\n- ideas/app.md\n\nrecipes.md\n';
+
 Chat sampleChat() {
   final c = Chat(id: 'demo', title: 'Organise my notes folder', model: 'sol62', effort: 'High');
   c.status = 'running';
+  final write = Item(kind: 'tool', tool: 'write', args: {'path': 'notes/INDEX.md', 'content': _after}, status: 'Done', ok: true, result: '{"ok": true}')
+    ..diffs = [diffText('notes/INDEX.md', _before, _after, maxLines: 160)];
+  final edit = Item(kind: 'tool', tool: 'edit', args: {'path': 'notes/work/standup.md'}, status: 'Done', ok: true, result: '{"ok": true}')
+    ..diffs = [diffText('notes/work/standup.md', 'Monday\n- ship it\n', 'Monday\n- ship the login fix\n- review PR\n')];
   c.items = [
     Item(kind: 'user', text: 'Sort the notes in this project into folders by topic and write an index'),
     Item(kind: 'assistant', text: "I'll look at what's there first, then make a plan.\n\n```fusion-tool\n{\"tool\":\"find\",\"name\":\"*.md\"}\n```"),
-    Item(kind: 'tool', tool: 'find', args: {'name': '*.md'}, status: 'Done', ok: true, result: '{"ok": true, "files": ["notes/a.md"]}'),
-    Item(kind: 'tool', tool: 'update_plan', args: {}, status: 'Done', ok: true, result: '{"ok": true}'),
-    Item(kind: 'assistant', text: 'Found 14 notes. Creating the folders now:\n\n```sh\nmkdir -p notes/work notes/ideas notes/recipes\n```'),
-    Item(kind: 'tool', tool: 'exec', args: {'command': 'mkdir -p notes/work notes/ideas notes/recipes'}, status: 'Done', ok: true, result: '{"ok": true, "exitCode": 0}'),
-    Item(kind: 'tool', tool: 'write', args: {'path': 'notes/INDEX.md', 'content': '# Index'}, status: 'Waiting for you'),
+    Item(kind: 'tool', tool: 'find', args: {'name': '*.md', 'path': 'notes'}, status: 'Done', ok: true, result: '{"ok": true, "files": ["notes/a.md"]}'),
+    Item(kind: 'tool', tool: 'exec', args: {'command': 'mkdir -p notes/work notes/ideas notes/recipes && mv notes/standup.md notes/work/'}, status: 'Done', ok: true, result: '{"ok": true, "exitCode": 0}'),
+    write,
+    edit,
+    Item(kind: 'assistant', text: 'Done. The notes are sorted into three topics.\n\n```fusion-ui\n{"title":"Notes sorted","blocks":[{"type":"stats","items":[{"label":"Notes","value":"14"},{"label":"Folders","value":"3"},{"label":"Moved","value":"11"}]},{"type":"progress","label":"Indexed","value":0.8},{"type":"chips","items":["work","ideas","recipes"]},{"type":"buttons","items":[{"label":"Show the index","send":"Show me INDEX.md"},{"label":"Undo","send":"Undo the move"}]}]}\n```\n\nWant me to tag each note as well?'),
+    Item(kind: 'changes', text: '2 files changed')..diffs = [write.diffs!.first, edit.diffs!.first],
+    Item(kind: 'user', text: 'Yes, tag them, and check the recipes for duplicates'),
+    Item(kind: 'tool', tool: 'exec', args: {'command': 'grep -l "^# " notes/recipes/*.md | sort | uniq -d'}, status: 'Running'),
   ];
-  c.plan = [PlanStep('List the notes', 'completed'), PlanStep('Make topic folders', 'completed'), PlanStep('Write INDEX.md', 'in_progress'), PlanStep('Move each note', 'pending')];
+  c.thinking = 'The user wants tags on each note.\nI should read the front matter of every file first so I do not overwrite existing tags.\nThen compare recipe titles to find duplicates.';
+  c.turnStarted = DateTime.now().subtract(const Duration(seconds: 23));
+  c.plan = [PlanStep('List the notes', 'completed'), PlanStep('Make topic folders', 'completed'), PlanStep('Write INDEX.md', 'completed'), PlanStep('Tag each note', 'in_progress')];
   return c;
 }
 
@@ -75,31 +88,58 @@ void main() {
       Chat(id: 'd', title: 'Book a table for Friday')..status = 'done',
       Chat(id: 'e', title: 'Weather app plan'),
     ]);
-    engine.projects.add(Project('p1', 'Website'));
+    engine.projects.add(Project('p1', 'Website')..repo = 'octo/website'..branch = 'main');
+    engine.settings.githubUser = 'octo';
     engine.currentId = c.id;
-    engine.approvals['w'] = Approval(c.items.last, 'Write notes/INDEX.md (24 lines)');
     tab.value = 0;
+    c.workMinutes = 240;
+    c.workUntil = DateTime.now().add(const Duration(minutes: 133));
     await shot(t, '1-chat');
     await shot(t, '2-chat-light', dark: false);
-    await shot(t, '3-model', act: (t) async {
+    await shot(t, '2b-reply-ui', act: (t) async {
+      await t.dragFrom(const Offset(200, 500), const Offset(0, 500));
+    });
+    // Approval waiting on a write, with its diff preview.
+    final pending = Item(kind: 'tool', tool: 'write', args: {'path': 'notes/tags.json'}, status: 'Waiting for you')
+      ..diffs = [diffText('notes/tags.json', '', '{\n  "work": ["standup", "roadmap"],\n  "ideas": ["app"]\n}\n')];
+    c.items.add(pending);
+    engine.approvals['w'] = Approval(pending, 'Write notes/tags.json (5 lines)');
+    await shot(t, '3-approval', act: (t) async {
+      await t.dragFrom(const Offset(200, 500), const Offset(0, -3000));
+    });
+    engine.approvals.clear();
+    c.items.remove(pending);
+    await shot(t, '4-model', act: (t) async {
       showModelSheet(t.element(find.byType(ChatScreen)), c);
       await t.pump(const Duration(milliseconds: 800));
     });
-    await shot(t, '4-modes', act: (t) async {
+    await shot(t, '5-modes', act: (t) async {
       showModeSheet(t.element(find.byType(ChatScreen)), c);
+      await t.pump(const Duration(milliseconds: 800));
+    });
+    await shot(t, '6-mystery', act: (t) async {
+      showMysteryCard(t.element(find.byType(ChatScreen)));
+      await t.pump(const Duration(milliseconds: 800));
+    });
+    await shot(t, '7-menu', act: (t) async {
+      showChatMenu(t.element(find.byType(ChatScreen)), c);
+      await t.pump(const Duration(milliseconds: 800));
+    });
+    await shot(t, '8-diff', act: (t) async {
+      Navigator.of(t.element(find.byType(ChatScreen))).push(MaterialPageRoute(builder: (_) => DiffPage(diffs: c.items.firstWhere((i) => i.kind == 'changes').diffs!)));
       await t.pump(const Duration(milliseconds: 800));
     });
     engine.approvals.clear();
     tab.value = 1;
-    await shot(t, '5-chats');
+    await shot(t, '9-chats');
     engine.phone = {'enabled': true};
     engine.shz = {'ok': true, 'installed': true, 'running': true, 'granted': false};
     tab.value = 2;
-    await shot(t, '6-phone');
+    await shot(t, '10-phone');
     tab.value = 3;
-    await shot(t, '7-tools');
+    await shot(t, '11-tools');
     tab.value = 4;
-    await shot(t, '8-settings', dark: false);
+    await shot(t, '12-settings', dark: false);
     tab.value = 0;
     c.status = 'idle';
   });

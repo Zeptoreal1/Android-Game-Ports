@@ -124,12 +124,19 @@
     var t = head ? (head.textContent || '').replace(/copy( code)?|edit/ig, '').trim() : '';
     return /^[\w+#.-]{1,20}$/.test(t) ? t.toLowerCase() : '';
   }
+  var CODEBOX = 'pre, .cm-editor';
+  function codeText(el) {
+    var lines = $all('.cm-line', el);
+    if (lines.length) return lines.map(function (l) { return l.textContent; }).join('\n');
+    var c = el.querySelector('code') || el.querySelector('.cm-content') || el;
+    return c.textContent || '';
+  }
   function mdText(el) {
-    if (el.tagName === 'PRE') {
-      var c = el.querySelector('code') || el;
-      return '```' + codeLang(el) + '\n' + (c.textContent || '').replace(/\n$/, '') + '\n```';
+    if (el.matches && el.matches(CODEBOX)) {
+      var box = el.closest('pre') || el;
+      return '```' + codeLang(box) + '\n' + codeText(el).replace(/\n$/, '') + '\n```';
     }
-    if (!el.querySelector('pre')) return el.innerText || el.textContent || '';
+    if (!el.querySelector(CODEBOX)) return el.innerText || el.textContent || '';
     var parts = [];
     for (var i = 0; i < el.children.length; i++) { var t = mdText(el.children[i]); if (t.trim()) parts.push(t.replace(/^\n+|\n+$/g, '')); }
     return parts.join('\n\n');
@@ -139,15 +146,42 @@
     if (!el) return null;
     var md = el.querySelector('[data-assistant-markdown-root], .markdown') || el;
     var text = mdText(md).replace(/^\s*ChatGPT said:?\s*/i, '');
-    var code = $all('pre', md).map(function (pre) {
-      var c = pre.querySelector('code');
-      var cls = c ? String(c.className || '') : '';
-      var lang = (cls.match(/language-([\w-]+)/) || [])[1] || '';
-      return { lang: lang, text: (c || pre).textContent };
+    var code = $all(CODEBOX, md).filter(function (b) { return !(b.tagName !== 'PRE' && b.closest('pre')); }).map(function (box) {
+      return { lang: codeLang(box.closest('pre') || box), text: codeText(box) };
     });
     return { text: text, code: code, id: el.getAttribute('data-message-id') || '' };
   }
 
+  function lastSnap() {
+    var m = assistantMessages().pop();
+    if (!m) return { id: '', text: '' };
+    var r = readMessage(m);
+    return { id: r.id, text: (r.text || '').slice(0, 400) };
+  }
+  // Is the newest assistant message the answer to the message we sent? It must come after the
+  // newest user message and differ from the message that was last before sending (ids when the
+  // page has them, else the text). Counting messages is not enough: long chats unmount turns.
+  function fresh(last) {
+    var s = state.lastSend;
+    if (!last || !s) return false;
+    var u = userMessages().pop();
+    if (u && !(u.compareDocumentPosition(last) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
+    var id = last.getAttribute('data-message-id') || '';
+    if (s.prevId) return id !== s.prevId;
+    if (id && !s.prevText) return true;
+    var t = (readMessage(last).text || '').slice(0, 400);
+    return t !== s.prevText || userMessages().length > s.users;
+  }
+  // What ChatGPT shows while it reasons (the "Thinking" line and any visible summary).
+  function thinkingText() {
+    var turns = $all(TURN), last = turns[turns.length - 1];
+    if (!last || last.querySelector(USER)) return '';
+    var c = last.cloneNode(true);
+    $all('.markdown, [data-assistant-markdown-root], button[data-testid*="copy" i], .turn-action-controls, .sr-only', c).forEach(function (x) { x.remove(); });
+    var t = (c.innerText || c.textContent || '').split('\n').map(function (l) { return l.trim(); })
+      .filter(function (l) { return l && !/^(chatgpt said:?|you said:?)$/i.test(l); }).join('\n');
+    return t.slice(-700);
+  }
   function busy() {
     var s = $(STOP);
     if (s && visible(s)) return true;
@@ -357,7 +391,7 @@
       return {
         ok: true, url: location.href, title: document.title,
         composer: !!composer, signedIn: !!composer && !loginBtn,
-        busy: busy(), assistantCount: msgs.length, userCount: userMessages().length,
+        busy: busy(), assistantCount: msgs.length, userCount: userMessages().length, fresh: fresh(last), thinking: thinkingText(),
         lastComplete: !!(last && ((last.hasAttribute('data-message-complete') && last.getAttribute('data-message-complete') !== 'false') || (last.closest(TURN) && last.closest(TURN).querySelector(COMPLETE)) || (last.parentElement && last.parentElement.parentElement && last.parentElement.parentElement.querySelector(COMPLETE)))),
         limit: limitText(),
         last: readMessage(last), model: modelBtn ? (modelBtn.innerText || '').trim() : '',
@@ -379,8 +413,8 @@
     send: function (text) {
       if (busy()) return { ok: false, error: 'ChatGPT is still answering' };
       if (!setComposer(text)) return { ok: false, error: 'ChatGPT composer not found — sign in first' };
-      var seq = ++state.sendSeq;
-      state.lastSend = { seq: seq, status: 'queued', baseline: assistantMessages().length, users: userMessages().length };
+      var seq = ++state.sendSeq, snap = lastSnap();
+      state.lastSend = { seq: seq, status: 'queued', baseline: assistantMessages().length, users: userMessages().length, prevId: snap.id, prevText: snap.text };
       setTimeout(function () { clickSend(seq, 0); }, 150);
       return { ok: true, seq: seq, baseline: state.lastSend.baseline, users: state.lastSend.users };
     },
@@ -396,7 +430,8 @@
       var want = String(text).trim();
       if (!have || have.slice(0, 40) !== want.slice(0, 40)) { if (!setComposer(text)) return { ok: false, error: 'could not type into ChatGPT' }; }
       var seq = ++state.sendSeq;
-      state.lastSend = { seq: seq, status: 'queued', baseline: assistantMessages().length, users: usersBefore, resend: true };
+      var prev = state.lastSend || {};
+      state.lastSend = { seq: seq, status: 'queued', baseline: assistantMessages().length, users: usersBefore, resend: true, prevId: prev.prevId || '', prevText: prev.prevText || '' };
       setTimeout(function () { clickSend(seq, 0); }, 250);
       return { ok: true, seq: seq, retyped: !have };
     },

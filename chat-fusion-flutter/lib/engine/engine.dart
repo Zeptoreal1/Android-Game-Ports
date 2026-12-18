@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import 'diff.dart';
 import 'models.dart';
 import 'native.dart';
 import 'page.dart';
@@ -13,6 +14,7 @@ part 'tools_core.dart';
 part 'tools_phone.dart';
 part 'builder.dart';
 part 'mcp.dart';
+part 'github.dart';
 
 /// ChatGPT models as the picker names them (same catalogue and patterns as the web-view app).
 class ModelInfo {
@@ -55,6 +57,9 @@ class _Run {
   int mcpInFlight = 0;
   final images = <String>[]; // screenshot / file ids to attach to the next message
   String lastReply = '';
+  String thinking = '';
+  /// Files as they were before this task first changed them (null = did not exist).
+  final originals = <String, String?>{};
   final sigs = <String>[];
   final started = DateTime.now();
   final execs = <String>{}; // native exec callback ids, killed on Stop
@@ -96,7 +101,7 @@ class Engine extends ChangeNotifier {
     final j = await Store.load();
     settings.load(Map<String, dynamic>.from(j['settings'] ?? {}));
     for (final p in (j['projects'] as List? ?? [])) {
-      if (p is Map && p['id'] != 'scratch') projects.add(Project('${p['id']}', '${p['name']}'));
+      if (p is Map && p['id'] != 'scratch') projects.add(Project.fromJson(p));
     }
     for (final p in projects) {
       await Directory('${Store.workspace.path}/${p.folder}').create(recursive: true);
@@ -131,8 +136,8 @@ class Engine extends ChangeNotifier {
   void touch([Chat? c]) {
     if (c != null) c.updated = DateTime.now();
     notifyListeners();
-    _saveTimer?.cancel();
-    _saveTimer = Timer(const Duration(milliseconds: 400), save);
+    // At most one save every 1.5 s: encoding every chat on each streaming tick caused jank.
+    _saveTimer ??= Timer(const Duration(milliseconds: 1500), () { _saveTimer = null; save(); });
   }
 
   Future<void> save() => Store.save({
@@ -247,6 +252,13 @@ class Engine extends ChangeNotifier {
     touch(c);
   }
 
+  /// Always-On work time in minutes (0 = until done). For a running chat the time counts from now.
+  void setWorkMinutes(Chat c, int m) {
+    c.workMinutes = m.clamp(0, 1440);
+    if (c.running) c.workUntil = m > 0 ? DateTime.now().add(Duration(minutes: m)) : null;
+    touch(c);
+  }
+
   void approvePlan(Chat c) {
     c.planApproved = true;
     _start(c, 'Plan approved. Execute it now, step by step, keeping the plan updated with update_plan. When everything is done and verified, call session_finish.',
@@ -267,6 +279,8 @@ class Engine extends ChangeNotifier {
           'agents {action: spawn|send|read|list|wait, name?, task?, message?, timeout_s?} — helper chats (subagents), each its own ChatGPT chat working in parallel; wait blocks until the named (or all) helpers finish',
         ...phoneToolLines(),
         ...builderToolLines(),
+        if (settings.githubUser.isNotEmpty && projectOf(c).repo != null)
+          'github_pr {title, body?, branch?} — open a pull request on ${projectOf(c).repo} with every change in this project since it was imported (the user sees the diff and approves)',
         if (settings.themeTool) 'theme_set {accent: "#hex", dark?: bool} — restyle Chat Fusion: one accent colour builds the whole Material palette',
         if (settings.finish) 'session_finish {summary} — say the WHOLE task is complete and verified (ends Always-On)',
       ];
@@ -320,7 +334,13 @@ class Engine extends ChangeNotifier {
           : '- When the whole task is done, call session_finish with a short summary.',
       '- Messages starting with [Steering] are the user correcting you mid-task: apply them at once.',
       '- The user approves actions when their settings ask for it. A denied call is final — do not retry it another way.',
-      '- Be concise in chat; put the work in the tools.',
+      '- Be concise in chat; put the work in the tools. Do not use emoji.',
+      '',
+      '## Showing results in the app',
+      '- To show the user something better than plain text (a summary, stats, a list of files, a choice, a progress report, a web page or game you built), reply with a fenced block tagged `fusion-ui` holding one JSON object: {"title"?, "blocks": [...]}.',
+      '- Block types: {"type":"text","text"} · {"type":"stats","items":[{"label","value"}]} · {"type":"list","items":[{"title","subtitle"?,"icon"?}]} · {"type":"progress","label","value":0..1} · {"type":"table","columns":[...],"rows":[[...]]} · {"type":"callout","tone":"info|success|warning|error","text"} · {"type":"chips","items":["..."]} · {"type":"buttons","items":[{"label","send"}]} (tapping sends "send" as the user\'s next message) · {"type":"code","lang","text"} · {"type":"image","path"} (a workspace image) · {"type":"web","path","title"?} (opens a workspace HTML file, e.g. a game, in a preview).',
+      '- icon names: file, folder, image, code, check, warning, error, phone, app, link, star, time, download, music, video, game.',
+      '- fusion-ui is for showing; it never runs tools.',
     ].join('\n').replaceAll(RegExp(r'\n{3,}'), '\n\n');
   }
 
@@ -381,6 +401,10 @@ class Engine extends ChangeNotifier {
       if (m != null) a -= m.group(0)!.length;
       s = s.substring(0, a) + s.substring(sp.$2);
     }
+    // A tool call still being written (no closing brace yet) is hidden too, with its label.
+    final open = RegExp(r'(fusion-tool\s*)?\{\s*"tool"\s*:').firstMatch(s);
+    if (open != null) s = s.substring(0, open.start);
+    s = s.replaceAll(RegExp(r'```(json|fusion[-\w]*)\s*$'), '');
     return s.replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
   }
 
@@ -390,6 +414,7 @@ class Engine extends ChangeNotifier {
     if (c.running) { steerChat(c, text); return; }
     c.continuations = 0;
     c.finished = null;
+    c.workUntil = c.timed ? DateTime.now().add(Duration(minutes: c.workMinutes)) : null;
     if (c.mode == 'plan') c.planApproved = false;
     final u = push(c, Item(kind: 'user', text: text, image: files.where((f) => f['thumb'] != null).firstOrNull?['thumb']));
     if (files.isNotEmpty) u.meta = files.map((f) => f['name']).join(', ');
@@ -436,12 +461,22 @@ class Engine extends ChangeNotifier {
     final done = c.plan.where((s) => s.status == 'completed').length;
     final open = c.plan.where((s) => s.status != 'completed').map((s) => s.text).take(8).toList();
     return [
-      '[Checkpoint · continuation ${c.continuations}/${settings.alwaysBudget}',
+      c.timed && c.workUntil != null
+          ? '[Checkpoint · continuation ${c.continuations} · ${_left(c)} of the ${fmtMinutes(c.workMinutes)} work session left'
+          : '[Checkpoint · continuation ${c.continuations}/${settings.alwaysBudget}',
       if (c.plan.isNotEmpty) ' · plan $done/${c.plan.length} done${open.isEmpty ? '' : '; remaining: ${open.join('; ')}'}',
       if (c.touched.isNotEmpty) ' · files changed: ${c.touched.take(12).join(', ')}',
-      '. When everything is complete and verified, call session_finish.]',
+      c.timed ? '. Keep improving, testing and verifying the work until the session ends; call session_finish when a milestone is complete.]'
+          : '. When everything is complete and verified, call session_finish.]',
     ].join();
   }
+
+  String _left(Chat c) {
+    final m = c.workUntil == null ? 0 : c.workUntil!.difference(DateTime.now()).inMinutes.clamp(0, 1 << 20);
+    return fmtMinutes(m);
+  }
+
+  bool _timeLeft(Chat c) => c.timed && c.workUntil != null && DateTime.now().isBefore(c.workUntil!);
 
   static bool recoverable(Object e) {
     final s = '$e'.toLowerCase();
@@ -458,6 +493,9 @@ class Engine extends ChangeNotifier {
     var payload = firstPayload;
     var rounds = 0, retries = 0;
     var sent = false;
+    // A timed run keeps the app alive (foreground notification) even if persistent mode is off.
+    final keepAlive = c.timed && !settings.persistent;
+    if (keepAlive) Native.raw('persistent', [true]);
     try {
       while (!rt.abort) {
         try {
@@ -487,7 +525,10 @@ class Engine extends ChangeNotifier {
             if (rt.abort) break;
             await _boundary(c);
             payload = results.join('\n') + _steering(c);
-            if (c.finished != null) {
+            if (c.finished != null && _timeLeft(c)) {
+              push(c, Item(kind: 'note', text: 'Milestone: ${c.finished}. Working on — ${_left(c)} left of the session.', status: 'continue'));
+              c.finished = null;
+            } else if (c.finished != null) {
               await _attachPending(c);
               await pages[c.id]?.send(payload);
               break;
@@ -501,8 +542,29 @@ class Engine extends ChangeNotifier {
             break;
           }
           final keepGoing = c.mode == 'always' || c.mode == 'steer' || c.mode == 'parallel' || (c.mode == 'plan' && c.planApproved) || c.parent != null;
-          if (!keepGoing || c.finished != null || !settings.finish) break;
+          if (!keepGoing || !settings.finish) break;
           if (rt.denied) { push(c, Item(kind: 'note', text: 'Always-On stopped: an action was denied, so it needs you.')); break; }
+          if (c.timed) {
+            if (!_timeLeft(c)) {
+              push(c, Item(kind: 'note', text: 'Work session over: ${fmtMinutes(c.workMinutes)} done after ${c.continuations} continuations.', status: 'finished'));
+              break;
+            }
+            if (c.finished != null) {
+              push(c, Item(kind: 'note', text: 'Milestone: ${c.finished}. Working on — ${_left(c)} left of the session.', status: 'continue'));
+              c.finished = null;
+            }
+            final norm = stripTools(text).replaceAll(RegExp(r'\s+'), ' ').trim();
+            rt.sigs.add('reply:$norm');
+            if (norm.isNotEmpty && rt.sigs.length >= 3 && rt.sigs.reversed.take(3).every((x) => x == 'reply:$norm')) {
+              push(c, Item(kind: 'note', text: 'Work session stopped: ChatGPT gave the same answer three times in a row without doing anything.', error: true));
+              break;
+            }
+            c.continuations++;
+            push(c, Item(kind: 'note', text: 'Continuing · ${_left(c)} left', status: 'continue'));
+            payload = '$continueText\n${_checkpoint(c)}';
+            continue;
+          }
+          if (c.finished != null) break;
           if (c.continuations >= settings.alwaysBudget) {
             push(c, Item(kind: 'note', text: 'Always-On stopped: ${settings.alwaysBudget} continuations used (the budget in Settings).'));
             break;
@@ -522,10 +584,12 @@ class Engine extends ChangeNotifier {
           payload = '$continueText\n${_checkpoint(c)}';
         } catch (e) {
           if (rt.abort) break;
-          if (!recoverable(e) || retries >= settings.retryLimit) rethrow;
+          // A timed session gets more patience: up to 10 tries, waiting up to a minute between.
+          final limit = c.timed && _timeLeft(c) ? (settings.retryLimit < 10 ? 10 : settings.retryLimit) : settings.retryLimit;
+          if (!recoverable(e) || retries >= limit) rethrow;
           retries++;
-          push(c, Item(kind: 'note', text: 'Connection problem (${'$e'.replaceFirst('Exception: ', '')}). Recovering — try $retries of ${settings.retryLimit}.'));
-          await Future.delayed(Duration(seconds: 3 * retries));
+          push(c, Item(kind: 'note', text: 'Connection problem (${'$e'.replaceFirst('Exception: ', '')}). Recovering — try $retries of $limit.'));
+          await Future.delayed(Duration(seconds: (5 * retries).clamp(3, 60)));
           _applied.remove(c.id);
           await pages[c.id]?.load(c.url ?? 'https://chatgpt.com/');
           if (sent) payload = '$continueText\n${_checkpoint(c)}';
@@ -538,11 +602,27 @@ class Engine extends ChangeNotifier {
       c.status = 'error';
       push(c, Item(kind: 'note', text: '$e'.replaceFirst('Exception: ', ''), error: true));
     } finally {
+      await _pushChanges(c, rt);
+      if (keepAlive && !settings.persistent && !chats.any((x) => x != c && x.running && x.timed)) Native.raw('persistent', [false]);
       _unlockPage(c);
       for (final it in c.items) { it.streaming = false; }
       if (!chats.any((x) => x.running)) Native.raw('phoneBarHide');
       touch(c);
     }
+  }
+
+  /// The task's file changes as one card: every file it wrote or edited, before vs now.
+  Future<void> _pushChanges(Chat c, _Run rt) async {
+    if (rt.originals.isEmpty || c.parent != null) return;
+    final diffs = <FileDiff>[];
+    for (final e in rt.originals.entries.take(40)) {
+      final f = File('${Store.workspace.path}/${e.key}');
+      final now = await f.exists() ? await f.readAsString().catchError((_) => '') : null;
+      if (now == e.value) continue;
+      diffs.add(diffText(e.key, e.value, now, maxLines: 300));
+    }
+    rt.originals.clear();
+    if (diffs.isNotEmpty) push(c, Item(kind: 'changes')..diffs = diffs);
   }
 
   Future<void> _waitSlot(Chat c) async {
@@ -641,6 +721,9 @@ class Engine extends ChangeNotifier {
     if (sent['ok'] != true) throw Exception('${sent['error'] ?? 'Could not send'}');
     onSent?.call();
     rt.interrupt = false;
+    rt.thinking = '';
+    c.thinking = '';
+    c.turnStarted = DateTime.now();
     var baseline = (sent['baseline'] as num?)?.toInt() ?? 0;
     final usersBefore = (sent['users'] as num?)?.toInt() ?? 0;
     var sentAt = DateTime.now(), lastProgress = DateTime.now();
@@ -677,7 +760,8 @@ class Engine extends ChangeNotifier {
       final userCount = (st['userCount'] as num?)?.toInt() ?? 0;
       final busy = st['busy'] == true || rt.mcpInFlight > 0;
       final confirmed = send['status'] == 'sent' && send['sentAt'] != null && DateTime.now().millisecondsSinceEpoch - (send['sentAt'] as num) > 2500;
-      final went = item != null || busy || confirmed || userCount > usersBefore || assistantCount > baseline;
+      final isNew = st.containsKey('fresh') ? st['fresh'] == true : assistantCount > baseline;
+      final went = item != null || busy || confirmed || userCount > usersBefore || isNew;
       final stuck = send['status'] == 'failed' || send['status'] == 'stuck';
       if (!went && (stuck || DateTime.now().difference(sentAt).inSeconds > 12)) {
         if (resends >= 3) throw Exception("ChatGPT didn't accept the message after 4 tries (page).");
@@ -697,7 +781,9 @@ class Engine extends ChangeNotifier {
         continue;
       }
       final last = st['last'] is Map ? Map<String, dynamic>.from(st['last']) : null;
-      if (assistantCount > baseline && last != null) {
+      final th = '${st['thinking'] ?? ''}'.trim();
+      if (th != rt.thinking && (item == null || item.text.isEmpty)) { rt.thinking = th; c.thinking = th; touch(c); }
+      if (isNew && last != null) {
         item ??= push(c, Item(kind: 'assistant')..streaming = true);
         final t = '${last['text'] ?? ''}';
         if (t != lastText) { lastText = t; item.text = t; stable = 0; lastProgress = DateTime.now(); touch(c); } else { stable++; }
@@ -808,6 +894,7 @@ class Engine extends ChangeNotifier {
   Future<Map<String, dynamic>> _tool(Chat c, Item card, String t, Map<String, dynamic> a) async {
     if (t.startsWith('phone_') || t == 'shizuku_exec') return phoneTool(c, card, t, a);
     if (t.startsWith('tool_')) return builderTool(c, card, t, a);
+    if (t == 'github_pr') return githubTool(c, card, a);
     final custom = customTool(t);
     if (custom != null) return runCustom(c, card, custom, Map<String, dynamic>.from(a)..remove('tool')..remove('chat'));
     return coreTool(c, card, t, a);

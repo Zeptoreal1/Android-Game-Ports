@@ -19,9 +19,37 @@ Future<void> main() async {
   runApp(ChatFusionApp(wallpaper: wallpaper));
 }
 
-class ChatFusionApp extends StatelessWidget {
+/// Rebuilds only when the look changes (dark, wallpaper colours, accent), not on every engine
+/// update: rebuilding MaterialApp on each tick made switches and chips stutter.
+class ChatFusionApp extends StatefulWidget {
   const ChatFusionApp({super.key, this.wallpaper});
   final int? wallpaper;
+  @override
+  State<ChatFusionApp> createState() => _ChatFusionAppState();
+}
+
+class _ChatFusionAppState extends State<ChatFusionApp> {
+  String _key = '';
+  ThemeData? _light, _dark;
+  int? get wallpaper => widget.wallpaper;
+
+  String get _lookKey => '${engine.settings.dark}/${engine.settings.dynamicColor}/${engine.settings.seed}';
+
+  @override
+  void initState() {
+    super.initState();
+    engine.addListener(_onEngine);
+  }
+
+  @override
+  void dispose() {
+    engine.removeListener(_onEngine);
+    super.dispose();
+  }
+
+  void _onEngine() {
+    if (_lookKey != _key) setState(() {});
+  }
 
   ThemeData _theme(Brightness b) {
     final s = engine.settings;
@@ -59,18 +87,20 @@ class ChatFusionApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: engine,
-      builder: (context, _) => MaterialApp(
-        title: 'Chat Fusion',
-        debugShowCheckedModeBanner: false,
-        theme: _theme(Brightness.light),
-        darkTheme: _theme(Brightness.dark),
-        themeMode: engine.settings.dark ? ThemeMode.dark : ThemeMode.light,
-        themeAnimationDuration: const Duration(milliseconds: 450),
-        themeAnimationCurve: Curves.easeOutCubic,
-        home: const AppShell(),
-      ),
+    if (_lookKey != _key || _light == null) {
+      _key = _lookKey;
+      _light = _theme(Brightness.light);
+      _dark = _theme(Brightness.dark);
+    }
+    return MaterialApp(
+      title: 'Chat Fusion',
+      debugShowCheckedModeBanner: false,
+      theme: _light,
+      darkTheme: _dark,
+      themeMode: engine.settings.dark ? ThemeMode.dark : ThemeMode.light,
+      themeAnimationDuration: const Duration(milliseconds: 350),
+      themeAnimationCurve: Curves.easeOutCubic,
+      home: const AppShell(),
     );
   }
 }

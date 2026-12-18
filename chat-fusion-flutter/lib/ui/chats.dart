@@ -185,36 +185,7 @@ class _ChatsScreenState extends State<ChatsScreen> {
     );
   }
 
-  void _menu(BuildContext context, Chat c) {
-    HapticFeedback.mediumImpact();
-    showModalBottomSheet(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          ListTile(title: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis), subtitle: Text(engine.projectOf(c).name)),
-          ListTile(leading: Icon(c.pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined), title: Text(c.pinned ? 'Unpin' : 'Pin'),
-              onTap: () { engine.pin(c); Navigator.pop(ctx); }),
-          ListTile(leading: const Icon(Icons.drive_file_rename_outline_rounded), title: const Text('Rename'),
-              onTap: () { Navigator.pop(ctx); renameDialog(context, c); }),
-          if (engine.projects.length > 1)
-            ListTile(
-              leading: const Icon(Icons.drive_file_move_outline),
-              title: const Text('Move to project'),
-              onTap: () {
-                Navigator.pop(ctx);
-                showModalBottomSheet(context: context, builder: (ctx2) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  for (final p in engine.projects)
-                    ListTile(leading: const Icon(Icons.folder_outlined), title: Text(p.name), selected: p.id == c.projectId,
-                        onTap: () { c.projectId = p.id; engine.touch(c); Navigator.pop(ctx2); }),
-                ])));
-              },
-            ),
-          ListTile(leading: const Icon(Icons.open_in_browser_rounded), title: const Text('Open in ChatGPT'), onTap: () { Navigator.pop(ctx); engine.showPage(c); }),
-          ListTile(leading: const Icon(Icons.delete_outline_rounded), title: const Text('Delete'), onTap: () { engine.deleteChat(c); Navigator.pop(ctx); }),
-        ]),
-      ),
-    );
-  }
+  void _menu(BuildContext context, Chat c) => showChatMenu(context, c, onRename: () => renameDialog(context, c));
 }
 
 class _ChatTile extends StatelessWidget {

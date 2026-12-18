@@ -52,5 +52,11 @@ void main() {
     expect(fillTemplate('find {{args.q}} x{{args.n}}', ctx), 'find cats x3');
     expect(fillTemplate({'k': ['{{args.q}}']}, ctx), {'k': ['cats']});
   });
+
+  test('a tool call still streaming is hidden', () {
+    expect(Engine.stripTools('Moving the files now.\n\nfusion-tool\n{"tool":"exec","command":"cd /sdcard/Download && for f in'), 'Moving the files now.');
+    expect(Engine.stripTools('Done.\n```fusion-tool\n{"tool":"read"'), 'Done.');
+    expect(Engine.stripTools('Plain answer with no tools.'), 'Plain answer with no tools.');
+  });
 }
 

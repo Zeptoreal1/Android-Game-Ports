@@ -1,0 +1,828 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../engine/diff.dart';
+import '../engine/engine.dart';
+import '../engine/models.dart';
+import '../main.dart';
+import 'expressive.dart';
+import 'markdown.dart';
+
+/// What a step did, in words: a title ("Ran a command"), a detail line (the command, the path)
+/// shown in monospace when it is code, and +/− counts for file changes.
+class StepInfo {
+  const StepInfo(this.icon, this.title, this.detail, {this.mono = false, this.added = 0, this.removed = 0});
+  final IconData icon;
+  final String title, detail;
+  final bool mono;
+  final int added, removed;
+}
+
+String _base(Object? p) {
+  final s = '${p ?? ''}';
+  final i = s.lastIndexOf('/');
+  return i < 0 ? s : s.substring(i + 1);
+}
+
+String _one(Object? s, [int n = 160]) {
+  final t = '${s ?? ''}'.trim().split('\n').first;
+  return t.length > n ? '${t.substring(0, n)}…' : t;
+}
+
+StepInfo stepInfo(Item it) {
+  final a = it.args ?? {};
+  final t = it.tool ?? '';
+  final running = it.ok == null;
+  final d = it.diffs?.firstOrNull;
+  return switch (t) {
+    'read' => StepInfo(Icons.description_outlined, 'Read ${_base(a['path'])}', '${a['path'] ?? ''}', mono: true),
+    'find' => StepInfo(Icons.search_rounded, 'Searched files', [if (a['name'] != null) a['name'], if (a['text'] != null) '“${a['text']}”', if (a['path'] != null) 'in ${a['path']}'].join(' '), mono: true),
+    'write' => StepInfo(Icons.note_add_outlined, '${d?.isNew ?? false ? 'Created' : running ? 'Writing' : 'Wrote'} ${_base(a['path'])}', '${a['path'] ?? ''}',
+        mono: true, added: d?.added ?? 0, removed: d?.removed ?? 0),
+    'edit' => StepInfo(Icons.edit_outlined, '${running ? 'Editing' : 'Edited'} ${_base(a['path'])}', '${a['path'] ?? ''}', mono: true, added: d?.added ?? 0, removed: d?.removed ?? 0),
+    'exec' => StepInfo(Icons.terminal_rounded, running ? 'Running a command' : 'Ran a command', _one(a['command']), mono: true),
+    'shizuku_exec' => StepInfo(Icons.admin_panel_settings_outlined, running ? 'Running through Shizuku' : 'Ran through Shizuku', _one(a['command']), mono: true),
+    'ask_user_to_run' => StepInfo(Icons.front_hand_outlined, 'A step for you', '${a['purpose'] ?? _one(a['command'])}'),
+    'update_plan' => StepInfo(Icons.checklist_rounded, 'Updated the plan', it.meta ?? ''),
+    'session_finish' => StepInfo(Icons.flag_outlined, 'Marked the task done', _one(a['summary'])),
+    'agents' => StepInfo(Icons.groups_2_outlined, switch ('${a['action']}') {
+        'spawn' => 'Started helper ${a['name'] ?? ''}',
+        'wait' => running ? 'Waiting for helpers' : 'Helpers finished',
+        'send' => 'Messaged helper ${a['name'] ?? ''}',
+        'read' => 'Read helper ${a['name'] ?? ''}',
+        _ => 'Checked helpers',
+      }, _one(a['task'] ?? a['message'] ?? '')),
+    'phone_observe' => StepInfo(Icons.screenshot_monitor_rounded, 'Looked at the screen', it.meta ?? ''),
+    'phone_files' => StepInfo(Icons.folder_open_rounded, 'Phone files · ${a['action'] ?? 'list'}', '${a['path'] ?? ''}', mono: true),
+    'github_pr' => StepInfo(Icons.merge_type_rounded, running ? 'Opening a pull request' : 'Pull request', it.meta ?? _one(a['title'])),
+    'theme_set' => StepInfo(Icons.palette_outlined, 'Restyled the app', '${a['accent'] ?? ''}'),
+    _ when t.startsWith('phone_') => StepInfo(_phoneIcon(t), engine.describePhone({...a, 'tool': t}), it.meta ?? ''),
+    _ when t.startsWith('tool_') => StepInfo(Icons.construction_rounded, 'Tool builder · ${t.substring(5)}', '${a['name'] ?? ''}', mono: true),
+    _ => StepInfo(Icons.extension_outlined, 'Used $t', it.meta ?? ''),
+  };
+}
+
+IconData _phoneIcon(String t) => switch (t) {
+      'phone_tap' || 'phone_double_tap' || 'phone_long_press' => Icons.touch_app_outlined,
+      'phone_swipe' || 'phone_drag' => Icons.swipe_rounded,
+      'phone_type' => Icons.keyboard_alt_outlined,
+      'phone_open_app' || 'phone_list_apps' => Icons.apps_rounded,
+      'phone_wait' || 'phone_wait_for' => Icons.hourglass_bottom_rounded,
+      'phone_find' => Icons.manage_search_rounded,
+      'phone_state' => Icons.battery_std_rounded,
+      'phone_sequence' => Icons.playlist_play_rounded,
+      _ => Icons.smartphone_rounded,
+    };
+
+/// "Created 2 files, edited 1 file, ran 3 commands and 4 more steps".
+String groupSummary(List<Item> items) {
+  var created = 0, edited = 0, cmds = 0, looked = 0;
+  for (final it in items) {
+    final d = it.diffs?.firstOrNull;
+    if (it.tool == 'write' && (d?.isNew ?? false)) {
+      created++;
+    } else if (it.tool == 'write' || it.tool == 'edit') {
+      edited++;
+    } else if (it.tool == 'exec' || it.tool == 'shizuku_exec') {
+      cmds++;
+    } else if (it.tool == 'phone_observe') {
+      looked++;
+    }
+  }
+  String n(int k, String one, String many) => '$k ${k == 1 ? one : many}';
+  final parts = [
+    if (created > 0) 'created ${n(created, 'file', 'files')}',
+    if (edited > 0) 'edited ${n(edited, 'file', 'files')}',
+    if (cmds > 0) 'ran ${n(cmds, 'command', 'commands')}',
+    if (looked > 0) 'looked at the screen${looked > 1 ? ' $looked times' : ''}',
+  ];
+  final rest = items.length - created - edited - cmds - looked;
+  if (rest > 0) parts.add(parts.isEmpty ? n(rest, 'step', 'steps') : n(rest, 'more step', 'more steps'));
+  if (parts.isEmpty) return '';
+  final s = parts.length == 1 ? parts.first : '${parts.sublist(0, parts.length - 1).join(', ')} and ${parts.last}';
+  return s[0].toUpperCase() + s.substring(1);
+}
+
+String fmtSecs(int s) => s < 60 ? '${s}s' : s < 3600 ? '${s ~/ 60}m ${s % 60}s' : '${s ~/ 3600}h ${(s % 3600) ~/ 60}m';
+
+/// Seconds since [from], ticking once a second.
+class Elapsed extends StatefulWidget {
+  const Elapsed({super.key, required this.from, this.style, this.prefix = ''});
+  final DateTime from;
+  final TextStyle? style;
+  final String prefix;
+  @override
+  State<Elapsed> createState() => _ElapsedState();
+}
+
+class _ElapsedState extends State<Elapsed> {
+  late final Timer _t = Timer.periodic(const Duration(seconds: 1), (_) { if (mounted) setState(() {}); });
+  @override
+  void dispose() {
+    _t.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Text('${widget.prefix}${fmtSecs(DateTime.now().difference(widget.from).inSeconds.clamp(0, 1 << 30))}', style: widget.style);
+}
+
+/// A run of tool calls: a header that sums it up, then the steps on a thin connected rail.
+/// Live runs stay open; finished runs fold to the header.
+class StepGroup extends StatefulWidget {
+  const StepGroup({super.key, required this.chat, required this.items, required this.live});
+  final Chat chat;
+  final List<Item> items;
+  final bool live;
+  @override
+  State<StepGroup> createState() => _StepGroupState();
+}
+
+class _StepGroupState extends State<StepGroup> {
+  bool? _open;
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme, t = Theme.of(context).textTheme;
+    final items = widget.items;
+    final waiting = items.any((i) => engine.approvalFor(i) != null);
+    final failed = items.where((i) => i.ok == false).length;
+    final open = _open ?? (widget.live || waiting);
+    final secs = items.last.at.difference(items.first.at).inSeconds;
+    final summary = groupSummary(items);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () { HapticFeedback.selectionClick(); setState(() => _open = !open); },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Row(children: [
+              Expanded(
+                child: Text.rich(
+                  TextSpan(children: [
+                    TextSpan(text: summary, style: t.titleSmall),
+                    TextSpan(
+                      text: '${secs > 0 ? ' · ${fmtSecs(secs)}' : ''}${failed > 0 ? ' · $failed failed' : ''}',
+                      style: t.bodyMedium?.copyWith(color: failed > 0 ? cs.error : cs.onSurfaceVariant),
+                    ),
+                  ]),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              AnimatedRotation(
+                turns: open ? .25 : 0,
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                child: Icon(Icons.chevron_right_rounded, color: cs.onSurfaceVariant),
+              ),
+            ]),
+          ),
+        ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: open
+              ? Column(children: [for (final (n, it) in items.indexed) StepRow(chat: widget.chat, item: it, last: n == items.length - 1)])
+              : const SizedBox(width: double.infinity),
+        ),
+      ]),
+    );
+  }
+}
+
+class StepRow extends StatelessWidget {
+  const StepRow({super.key, required this.chat, required this.item, this.last = true});
+  final Chat chat;
+  final Item item;
+  final bool last;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme, t = Theme.of(context).textTheme;
+    final it = item;
+    final info = stepInfo(it);
+    final ap = engine.approvalFor(it);
+    final running = it.ok == null && ap == null;
+    final mono = TextStyle(fontFamily: 'monospace', fontSize: 12.5, height: 1.4, color: cs.onSurfaceVariant);
+    Widget dot;
+    if (running) {
+      dot = SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: cs.primary));
+    } else {
+      dot = Icon(it.ok == false ? Icons.close_rounded : info.icon, size: 18, color: it.ok == false ? cs.error : ap != null ? cs.primary : cs.onSurfaceVariant);
+    }
+    return IntrinsicHeight(
+      child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        SizedBox(
+          width: 30,
+          child: Column(children: [
+            Padding(padding: const EdgeInsets.only(top: 12), child: dot),
+            if (!last) Expanded(child: Container(width: 1.5, margin: const EdgeInsets.only(top: 6), color: cs.outlineVariant)),
+          ]),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => showStepSheet(context, chat, it),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(0, 9, 0, 9),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text.rich(
+                        TextSpan(children: [
+                          TextSpan(text: info.title, style: t.titleSmall?.copyWith(color: it.ok == false ? cs.error : cs.onSurface)),
+                          if (info.added > 0) TextSpan(text: '  +${info.added}', style: t.labelLarge?.copyWith(color: diffAddInk(cs))),
+                          if (info.removed > 0) TextSpan(text: '  −${info.removed}', style: t.labelLarge?.copyWith(color: diffDelInk(cs))),
+                        ]),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (info.detail.isNotEmpty && !(it.tool == 'write' || it.tool == 'edit'))
+                        Padding(
+                          padding: const EdgeInsets.only(top: 3),
+                          child: Text(info.detail, maxLines: 2, overflow: TextOverflow.ellipsis,
+                              style: info.mono ? mono : t.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+                        ),
+                      if (it.ok == false && (it.status ?? '').isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 3),
+                          child: Text(it.status!, maxLines: 2, overflow: TextOverflow.ellipsis, style: t.bodySmall?.copyWith(color: cs.error)),
+                        ),
+                      if (running) Padding(padding: const EdgeInsets.only(top: 2), child: Elapsed(from: it.at, style: t.labelSmall?.copyWith(color: cs.primary))),
+                    ]),
+                  ),
+                  Icon(Icons.chevron_right_rounded, size: 20, color: cs.onSurfaceVariant.withValues(alpha: .7)),
+                ]),
+              ),
+            ),
+            if ((it.tool == 'write' || it.tool == 'edit') && it.diffs != null && it.diffs!.isNotEmpty)
+              Padding(padding: const EdgeInsets.only(bottom: 8), child: DiffPreview(diff: it.diffs!.first, onTap: () => showStepSheet(context, chat, it))),
+            if ((it.tool == 'exec' || it.tool == 'shizuku_exec') && running && it.text.trim().isNotEmpty)
+              Padding(padding: const EdgeInsets.only(bottom: 8), child: _LiveOutput(text: it.text)),
+            if (it.image != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Align(alignment: Alignment.centerLeft, child: GestureDetector(onTap: () => showStepSheet(context, chat, it), child: ImageThumb(data: it.image!, width: 120))),
+              ),
+            if (it.tool == 'ask_user_to_run' && it.text.isNotEmpty)
+              Padding(padding: const EdgeInsets.only(bottom: 8), child: CodeCard(code: it.text, lang: 'sh')),
+            if (ap != null) Padding(padding: const EdgeInsets.only(bottom: 10), child: ApprovalBar(approval: ap)),
+          ]),
+        ),
+      ]),
+    );
+  }
+}
+
+class _LiveOutput extends StatelessWidget {
+  const _LiveOutput({required this.text});
+  final String text;
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final lines = text.trimRight().split('\n');
+    final tail = lines.length > 6 ? lines.sublist(lines.length - 6) : lines;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(color: cs.surfaceContainerHigh, borderRadius: BorderRadius.circular(14)),
+      child: Text(tail.join('\n'), maxLines: 6, overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontFamily: 'monospace', fontSize: 12, height: 1.4, color: cs.onSurfaceVariant)),
+    );
+  }
+}
+
+class ImageThumb extends StatelessWidget {
+  const ImageThumb({super.key, required this.data, this.width = 140});
+  final String data;
+  final double width;
+  @override
+  Widget build(BuildContext context) {
+    final b64 = data.contains(',') ? data.substring(data.indexOf(',') + 1) : data;
+    try {
+      return ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.memory(base64Decode(b64), width: width, fit: BoxFit.cover, gaplessPlayback: true));
+    } catch (_) {
+      return const SizedBox.shrink();
+    }
+  }
+}
+
+class ApprovalBar extends StatelessWidget {
+  const ApprovalBar({super.key, required this.approval});
+  final Approval approval;
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme, t = Theme.of(context).textTheme;
+    final handoff = approval.item.tool == 'ask_user_to_run';
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 10, 10),
+      decoration: BoxDecoration(color: cs.surfaceContainerHigh, borderRadius: BorderRadius.circular(18), border: Border.all(color: cs.primary.withValues(alpha: .45))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Icon(Icons.shield_outlined, size: 18, color: cs.primary),
+          const SizedBox(width: 8),
+          Expanded(child: Text(handoff ? 'Your turn' : 'Needs your OK', style: t.labelLarge?.copyWith(color: cs.primary))),
+        ]),
+        const SizedBox(height: 6),
+        Text(approval.what, style: t.bodyMedium),
+        const SizedBox(height: 10),
+        Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+          TextButton(onPressed: () { HapticFeedback.lightImpact(); approval.resolve(false); }, child: Text(handoff ? 'Skip' : 'Deny')),
+          const SizedBox(width: 6),
+          FilledButton(onPressed: () { HapticFeedback.mediumImpact(); approval.resolve(true); }, child: Text(handoff ? 'Done' : 'Allow')),
+        ]),
+      ]),
+    );
+  }
+}
+
+// ------------------------------------------------------------------ diffs
+
+Color diffAddInk(ColorScheme cs) => cs.brightness == Brightness.dark ? const Color(0xFF8FD694) : const Color(0xFF1E7B34);
+Color diffDelInk(ColorScheme cs) => cs.brightness == Brightness.dark ? const Color(0xFFF2A39E) : const Color(0xFFB3261E);
+Color diffAddBg(ColorScheme cs) => cs.brightness == Brightness.dark ? const Color(0xFF1F3A26) : const Color(0xFFE3F4E3);
+Color diffDelBg(ColorScheme cs) => cs.brightness == Brightness.dark ? const Color(0xFF45201F) : const Color(0xFFFBE4E2);
+
+/// The first lines of a change, faded at the bottom (tap for the whole diff).
+class DiffPreview extends StatelessWidget {
+  const DiffPreview({super.key, required this.diff, this.onTap, this.lines = 7});
+  final FileDiff diff;
+  final VoidCallback? onTap;
+  final int lines;
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final shown = diff.lines.where((l) => l.op != '@').take(lines).toList();
+    if (shown.isEmpty) return const SizedBox.shrink();
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(color: cs.surfaceContainerLow, borderRadius: BorderRadius.circular(14), border: Border.all(color: cs.outlineVariant.withValues(alpha: .6))),
+        child: ShaderMask(
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (r) => LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+              colors: [Colors.black, Colors.black, shown.length >= lines ? Colors.transparent : Colors.black], stops: const [0, .6, 1]).createShader(r),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [for (final l in shown) DiffLineRow(line: l, compact: true)]),
+        ),
+      ),
+    );
+  }
+}
+
+class DiffLineRow extends StatelessWidget {
+  const DiffLineRow({super.key, required this.line, this.compact = false});
+  final DiffLine line;
+  final bool compact;
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final style = TextStyle(fontFamily: 'monospace', fontSize: compact ? 12 : 12.5, height: 1.45);
+    if (line.op == '@') {
+      return Container(
+        color: cs.surfaceContainerHigh,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        child: Text('⋯ ${line.text}', style: style.copyWith(color: cs.onSurfaceVariant)),
+      );
+    }
+    final add = line.op == '+', del = line.op == '-';
+    final no = add ? line.newNo : line.oldNo ?? line.newNo;
+    return Container(
+      color: add ? diffAddBg(cs) : del ? diffDelBg(cs) : null,
+      padding: const EdgeInsets.symmetric(vertical: 1),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SizedBox(
+          width: 42,
+          child: Text(add ? '+${no ?? ''}' : del ? '−${no ?? ''}' : '${no ?? ''}', textAlign: TextAlign.right,
+              style: style.copyWith(color: add ? diffAddInk(cs) : del ? diffDelInk(cs) : cs.onSurfaceVariant.withValues(alpha: .6))),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(line.text.isEmpty ? ' ' : line.text, softWrap: !compact, maxLines: compact ? 1 : null, overflow: compact ? TextOverflow.clip : null,
+              style: style.copyWith(color: add ? diffAddInk(cs) : del ? diffDelInk(cs) : cs.onSurface)),
+        ),
+      ]),
+    );
+  }
+}
+
+/// A whole file diff (used in the step sheet and the changes page).
+class DiffView extends StatelessWidget {
+  const DiffView({super.key, required this.diff});
+  final FileDiff diff;
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(color: cs.surfaceContainerLow, borderRadius: BorderRadius.circular(16), border: Border.all(color: cs.outlineVariant.withValues(alpha: .6))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (diff.lines.isEmpty) const Padding(padding: EdgeInsets.all(14), child: Text('No line changes')),
+        for (final l in diff.lines) DiffLineRow(line: l),
+      ]),
+    );
+  }
+}
+
+/// The task's changed files at the end of a run: totals, a row per file, and a pull request
+/// button when the project is linked to GitHub.
+class ChangesCard extends StatelessWidget {
+  const ChangesCard({super.key, required this.chat, required this.item});
+  final Chat chat;
+  final Item item;
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme, t = Theme.of(context).textTheme;
+    final diffs = item.diffs ?? const [];
+    final add = diffs.fold<int>(0, (a, d) => a + d.added), del = diffs.fold<int>(0, (a, d) => a + d.removed);
+    final project = engine.projectOf(chat);
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 8),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(color: cs.surfaceContainerLow, borderRadius: BorderRadius.circular(22), border: Border.all(color: cs.outlineVariant.withValues(alpha: .6))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+          child: Row(children: [
+            Icon(Icons.difference_outlined, size: 20, color: cs.primary),
+            const SizedBox(width: 10),
+            Expanded(child: Text('${diffs.length} file${diffs.length == 1 ? '' : 's'} changed', style: t.titleSmall)),
+            Text('+$add', style: t.labelLarge?.copyWith(color: diffAddInk(cs))),
+            const SizedBox(width: 8),
+            Text('−$del', style: t.labelLarge?.copyWith(color: diffDelInk(cs))),
+          ]),
+        ),
+        for (final d in diffs.take(8))
+          InkWell(
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => DiffPage(diffs: diffs, initial: d))),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
+              child: Row(children: [
+                Icon(d.isNew ? Icons.add_box_outlined : d.deleted ? Icons.indeterminate_check_box_outlined : Icons.edit_note_rounded, size: 18, color: cs.onSurfaceVariant),
+                const SizedBox(width: 10),
+                Expanded(child: Text(d.path, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontFamily: 'monospace', fontSize: 13))),
+                Text('+${d.added}', style: t.labelMedium?.copyWith(color: diffAddInk(cs))),
+                const SizedBox(width: 6),
+                Text('−${d.removed}', style: t.labelMedium?.copyWith(color: diffDelInk(cs))),
+                Icon(Icons.chevron_right_rounded, size: 18, color: cs.onSurfaceVariant),
+              ]),
+            ),
+          ),
+        if (diffs.length > 8)
+          Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 6), child: Text('and ${diffs.length - 8} more', style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant))),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
+          child: Row(children: [
+            TextButton.icon(
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => DiffPage(diffs: diffs, initial: diffs.firstOrNull))),
+              icon: const Icon(Icons.unfold_more_rounded),
+              label: const Text('View diff'),
+            ),
+            const Spacer(),
+            if (project.repo != null)
+              FilledButton.icon(onPressed: () => showPullRequestSheet(context, project), icon: const Icon(Icons.merge_type_rounded), label: const Text('Pull request')),
+          ]),
+        ),
+      ]),
+    );
+  }
+}
+
+class DiffPage extends StatefulWidget {
+  const DiffPage({super.key, required this.diffs, this.initial, this.title = 'Changes'});
+  final List<FileDiff> diffs;
+  final FileDiff? initial;
+  final String title;
+  @override
+  State<DiffPage> createState() => _DiffPageState();
+}
+
+class _DiffPageState extends State<DiffPage> {
+  late FileDiff? cur = widget.initial ?? widget.diffs.firstOrNull;
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme, t = Theme.of(context).textTheme;
+    final add = widget.diffs.fold<int>(0, (a, d) => a + d.added), del = widget.diffs.fold<int>(0, (a, d) => a + d.removed);
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(widget.title),
+          Text.rich(TextSpan(children: [
+            TextSpan(text: '${widget.diffs.length} files  '),
+            TextSpan(text: '+$add', style: TextStyle(color: diffAddInk(cs))),
+            const TextSpan(text: '  '),
+            TextSpan(text: '−$del', style: TextStyle(color: diffDelInk(cs))),
+          ]), style: t.labelMedium?.copyWith(color: cs.onSurfaceVariant)),
+        ]),
+      ),
+      body: Column(children: [
+        if (widget.diffs.length > 1)
+          SizedBox(
+            height: 52,
+            child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6), children: [
+              for (final d in widget.diffs)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: Text(d.path.split('/').last),
+                    selected: d == cur,
+                    shape: const StadiumBorder(),
+                    onSelected: (_) => setState(() => cur = d),
+                  ),
+                ),
+            ]),
+          ),
+        if (cur != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: Row(children: [
+              Expanded(child: Text(cur!.path, style: const TextStyle(fontFamily: 'monospace', fontSize: 13), maxLines: 2, overflow: TextOverflow.ellipsis)),
+              Text('+${cur!.added}', style: t.labelLarge?.copyWith(color: diffAddInk(cs))),
+              const SizedBox(width: 8),
+              Text('−${cur!.removed}', style: t.labelLarge?.copyWith(color: diffDelInk(cs))),
+            ]),
+          ),
+        Expanded(
+          child: cur == null
+              ? const Center(child: Text('No changes'))
+              : ListView(padding: const EdgeInsets.fromLTRB(12, 0, 12, 32), children: [DiffView(diff: cur!)]),
+        ),
+      ]),
+    );
+  }
+}
+
+/// Opens a pull request with the project's changes since it was imported from GitHub.
+Future<void> showPullRequestSheet(BuildContext context, Project p) async {
+  final title = TextEditingController(text: 'Changes from Chat Fusion');
+  final body = TextEditingController();
+  List<RepoChange>? changes;
+  String? error, url;
+  var busy = false, loaded = false;
+  await showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    builder: (ctx) => StatefulBuilder(builder: (ctx, set) {
+      final cs = Theme.of(ctx).colorScheme, t = Theme.of(ctx).textTheme;
+      if (!loaded) {
+        loaded = true;
+        engine.githubChanges(p).then((c) => set(() => changes = c)).catchError((e) { set(() => error = '$e'); });
+      }
+      final diffs = [for (final c in changes ?? const <RepoChange>[]) diffText(c.path, c.before, c.after, maxLines: 400)];
+      return Padding(
+        padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + MediaQuery.viewInsetsOf(ctx).bottom),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text('Pull request', style: t.headlineSmall),
+          const SizedBox(height: 4),
+          Text('${p.repo} · into ${p.branch}', style: t.bodyMedium?.copyWith(color: cs.onSurfaceVariant)),
+          const SizedBox(height: 16),
+          if (url != null) ...[
+            Row(children: [Icon(Icons.check_circle_rounded, color: cs.primary), const SizedBox(width: 10), Expanded(child: Text('Opened', style: t.titleMedium))]),
+            const SizedBox(height: 8),
+            SelectableText(url!, style: const TextStyle(fontFamily: 'monospace')),
+            const SizedBox(height: 12),
+            FilledButton.icon(onPressed: () { Clipboard.setData(ClipboardData(text: url!)); engine.toast('Link copied'); }, icon: const Icon(Icons.copy_rounded), label: const Text('Copy link')),
+          ] else ...[
+            if (changes == null && error == null) const Padding(padding: EdgeInsets.all(20), child: Center(child: SizedBox(width: 36, height: 36, child: LoadingIndicator()))),
+            if (changes != null)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.difference_outlined, color: cs.primary),
+                title: Text('${changes!.length} file${changes!.length == 1 ? '' : 's'} changed'),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: diffs.isEmpty ? null : () => Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => DiffPage(diffs: diffs, title: 'Pull request changes'))),
+              ),
+            TextField(controller: title, decoration: InputDecoration(labelText: 'Title', border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)))),
+            const SizedBox(height: 10),
+            TextField(controller: body, minLines: 2, maxLines: 5, decoration: InputDecoration(labelText: 'Description', border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)))),
+            if (error != null) Padding(padding: const EdgeInsets.only(top: 10), child: Text(error!, style: TextStyle(color: cs.error))),
+            const SizedBox(height: 14),
+            FilledButton.icon(
+              onPressed: busy || (changes?.isEmpty ?? true)
+                  ? null
+                  : () async {
+                      set(() { busy = true; error = null; });
+                      try {
+                        final r = await engine.githubPullRequest(p, title: title.text.trim().isEmpty ? 'Changes from Chat Fusion' : title.text.trim(), body: body.text);
+                        set(() { url = '${r['url']}'; busy = false; });
+                      } catch (e) {
+                        set(() { error = '$e'; busy = false; });
+                      }
+                    },
+              icon: busy ? const SizedBox(width: 18, height: 18, child: LoadingIndicator()) : const Icon(Icons.merge_type_rounded),
+              label: Text(busy ? 'Opening…' : changes?.isEmpty ?? false ? 'Nothing changed' : 'Open pull request'),
+            ),
+          ],
+        ]),
+      );
+    }),
+  );
+}
+
+// ------------------------------------------------------------------ step detail
+
+void showStepSheet(BuildContext context, Chat chat, Item it) {
+  showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    builder: (ctx) => ListenableBuilder(
+      listenable: engine,
+      builder: (ctx, _) {
+        final cs = Theme.of(ctx).colorScheme, t = Theme.of(ctx).textTheme;
+        final info = stepInfo(it);
+        final args = Map<String, dynamic>.of(it.args ?? {})..remove('tool')..remove('chat');
+        final running = it.ok == null;
+        String pretty(String s) {
+          try { return const JsonEncoder.withIndent('  ').convert(jsonDecode(s)); } catch (_) { return s; }
+        }
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: .7,
+          maxChildSize: .95,
+          builder: (ctx, sc) => ListView(controller: sc, padding: const EdgeInsets.fromLTRB(20, 0, 20, 32), children: [
+            Row(children: [
+              Container(
+                width: 40, height: 40,
+                decoration: BoxDecoration(color: cs.surfaceContainerHighest, borderRadius: BorderRadius.circular(12)),
+                child: Icon(info.icon, color: it.ok == false ? cs.error : cs.primary, size: 22),
+              ),
+              const SizedBox(width: 12),
+              Expanded(child: Text(info.title, style: t.titleLarge)),
+            ]),
+            const SizedBox(height: 8),
+            Text(running ? 'Running' : it.ok == false ? 'Failed${it.status != null ? ' · ${it.status}' : ''}' : 'Done${it.meta != null ? ' · ${it.meta}' : ''}',
+                style: t.labelLarge?.copyWith(color: it.ok == false ? cs.error : cs.onSurfaceVariant)),
+            const SizedBox(height: 16),
+            if (it.image != null) ...[ImageThumb(data: it.image!, width: double.infinity), const SizedBox(height: 16)],
+            if (it.diffs != null) for (final d in it.diffs!) ...[
+              Row(children: [
+                Expanded(child: Text(d.path, style: const TextStyle(fontFamily: 'monospace', fontSize: 13))),
+                Text('+${d.added}', style: t.labelLarge?.copyWith(color: diffAddInk(cs))),
+                const SizedBox(width: 8),
+                Text('−${d.removed}', style: t.labelLarge?.copyWith(color: diffDelInk(cs))),
+              ]),
+              const SizedBox(height: 8),
+              DiffView(diff: d),
+              const SizedBox(height: 16),
+            ],
+            if ((it.tool == 'exec' || it.tool == 'shizuku_exec') && args['command'] != null) ...[
+              CodeCard(code: '${args['command']}', lang: 'sh'),
+              const SizedBox(height: 12),
+              if (it.text.isNotEmpty) ...[CodeCard(code: it.text.trimRight(), lang: 'Output', maxLines: 400), const SizedBox(height: 12)],
+            ] else if (it.diffs == null && args.isNotEmpty) ...[
+              _ArgTable(args: args),
+              const SizedBox(height: 12),
+            ],
+            if (it.result != null && it.result!.isNotEmpty) ...[
+              Text('Result', style: t.titleSmall),
+              const SizedBox(height: 8),
+              CodeCard(code: pretty(it.result!), lang: 'json', maxLines: 200),
+            ],
+          ]),
+        );
+      },
+    ),
+  );
+}
+
+class _ArgTable extends StatelessWidget {
+  const _ArgTable({required this.args});
+  final Map<String, dynamic> args;
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme, t = Theme.of(context).textTheme;
+    final short = args.entries.where((e) => e.value is! Map && e.value is! List && '${e.value}'.length <= 80 && !'${e.value}'.contains('\n')).toList();
+    final long = args.entries.where((e) => !short.contains(e)).toList();
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (short.isNotEmpty)
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          decoration: BoxDecoration(color: cs.surfaceContainerLow, borderRadius: BorderRadius.circular(16)),
+          child: Column(children: [
+            for (final e in short)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 5),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  SizedBox(width: 96, child: Text(e.key, style: t.labelLarge?.copyWith(color: cs.onSurfaceVariant))),
+                  Expanded(child: SelectableText('${e.value}', style: const TextStyle(fontFamily: 'monospace', fontSize: 13))),
+                ]),
+              ),
+          ]),
+        ),
+      for (final e in long) ...[
+        const SizedBox(height: 10),
+        CodeCard(code: e.value is String ? e.value as String : const JsonEncoder.withIndent('  ').convert(e.value), lang: e.key, maxLines: 120),
+      ],
+    ]);
+  }
+}
+
+/// While ChatGPT works: the live status, its visible reasoning (when the page shows it) and
+/// the elapsed time. Tap to read all of the reasoning.
+class ThinkingView extends StatefulWidget {
+  const ThinkingView({super.key, required this.chat});
+  final Chat chat;
+  @override
+  State<ThinkingView> createState() => _ThinkingViewState();
+}
+
+class _ThinkingViewState extends State<ThinkingView> with SingleTickerProviderStateMixin {
+  late final _shimmer = AnimationController(vsync: this, duration: const Duration(milliseconds: 1600))..repeat();
+  bool _open = false;
+
+  @override
+  void dispose() {
+    _shimmer.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme, t = Theme.of(context).textTheme;
+    final c = widget.chat;
+    final last = c.items.lastOrNull;
+    final what = c.status == 'paused'
+        ? 'Paused'
+        : last?.kind == 'tool' && last?.ok == null
+            ? 'Working'
+            : last?.kind == 'tool'
+                ? 'Reading the results'
+                : 'Thinking';
+    final reasoning = c.thinking.split('\n').where((l) => l.trim().isNotEmpty && !RegExp(r'^(thinking|reasoning)…?$', caseSensitive: false).hasMatch(l.trim())).toList();
+    final m = modelById(c.model);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: reasoning.isEmpty ? null : () => setState(() => _open = !_open),
+          child: Row(children: [
+            SizedBox(width: 22, height: 22, child: LoadingIndicator(color: cs.primary)),
+            const SizedBox(width: 12),
+            AnimatedBuilder(
+              animation: _shimmer,
+              builder: (_, child) => ShaderMask(
+                blendMode: BlendMode.srcIn,
+                shaderCallback: (r) => LinearGradient(
+                  colors: [cs.onSurfaceVariant, cs.onSurface, cs.onSurfaceVariant],
+                  stops: const [0, .5, 1],
+                  begin: Alignment(-2 + _shimmer.value * 4, 0),
+                  end: Alignment(-1 + _shimmer.value * 4, 0),
+                ).createShader(r),
+                child: child,
+              ),
+              child: Text(what, style: t.titleSmall),
+            ),
+            const SizedBox(width: 8),
+            Elapsed(from: c.turnStarted ?? last?.at ?? DateTime.now(), style: t.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
+            const Spacer(),
+            Text('${m.short}${c.effort.isEmpty ? '' : ' · ${c.effort}'}', style: t.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
+            if (reasoning.isNotEmpty) Icon(_open ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 18, color: cs.onSurfaceVariant),
+          ]),
+        ),
+        if (reasoning.isNotEmpty)
+          AnimatedSize(
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topLeft,
+            child: Container(
+              margin: const EdgeInsets.only(left: 10, top: 8),
+              padding: const EdgeInsets.only(left: 22),
+              decoration: BoxDecoration(border: Border(left: BorderSide(color: cs.outlineVariant, width: 1.5))),
+              child: Text(
+                (_open ? reasoning : reasoning.sublist((reasoning.length - 3).clamp(0, reasoning.length))).join('\n'),
+                maxLines: _open ? null : 3,
+                overflow: _open ? null : TextOverflow.ellipsis,
+                style: t.bodyMedium?.copyWith(color: cs.onSurfaceVariant, fontStyle: FontStyle.italic, height: 1.45),
+              ),
+            ),
+          ),
+      ]),
+    );
+  }
+}
+
+/// A short springy entrance for new timeline blocks.
+class FadeIn extends StatelessWidget {
+  const FadeIn({super.key, required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: 1),
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+        builder: (_, v, c) => Opacity(opacity: v, child: Transform.translate(offset: Offset(0, 8 * (1 - v)), child: c)),
+        child: child,
+      );
+}
+
+// Keep the spring curves reachable for callers that import this file only.
+const stepSpring = springDefault;

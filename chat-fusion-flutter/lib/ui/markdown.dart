@@ -147,8 +147,10 @@ class CodeCard extends StatelessWidget {
 
 /// Markdown-lite for replies: headings, lists, quotes, rules, **bold**, *italic*, `code`, fenced blocks.
 class RichReply extends StatelessWidget {
-  const RichReply({super.key, required this.text});
+  const RichReply({super.key, required this.text, this.special});
   final String text;
+  /// Renders fenced blocks with a special language (e.g. fusion-ui); null falls back to code.
+  final Widget? Function(String lang, String body, bool closed)? special;
 
   @override
   Widget build(BuildContext context) {
@@ -158,7 +160,12 @@ class RichReply extends StatelessWidget {
     for (final m in re.allMatches(text)) {
       _blocks(context, text.substring(last, m.start), parts);
       final body = m.group(2)!.trimRight();
-      if (body.isNotEmpty) parts.add(CodeCard(code: body, lang: m.group(1)!));
+      final custom = special?.call(m.group(1)!, body, m.group(3) == '```');
+      if (custom != null) {
+        parts.add(custom);
+      } else if (body.isNotEmpty) {
+        parts.add(CodeCard(code: body, lang: m.group(1)!));
+      }
       last = m.end;
     }
     _blocks(context, text.substring(last), parts);

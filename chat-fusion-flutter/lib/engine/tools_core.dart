@@ -127,7 +127,11 @@ extension CoreTools on Engine {
         final content = '${a['content'] ?? ''}';
         if (!await _approve(c, card, 'Write ${a['path']} (${content.split('\n').length} lines)', settings.write)) return {'ok': false, 'error': 'The user denied this'};
         await File(p).parent.create(recursive: true);
+        final before = await File(p).exists() ? await File(p).readAsString().catchError((_) => '') : null;
+        final rel = p.substring(Store.workspace.path.length + 1);
+        _rt(c).originals.putIfAbsent(rel, () => before);
         await File(p).writeAsString(content);
+        card.diffs = [diffText(rel, before, content, maxLines: 160)];
         c.touched.add('${a['path']}');
         return {'ok': true, 'written': a['path'], 'bytes': utf8.encode(content).length};
       case 'edit':
@@ -138,7 +142,11 @@ extension CoreTools on Engine {
         final n = old.isEmpty ? 0 : old.allMatches(s).length;
         if (n != 1) return {'ok': false, 'error': n == 0 ? 'old text not found' : 'old text occurs $n times; include more context'};
         if (!await _approve(c, card, 'Edit ${a['path']}', settings.write)) return {'ok': false, 'error': 'The user denied this'};
-        await f.writeAsString(s.replaceFirst(old, '${a['new'] ?? ''}'));
+        final after = s.replaceFirst(old, '${a['new'] ?? ''}');
+        final rel = f.path.substring(Store.workspace.path.length + 1);
+        _rt(c).originals.putIfAbsent(rel, () => s);
+        await f.writeAsString(after);
+        card.diffs = [diffText(rel, s, after, maxLines: 160)];
         c.touched.add('${a['path']}');
         return {'ok': true, 'edited': a['path']};
       case 'exec':

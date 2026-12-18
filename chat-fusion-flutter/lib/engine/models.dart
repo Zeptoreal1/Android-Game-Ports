@@ -3,12 +3,14 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+import 'diff.dart';
+
 /// One entry in a chat timeline.
 class Item {
   Item({required this.kind, this.text = '', this.tool, this.args, this.status, this.result, this.ok, this.error = false, this.image, this.meta, DateTime? at})
       : at = at ?? DateTime.now();
 
-  /// user | assistant | tool | note | steer
+  /// user | assistant | tool | note | steer | changes
   final String kind;
   String text;
   String? tool;
@@ -21,11 +23,14 @@ class Item {
   String? image;
   /// Short result summary ("12 elements · Chrome", "340 ms").
   String? meta;
+  /// File changes: one diff on a write/edit step, all of a task's files on a 'changes' item.
+  List<FileDiff>? diffs;
   bool streaming = false;
   final DateTime at;
 
   Map<String, dynamic> toJson() => {
         'kind': kind, 'text': text, 'tool': tool, 'args': args, 'status': status, 'result': result, 'ok': ok, 'error': error, 'image': image, 'meta': meta,
+        if (diffs != null) 'diffs': diffs!.map((d) => d.toJson()).toList(),
         'at': at.millisecondsSinceEpoch,
       };
   factory Item.fromJson(Map<String, dynamic> j) => Item(
@@ -33,7 +38,7 @@ class Item {
         args: j['args'] == null ? null : Map<String, dynamic>.from(j['args']),
         status: j['status'], result: j['result'], ok: j['ok'], error: j['error'] == true, image: j['image'], meta: j['meta'],
         at: DateTime.fromMillisecondsSinceEpoch(j['at'] ?? 0),
-      );
+      )..diffs = j['diffs'] is List ? [for (final d in j['diffs'] as List) if (d is Map) FileDiff.fromJson(d)] : null;
 }
 
 class PlanStep {
@@ -60,6 +65,9 @@ class Chat {
   String mode = 'normal';
   String? url;
   bool primed = false;
+  /// Live, not saved: ChatGPT's visible reasoning line(s) and when the current turn started.
+  String thinking = '';
+  DateTime? turnStarted;
   bool limitSwitched = false;
   bool pinned = false;
   /// mcp: the chat that MCP clients outside any running chat report into.
@@ -69,6 +77,11 @@ class Chat {
   /// Always-On: continuations sent for the current task, and the plan state for Plan mode.
   int continuations = 0;
   bool planApproved = false;
+  /// Timed Always-On: keep working for this many minutes (0 = use the continuation budget),
+  /// and the moment the current timed run ends.
+  int workMinutes = 0;
+  DateTime? workUntil;
+  bool get timed => mode == 'always' && workMinutes > 0;
   /// Steering messages waiting for the next execution boundary.
   List<String> steer = [];
   List<Item> items = [];
@@ -84,6 +97,7 @@ class Chat {
         'mode': mode, 'url': url, 'primed': primed, 'limitSwitched': limitSwitched, 'pinned': pinned, 'kind': kind,
         // A turn that was running when the app closed resumes as "interrupted": the user can continue it.
         'status': running ? 'interrupted' : status, 'finished': finished, 'continuations': continuations, 'planApproved': planApproved,
+        'workMinutes': workMinutes, 'workUntil': workUntil?.millisecondsSinceEpoch,
         'steer': steer, 'touched': touched.toList(),
         'items': items.map((e) => e.toJson()).toList(), 'plan': plan.map((e) => e.toJson()).toList(),
         'updated': updated.millisecondsSinceEpoch,
@@ -101,6 +115,8 @@ class Chat {
     c.finished = j['finished'];
     c.continuations = j['continuations'] ?? 0;
     c.planApproved = j['planApproved'] == true;
+    c.workMinutes = (j['workMinutes'] as num?)?.toInt() ?? 0;
+    c.workUntil = j['workUntil'] is num ? DateTime.fromMillisecondsSinceEpoch((j['workUntil'] as num).toInt()) : null;
     c.steer = [for (final s in (j['steer'] as List? ?? [])) '$s'];
     c.touched = {for (final s in (j['touched'] as List? ?? [])) '$s'};
     c.items = [for (final i in (j['items'] as List? ?? [])) Item.fromJson(Map<String, dynamic>.from(i))];
@@ -114,8 +130,16 @@ class Project {
   Project(this.id, this.name);
   final String id;
   String name;
+  /// GitHub link: "owner/name", the branch it was imported from and that commit's sha.
+  String? repo;
+  String? branch;
+  String? baseSha;
   String get folder => 'projects/$id';
-  Map<String, dynamic> toJson() => {'id': id, 'name': name};
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'repo': repo, 'branch': branch, 'baseSha': baseSha};
+  static Project fromJson(Map j) => Project('${j['id']}', '${j['name']}')
+    ..repo = j['repo']
+    ..branch = j['branch']
+    ..baseSha = j['baseSha'];
 }
 
 /// How each kind of action is handled: ask, auto (no prompt) or off.
@@ -153,6 +177,7 @@ class Settings {
   int alwaysBudget = 20;
   int retryLimit = 3;
   int taskMinutes = 0;
+  String githubUser = '';
   List<Map<String, dynamic>> customTools = [];
 
   Map<String, dynamic> toJson() => {
@@ -161,7 +186,7 @@ class Settings {
         'dynamicColor': dynamicColor, 'seed': seed, 'maxRounds': maxRounds, 'signedIn': signedIn, 'transport': transport,
         'mcpOn': mcpOn, 'mcpPort': mcpPort, 'mcpAskAll': mcpAskAll, 'tunnelUrl': tunnelUrl, 'persistent': persistent,
         'checkinMin': checkinMin, 'speakReplies': speakReplies, 'bubble': bubble, 'defaultMode': defaultMode,
-        'alwaysBudget': alwaysBudget, 'retryLimit': retryLimit, 'taskMinutes': taskMinutes, 'customTools': customTools,
+        'alwaysBudget': alwaysBudget, 'retryLimit': retryLimit, 'taskMinutes': taskMinutes, 'githubUser': githubUser, 'customTools': customTools,
       };
   void load(Map<String, dynamic> j) {
     T v<T>(String k, T d) => j[k] is T ? j[k] as T : d;
@@ -173,7 +198,7 @@ class Settings {
     transport = v('transport', transport); mcpOn = v('mcpOn', mcpOn); mcpPort = v('mcpPort', mcpPort); mcpAskAll = v('mcpAskAll', mcpAskAll);
     tunnelUrl = v('tunnelUrl', tunnelUrl); persistent = v('persistent', persistent); checkinMin = v('checkinMin', checkinMin);
     speakReplies = v('speakReplies', speakReplies); bubble = v('bubble', bubble); defaultMode = v('defaultMode', defaultMode);
-    alwaysBudget = v('alwaysBudget', alwaysBudget); retryLimit = v('retryLimit', retryLimit); taskMinutes = v('taskMinutes', taskMinutes);
+    alwaysBudget = v('alwaysBudget', alwaysBudget); retryLimit = v('retryLimit', retryLimit); taskMinutes = v('taskMinutes', taskMinutes); githubUser = v('githubUser', githubUser);
     customTools = [for (final t in (j['customTools'] as List? ?? [])) if (t is Map) Map<String, dynamic>.from(t)];
   }
 }
@@ -198,4 +223,10 @@ class Store {
     await tmp.writeAsString(jsonEncode(j));
     await tmp.rename(_file.path);
   }
+}
+
+String fmtMinutes(int m) {
+  if (m < 60) return '$m min';
+  final h = m ~/ 60, r = m % 60;
+  return r == 0 ? '$h h' : '$h h $r min';
 }

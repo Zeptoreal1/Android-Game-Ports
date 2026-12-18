@@ -1,0 +1,234 @@
+part of 'engine.dart';
+
+/// GitHub through its REST API with the user's own token (a fine-grained personal access token
+/// with Contents and Pull requests read/write on the repos they choose). The token is sealed in
+/// the Android Keystore by NativeBridge and only sent to api.github.com and
+/// raw.githubusercontent.com.
+///
+/// A project imported from a repo keeps a pristine copy of the imported files (outside the
+/// workspace), so its changes can be shown as diffs and turned into a pull request: one commit
+/// on a new branch from the imported commit, then the PR against the branch it came from.
+class GitHubError implements Exception {
+  GitHubError(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+class RepoChange {
+  RepoChange(this.path, this.before, this.after);
+  final String path;
+  final String? before, after; // null = absent on that side
+}
+
+const _ghSkipDirs = {'.git', 'node_modules', '.dart_tool', 'build', '.gradle', '.fusion'};
+const _ghMaxFile = 1024 * 1024, _ghMaxFiles = 1500, _ghMaxTotal = 40 * 1024 * 1024;
+
+extension GitHub on Engine {
+  Future<String> _ghToken() async => '${await Native.raw('githubToken') ?? ''}';
+
+  Future<bool> githubConnected() async => (await _ghToken()).isNotEmpty;
+
+  Future<dynamic> _gh(String method, String path, {Object? body, bool raw = false, String? host}) async {
+    final token = await _ghToken();
+    if (token.isEmpty) throw GitHubError('Connect GitHub first (Tools → GitHub).');
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
+    try {
+      final uri = Uri.parse('https://${host ?? 'api.github.com'}$path');
+      final req = await client.openUrl(method, uri);
+      req.headers
+        ..set('Authorization', 'Bearer $token')
+        ..set('Accept', raw ? 'application/vnd.github.raw' : 'application/vnd.github+json')
+        ..set('X-GitHub-Api-Version', '2022-11-28')
+        ..set('User-Agent', 'ChatFusion-Android');
+      if (body != null) {
+        req.headers.contentType = ContentType.json;
+        req.add(utf8.encode(jsonEncode(body)));
+      }
+      final res = await req.close().timeout(const Duration(seconds: 60));
+      final bytes = await res.fold<List<int>>(<int>[], (a, b) => a..addAll(b));
+      if (res.statusCode >= 300) {
+        var msg = 'GitHub answered ${res.statusCode}';
+        try {
+          final j = jsonDecode(utf8.decode(bytes));
+          if (j is Map && j['message'] != null) msg += ': ${j['message']}';
+        } catch (_) {}
+        if (res.statusCode == 401) msg += ' (the token is wrong or expired)';
+        if (res.statusCode == 403 || res.statusCode == 404) msg += ' (check the token can read/write this repo)';
+        throw GitHubError(msg);
+      }
+      if (raw) return bytes;
+      return bytes.isEmpty ? null : jsonDecode(utf8.decode(bytes));
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// Saves the token after checking it with GitHub; returns the account name.
+  Future<String> githubConnect(String token) async {
+    await Native.raw('setGithubToken', [token.trim()]);
+    try {
+      final me = await _gh('GET', '/user');
+      settings.githubUser = '${me['login']}';
+      touch();
+      return settings.githubUser;
+    } catch (e) {
+      await Native.raw('setGithubToken', ['']);
+      rethrow;
+    }
+  }
+
+  Future<void> githubDisconnect() async {
+    await Native.raw('setGithubToken', ['']);
+    settings.githubUser = '';
+    touch();
+  }
+
+  Future<List<Map<String, dynamic>>> githubRepos() async {
+    final out = <Map<String, dynamic>>[];
+    for (var page = 1; page <= 3; page++) {
+      final list = await _gh('GET', '/user/repos?per_page=100&sort=pushed&page=$page');
+      if (list is! List || list.isEmpty) break;
+      for (final r in list) {
+        out.add({'full': r['full_name'], 'private': r['private'] == true, 'branch': r['default_branch'], 'description': r['description'] ?? ''});
+      }
+      if (list.length < 100) break;
+    }
+    return out;
+  }
+
+  Directory _baseDir(Project p) => Directory('${Store.root.path}/github-base/${p.id}');
+
+  /// Imports a repo's default branch (or [branch]) into a new project. [progress] gets (done, total).
+  Future<Project> githubImport(String full, {String? branch, void Function(int, int)? progress}) async {
+    final repo = await _gh('GET', '/repos/$full');
+    final br = branch ?? '${repo['default_branch']}';
+    final commit = await _gh('GET', '/repos/$full/commits/${Uri.encodeComponent(br)}');
+    final sha = '${commit['sha']}';
+    final tree = await _gh('GET', '/repos/$full/git/trees/${commit['commit']['tree']['sha']}?recursive=1');
+    final files = <Map>[];
+    var total = 0;
+    for (final t in (tree['tree'] as List)) {
+      if (t['type'] != 'blob') continue;
+      final path = '${t['path']}';
+      if (path.split('/').any(_ghSkipDirs.contains)) continue;
+      final size = (t['size'] as num?)?.toInt() ?? 0;
+      if (size > _ghMaxFile || files.length >= _ghMaxFiles || total + size > _ghMaxTotal) continue;
+      total += size;
+      files.add(t);
+    }
+    final p = Project('gh${DateTime.now().millisecondsSinceEpoch}', '${repo['name']}')
+      ..repo = full
+      ..branch = br
+      ..baseSha = sha;
+    final root = Directory('${Store.workspace.path}/${p.folder}');
+    final base = _baseDir(p);
+    final modes = {for (final t in files) '${t['path']}': '${t['mode'] ?? '100644'}'};
+    await File('${base.path}/.fusion/modes.json').create(recursive: true).then((f) => f.writeAsString(jsonEncode(modes)));
+    var done = 0;
+    progress?.call(0, files.length);
+    Future<void> fetch(Map t) async {
+      final path = '${t['path']}';
+      final bytes = await _gh('GET', '/repos/$full/contents/${path.split('/').map(Uri.encodeComponent).join('/')}?ref=$sha', raw: true) as List<int>;
+      for (final dir in [root, base]) {
+        final f = File('${dir.path}/$path');
+        await f.parent.create(recursive: true);
+        await f.writeAsBytes(bytes);
+      }
+      progress?.call(++done, files.length);
+    }
+    // Six downloads at a time.
+    for (var i = 0; i < files.length; i += 6) {
+      await Future.wait(files.sublist(i, (i + 6).clamp(0, files.length)).map(fetch));
+    }
+    projects.add(p);
+    touch();
+    return p;
+  }
+
+  static bool _isText(List<int> b) => !b.take(8000).contains(0);
+
+  Future<Map<String, List<int>>> _walk(Directory dir) async {
+    final out = <String, List<int>>{};
+    if (!await dir.exists()) return out;
+    await for (final e in dir.list(recursive: true, followLinks: false)) {
+      if (e is! File) continue;
+      final rel = e.path.substring(dir.path.length + 1);
+      if (rel.split('/').any(_ghSkipDirs.contains)) continue;
+      out[rel] = await e.readAsBytes();
+    }
+    return out;
+  }
+
+  /// What changed in an imported project since the import.
+  Future<List<RepoChange>> githubChanges(Project p) async {
+    final now = await _walk(Directory('${Store.workspace.path}/${p.folder}'));
+    final was = await _walk(_baseDir(p));
+    final out = <RepoChange>[];
+    String? txt(List<int>? b) => b == null ? null : (_isText(b) ? utf8.decode(b, allowMalformed: true) : '(binary file, ${b.length} bytes)');
+    for (final path in {...now.keys, ...was.keys}.toList()..sort()) {
+      final a = was[path], b = now[path];
+      if (a != null && b != null && _same(a, b)) continue;
+      out.add(RepoChange(path, txt(a), txt(b)));
+    }
+    return out;
+  }
+
+  static bool _same(List<int> a, List<int> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  /// One commit with every change on a new branch from the imported commit, then a pull request.
+  Future<Map<String, dynamic>> githubPullRequest(Project p, {required String title, String body = '', String? branch}) async {
+    if (p.repo == null || p.baseSha == null) throw GitHubError('This project is not linked to a GitHub repo. Import a repo in Tools → GitHub.');
+    final full = p.repo!;
+    final now = await _walk(Directory('${Store.workspace.path}/${p.folder}'));
+    final was = await _walk(_baseDir(p));
+    final entries = <Map<String, dynamic>>[];
+    Map modes = {};
+    try { modes = jsonDecode(await File('${_baseDir(p).path}/.fusion/modes.json').readAsString()); } catch (_) {}
+    String mode(String path) => '${modes[path] ?? '100644'}';
+    for (final path in {...now.keys, ...was.keys}) {
+      final a = was[path], b = now[path];
+      if (a != null && b != null && _same(a, b)) continue;
+      if (b == null) {
+        entries.add({'path': path, 'mode': mode(path), 'type': 'blob', 'sha': null});
+      } else {
+        final blob = await _gh('POST', '/repos/$full/git/blobs', body: {'content': base64Encode(b), 'encoding': 'base64'});
+        entries.add({'path': path, 'mode': mode(path), 'type': 'blob', 'sha': blob['sha']});
+      }
+    }
+    if (entries.isEmpty) throw GitHubError('Nothing changed since the import.');
+    final baseCommit = await _gh('GET', '/repos/$full/git/commits/${p.baseSha}');
+    final tree = await _gh('POST', '/repos/$full/git/trees', body: {'base_tree': baseCommit['tree']['sha'], 'tree': entries});
+    final commit = await _gh('POST', '/repos/$full/git/commits', body: {'message': title, 'tree': tree['sha'], 'parents': [p.baseSha]});
+    final name = (branch == null || branch.trim().isEmpty) ? 'chat-fusion/${DateTime.now().millisecondsSinceEpoch ~/ 1000}' : branch.trim();
+    await _gh('POST', '/repos/$full/git/refs', body: {'ref': 'refs/heads/$name', 'sha': commit['sha']});
+    final pr = await _gh('POST', '/repos/$full/pulls', body: {'title': title, 'head': name, 'base': p.branch, 'body': body});
+    return {'ok': true, 'url': pr['html_url'], 'number': pr['number'], 'branch': name, 'files': entries.length};
+  }
+
+  /// The github_pr tool: ChatGPT proposes, the user approves every PR.
+  Future<Map<String, dynamic>> githubTool(Chat c, Item card, Map<String, dynamic> a) async {
+    final p = projectOf(c);
+    if (p.repo == null) return {'ok': false, 'error': 'This project is not linked to a GitHub repo'};
+    final changes = await githubChanges(p);
+    if (changes.isEmpty) return {'ok': false, 'error': 'Nothing changed since the import'};
+    card.diffs = [for (final ch in changes.take(30)) diffText(ch.path, ch.before, ch.after, maxLines: 200)];
+    final title = '${a['title'] ?? 'Changes from Chat Fusion'}';
+    if (!await _approve(c, card, 'Open a pull request on ${p.repo}: "$title" (${changes.length} files)', 'ask')) {
+      return {'ok': false, 'error': 'The user declined the pull request'};
+    }
+    try {
+      final r = await githubPullRequest(p, title: title, body: '${a['body'] ?? ''}', branch: a['branch'] as String?);
+      card.meta = 'PR #${r['number']}';
+      return r;
+    } on GitHubError catch (e) {
+      return {'ok': false, 'error': e.message};
+    }
+  }
+}

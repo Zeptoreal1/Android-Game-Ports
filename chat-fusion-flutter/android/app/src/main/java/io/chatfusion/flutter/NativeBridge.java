@@ -770,6 +770,13 @@ public class NativeBridge {
     }
 
     @JavascriptInterface public void setTelegramToken(String token) { Secrets.put(prefs, "telegramToken", token.trim()); }
+    /** The user's GitHub token (they paste it in Tools → GitHub), sealed with the Keystore key. */
+    @JavascriptInterface public String githubToken() { return Secrets.get(prefs, "githubToken"); }
+    @JavascriptInterface public void setGithubToken(String token) {
+        String t = token == null ? "" : token.trim();
+        if (t.isEmpty()) prefs.edit().remove("sec.githubToken").remove("githubToken").apply();
+        else Secrets.put(prefs, "githubToken", t);
+    }
     @JavascriptInterface public boolean hasTelegramToken() { return !Secrets.get(prefs, "telegramToken").isEmpty(); }
 
     @JavascriptInterface public void copy(String text) {

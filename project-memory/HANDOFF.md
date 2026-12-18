@@ -146,7 +146,7 @@ Codex reads this file and CI.json at the start of repository work. The scheduled
   - All web-view features ported to `chat-fusion-flutter`.
   - Execution modes: normal, always, steer, parallel, plan.
   - UI revamp with a pill nav bar and the `tonalSpot` scheme.
-  - Promo image at `docs/flutter/promo-4.1.png`.
+  - Promo image (4.1) was replaced by `docs/flutter/promo-4.2.png` in 4.2.
 - **Native bridge:** Dart calls `NativeBridge` methods by name over the MethodChannel `chatfusion/native`. Async replies come back as `reply`, events as `event`. Proguard keeps `io.chatfusion.flutter.**` and the Shizuku classes.
 - **Engine extensions:** the `ToolBuilder` extension was renamed from `Builder`, which clashed with Flutter's `Builder` widget.
 - **Secrets:** the MCP and Telegram tokens go through `Secrets.java` (AES-GCM with the AndroidKeyStore key `chatfusion-secrets`); old plaintext preferences are migrated on first read.
@@ -164,3 +164,11 @@ Codex reads this file and CI.json at the start of repository work. The scheduled
   - The headless sandbox WebView.
   - Screenshot benchmark numbers (the user must run them on the Phone page).
 
+
+## Chat Fusion 4.2 Flutter (verified facts)
+- **Reply detection:** `chatgpt-page.js` `status()` now returns `fresh` (the last assistant turn follows the newest user turn and differs from the reply seen before sending, by id or text) and `thinking` (visible reasoning text). Counting messages was wrong because long chats unmount old turns; that caused repeated old replies and endless "Thinking". Checked with jsdom only.
+- **Code in replies:** CodeMirror code boxes (`.cm-editor` / `.cm-line`) are read and put back in fences; an unclosed tool-call JSON is hidden while it streams. Covered by engine tests.
+- **New in the UI:** step timeline (`lib/ui/steps.dart`), green/red diffs (`lib/engine/diff.dart`, Myers), a changes card after each turn, `fusion-ui` JSON blocks rendered as app UI (`lib/ui/genui.dart`), a model sheet, a mode sheet with "Work for" (timed Always-On, 15 min to 24 h), a round pause button, the "Chat ???" header (the card text is a placeholder until the user says what it should say).
+- **GitHub (`lib/engine/github.dart`):** fine-grained token kept via `Secrets`; import via the contents API (1 MB/file, 1500 files, 40 MB); PR via blobs → tree → commit → ref `chat-fusion/<ts>` → pull. The `github_pr` tool always asks for approval. **Not tested against the real GitHub API.**
+- **Tested here:** `flutter analyze` with no errors or warnings, 12 engine/diff tests, 13 screen goldens (`docs/flutter`), release APK arm64 versionName 4.2.0 (code 102).
+- **Unverified:** device runs, real ChatGPT, GitHub calls, timed runs over hours, WebView file previews in `fusion-ui` web blocks.

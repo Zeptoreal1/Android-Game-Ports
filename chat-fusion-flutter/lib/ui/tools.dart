@@ -8,6 +8,7 @@ import '../engine/models.dart';
 import '../engine/native.dart';
 import '../main.dart';
 import 'expressive.dart';
+import 'github_ui.dart';
 import 'markdown.dart';
 
 /// Connect ChatGPT (MCP connector through a tunnel, as in Chat On Steroids) and the custom tool manager.
@@ -63,6 +64,7 @@ class _ToolsScreenState extends State<ToolsScreen> {
           body: CustomScrollView(slivers: [
             SliverAppBar.large(title: const Text('Tools'), backgroundColor: cs.surface),
             SliverList.list(children: [
+              const GitHubGroup(),
               Group(title: 'Connect ChatGPT', icon: Icons.hub_outlined, children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),

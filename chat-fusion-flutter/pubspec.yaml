@@ -1,7 +1,7 @@
 name: chat_fusion
 description: "Chat Fusion — ChatGPT with tools on your phone (Flutter, Material 3 Expressive)."
 publish_to: 'none'
-version: 4.1.0+101
+version: 4.2.0+102
 
 environment:
   sdk: ^3.14.3
@@ -11,6 +11,7 @@ dependencies:
     sdk: flutter
   material_ui: ^1.5.0
   webview_flutter: ^4.10.0
+  webview_flutter_android: ^4.14.1
   path_provider: ^2.1.4
 
 dev_dependencies:
