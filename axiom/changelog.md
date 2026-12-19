@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.3.0-beta.13 (not tested on a device)
+- Object visibility pass (first part of the object-rendering rewrite). Every frame GD walks every on-screen object and re-applies colours, opacity, the screen-edge fade and the enter effect, even when nothing changed (6.2 ms per frame on harvester). Axiom now leaves out the objects for which that walk would write nothing: on screen already, not moved, same group opacity, colour channels unchanged, fully inside the fade window, enter effect idle, and none of the special kinds (animated, audio-scaled, rotating, glow-coloured, custom enter effects, interactive). GD's per-channel colour cache is still filled from the same first object, the list is put back before GD's enter-effect and particle updates, and the last processed position GD leaves behind is set as GD would.
+- Self-check: one frame in 32 nothing is skipped and every object that would have been skipped is compared before and after GD's pass. If GD changed one, Axiom never skips that object again and the log names it. The level log has an "object visibility" line with how many objects were skipped per frame.
+
 ## v0.3.0-beta.12 (not tested on a device)
 - Fast paths: objects that happened to be on screen when their group first moved were wrongly kept out of the move/rotate/scale/follow fast path for the rest of the level (the check read GameObject::m_isActivated, i.e. "on screen now"). That check is gone, so more objects skip undrawn steps. It is also why the harvester log showed the scale self-check "catching" object 1887: that object was never deferred in the first place.
 - The frames line in the log now also shows the average number of objects on screen.

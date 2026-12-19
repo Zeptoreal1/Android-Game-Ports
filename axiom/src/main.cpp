@@ -12,6 +12,7 @@
 #include "Device.hpp"
 #include "Diagnostics.hpp"
 #include "BatchRender.hpp"
+#include "VisSkip.hpp"
 #include "FastFormat.hpp"
 #include "FramePacing.hpp"
 #include "GpuTimer.hpp"
@@ -91,6 +92,7 @@ namespace {
         if (std::string_view(kind) == "level") {
             AreaFast::get().beginLevel(layer, Config::get().enabled && Config::get().triggerOpt, Config::get().logging);
             MoveDefer::get().beginLevel(layer, Config::get().enabled && Config::get().triggerOpt);
+            VisSkip::get().beginLevel(typeinfo_cast<PlayLayer*>(layer), Config::get().enabled && !Config::get().compatibility);
         }
     }
 }
@@ -149,6 +151,7 @@ class $modify(AxiomDirector, CCDirector) {
             { auto a = AreaFast::get().summary(Profiler::get().totalFrames()); Diagnostics::get().line(a); log::info("Axiom: {}", a); AreaFast::get().endLevel(); }
             { auto m = MoveDefer::get().summary(Profiler::get().totalFrames()); Diagnostics::get().line(m); log::info("Axiom: {}", m); MoveDefer::get().endLevel(); }
             { auto r = BatchRender::get().summary(); Diagnostics::get().line(r); log::info("Axiom: {}", r); }
+            { auto v = VisSkip::get().summary(Profiler::get().totalFrames()); Diagnostics::get().line(v); log::info("Axiom: {}", v); VisSkip::get().endLevel(); }
             SafeStart::get().disarm();
         }
 
