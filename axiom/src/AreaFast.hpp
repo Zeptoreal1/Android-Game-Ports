@@ -42,7 +42,9 @@ namespace axiom {
         void endLevel();
         bool active(GJBaseGameLayer* l) const { return l == m_layer; }
 
+        void setInUpdate(bool v) { m_inUpdate = v; }
         void setStep(bool visible) {
+            if (!m_inUpdate) visible = true;  // start-position loading: keep GD's path
             m_visibleStep = visible; m_inStep = true;
             if (visible) m_sawVisible = true;
         }
@@ -68,7 +70,7 @@ namespace axiom {
         GJBaseGameLayer* m_layer = nullptr;
         bool m_enabled = false, m_probe = false;
         bool m_visibleStep = true, m_inStep = false;
-        bool m_sawVisible = false, m_filteredThisFrame = false;
+        bool m_sawVisible = false, m_filteredThisFrame = false, m_inUpdate = false;
         uint32_t m_missedFrames = 0;
         std::string m_fallbackReason;
         std::unordered_set<GameObject*> m_mainObjects;

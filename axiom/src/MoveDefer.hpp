@@ -39,7 +39,8 @@ namespace axiom {
         void stepBegin(bool visible);
         void stepEnd();
         void frameEnd();          // after GJBaseGameLayer::update
-        void discard();           // level reset / checkpoint: pending moves are void
+        void discard();
+        void setInUpdate(bool v) { m_inUpdate = v; }           // level reset / checkpoint: pending moves are void
 
         // Inside moveObjects: returns the array GD should move now.
         cocos2d::CCArray* onMove(cocos2d::CCArray* arr, double dx, double dy);
@@ -80,7 +81,7 @@ namespace axiom {
 
         GJBaseGameLayer* m_layer = nullptr;
         bool m_enabled = false;
-        bool m_inStep = false, m_visibleStep = true;
+        bool m_inStep = false, m_visibleStep = true, m_inUpdate = false;
         std::unordered_set<GameObject*> m_mainObjects;
         std::unordered_set<int> m_blockedGroups;
         std::unordered_set<GameObject*> m_excluded;

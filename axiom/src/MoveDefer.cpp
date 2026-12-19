@@ -383,6 +383,9 @@ namespace axiom {
     }
 
     void MoveDefer::stepBegin(bool visible) {
+        // Only defer inside a normal frame. Start-position loading (loadUpToPosition) runs
+        // thousands of undrawn steps outside update(); deferring there would pile them up.
+        if (!m_inUpdate) visible = true;
         m_inStep = true;
         m_visibleStep = visible;
         if (visible) {
@@ -445,8 +448,10 @@ using namespace axiom;
 
 class $modify(AxiomMoveDeferLayer, GJBaseGameLayer) {
     void update(float dt) {
+        bool on = MoveDefer::get().active(this);
+        if (on) MoveDefer::get().setInUpdate(true);
         GJBaseGameLayer::update(dt);
-        if (MoveDefer::get().active(this)) MoveDefer::get().frameEnd();
+        if (on) { MoveDefer::get().setInUpdate(false); MoveDefer::get().frameEnd(); }
     }
     void processMoveActionsStep(float dt, bool visible) {
         bool on = MoveDefer::get().active(this);

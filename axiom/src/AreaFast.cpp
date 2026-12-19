@@ -250,9 +250,9 @@ namespace {
 class $modify(AxiomAreaLayer, GJBaseGameLayer) {
     void update(float dt) {
         bool on = AreaFast::get().active(this);
-        if (on) AreaFast::get().frameBegin();
+        if (on) { AreaFast::get().frameBegin(); AreaFast::get().setInUpdate(true); }
         GJBaseGameLayer::update(dt);
-        if (on) AreaFast::get().frameEnd();
+        if (on) { AreaFast::get().setInUpdate(false); AreaFast::get().frameEnd(); }
     }
     void processMoveActionsStep(float dt, bool visible) {
         bool on = AreaFast::get().active(this);

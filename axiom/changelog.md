@@ -1,5 +1,8 @@
 # Changelog
 
+## v0.3.0-beta.7 (not tested on a device)
+- Start-position loading (GD fast-forwards thousands of undrawn steps outside the normal frame) no longer goes through the area/move/rotate/follow fast paths, so nothing piles up and gets applied in one go when the level starts.
+
 ## v0.3.0-beta.6 (not tested on a device)
 - Rotate triggers join the deferred path: eligible decoration rotated around a centre (or spun in place) skips undrawn steps; on the drawn step each recorded rotation is replayed in GD's order with GD's arithmetic (same cocos affine transform built from the centre and the claimed angle, the claimed move folded in, object rotation via GameObject::addRotation). Centres stay on GD's normal path.
 

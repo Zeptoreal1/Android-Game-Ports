@@ -5,7 +5,7 @@
     },
     "id": "axiom.performance",
     "name": "Axiom",
-    "version": "v0.3.0-beta.6",
+    "version": "v0.3.0-beta.7",
     "developer": "poli",
     "description": "Frame pacing, sprite-batch culling, trigger profiling and diagnostics for Geometry Dash on Android",
     "settings": {
