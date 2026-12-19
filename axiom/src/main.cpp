@@ -17,6 +17,7 @@
 #include "GpuTimer.hpp"
 #include "Profiler.hpp"
 #include "SafeStart.hpp"
+#include "GroupShadow.hpp"
 #include <Geode/ui/Notification.hpp>
 #include "FrameStats.hpp"
 #include "Overlay.hpp"
@@ -79,6 +80,7 @@ namespace {
         std::string label = fmt::format("{} {} ({})", kind, level ? level->m_levelName : std::string("?"),
             level ? level->m_levelID.value() : 0);
         FrameStats::get().beginSession(label, g_sessionObjects, census.text);
+        GroupShadow::get().beginLevel(layer);
     }
 }
 
@@ -131,6 +133,7 @@ class $modify(AxiomDirector, CCDirector) {
         if (g_sessionLayer && layer != g_sessionLayer) {
             FrameStats::get().endSession("left level");
             g_sessionLayer = nullptr;
+            GroupShadow::get().endLevel();
             SafeStart::get().disarm();
         }
 
@@ -156,6 +159,7 @@ class $modify(AxiomDirector, CCDirector) {
         if (s.intervalUs > 0 && s.intervalUs < 5'000'000) FrameStats::get().push(s);
 
         SafeStart::get().tick(end, s.inLevel != 0);
+        if (s.inLevel) GroupShadow::get().tick(end);
         if (!g_noticeShown) {
             g_noticeShown = true;
             auto notice = SafeStart::get().takeNotice();
