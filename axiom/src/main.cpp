@@ -18,6 +18,7 @@
 #include "Profiler.hpp"
 #include "SafeStart.hpp"
 #include "GroupShadow.hpp"
+#include "AreaProbe.hpp"
 #include <string_view>
 #include <Geode/ui/Notification.hpp>
 #include "FrameStats.hpp"
@@ -85,6 +86,8 @@ namespace {
         // in real levels (the editor rebuilds groups constantly).
         if (Config::get().logging && std::string_view(kind) == "level") GroupShadow::get().beginLevel(layer);
         Profiler::get().resetTotals();
+        AreaProbe::get().reset();
+        AreaProbe::get().setOn(Config::get().logging);
     }
 }
 
@@ -139,6 +142,7 @@ class $modify(AxiomDirector, CCDirector) {
             g_sessionLayer = nullptr;
             GroupShadow::get().endLevel();
             { auto z = Profiler::get().totalsSummary(); Diagnostics::get().line(z); log::info("Axiom: {}", z); }
+            if (AreaProbe::get().on()) { auto a = AreaProbe::get().summary(Profiler::get().totalFrames()); Diagnostics::get().line(a); log::info("Axiom: {}", a); AreaProbe::get().setOn(false); }
             SafeStart::get().disarm();
         }
 

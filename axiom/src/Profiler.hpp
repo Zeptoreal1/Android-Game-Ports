@@ -43,6 +43,7 @@ namespace axiom {
         // Per-level totals: reset at level start, summarised at level end.
         void resetTotals() { m_total = {}; m_totalFrames = 0; }
         std::string totalsSummary() const;
+        uint64_t totalFrames() const { return m_totalFrames; }
         ZoneFrame const& lastFrame() const { return m_last; }
         ZoneFrame const& current() const { return m_cur; }
 
