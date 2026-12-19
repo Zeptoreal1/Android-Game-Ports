@@ -34,18 +34,23 @@ namespace axiom {
             log::warn("Axiom: ObjectToolbox unavailable, trigger registry will only use observed objects");
             return;
         }
-        std::lock_guard lock(m_mutex);
-        m_totalKeys = int(toolbox->m_allKeys.size());
-        for (auto const& [id, frame] : toolbox->m_allKeys) {
-            if (frame.rfind("edit_e", 0) == 0) {
-                auto& e = m_entries[id];
-                e.frame = frame;
-                e.fromToolbox = true;
+        size_t count = 0;
+        {
+            // save() takes m_mutex itself, so the lock must end before it is called.
+            std::lock_guard lock(m_mutex);
+            m_totalKeys = int(toolbox->m_allKeys.size());
+            for (auto const& [id, frame] : toolbox->m_allKeys) {
+                if (frame.rfind("edit_e", 0) == 0) {
+                    auto& e = m_entries[id];
+                    e.frame = frame;
+                    e.fromToolbox = true;
+                }
             }
+            m_dirty = true;
+            count = m_entries.size();
         }
-        m_dirty = true;
         log::info("Axiom: trigger registry: {} trigger IDs among {} object IDs in this game build",
-            m_entries.size(), m_totalKeys);
+            count, m_totalKeys);
         save();
     }
 
@@ -70,7 +75,7 @@ namespace axiom {
             }
         }
         if (sorted.empty()) out.text = "  none\n";
-        if (m_dirty) save();
+        save(); // checks m_dirty under the lock
         return out;
     }
 

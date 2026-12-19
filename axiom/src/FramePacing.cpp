@@ -9,6 +9,7 @@
 #include <jni.h>
 #include <sys/system_properties.h>
 #include <cstdlib>
+#include <utility>
 
 using namespace geode::prelude;
 
@@ -33,23 +34,51 @@ namespace axiom {
         return false;
     }
 
-    // Returns a local reference to the game's GLSurfaceView, or null.
+    static JNIEnv* currentEnv() {
+        JNIEnv* e = nullptr;
+        auto vm = JniHelper::getJavaVM();
+        if (vm && vm->GetEnv(reinterpret_cast<void**>(&e), JNI_VERSION_1_6) == JNI_OK) return e;
+        return nullptr;
+    }
+
+    // Returns a local reference to the game's GLSurfaceView, or null. GD's build doesn't
+    // always have the static getInstance(), so fall back to the static field it returns,
+    // finding the class through any static method cocos2d-x 2.2 defines on it.
     static jobject getSurfaceView(JNIEnv*& env) {
+        static constexpr char const* kView = "org/cocos2dx/lib/Cocos2dxGLSurfaceView";
         JniMethodInfo t;
-        if (!JniHelper::getStaticMethodInfo(t, "org/cocos2dx/lib/Cocos2dxGLSurfaceView", "getInstance",
-                "()Lorg/cocos2dx/lib/Cocos2dxGLSurfaceView;")) {
-            JNIEnv* e = nullptr;
-            if (auto vm = JniHelper::getJavaVM(); vm && vm->GetEnv(reinterpret_cast<void**>(&e), JNI_VERSION_1_6) == JNI_OK && e) {
-                e->ExceptionClear();
-            }
-            log::warn("Axiom: Cocos2dxGLSurfaceView.getInstance not found");
-            return nullptr;
+        if (JniHelper::getStaticMethodInfo(t, kView, "getInstance", "()Lorg/cocos2dx/lib/Cocos2dxGLSurfaceView;")) {
+            env = t.env;
+            jobject view = env->CallStaticObjectMethod(t.classID, t.methodID);
+            env->DeleteLocalRef(t.classID);
+            if (clearException(env, "getInstance")) return nullptr;
+            return view;
         }
-        env = t.env;
-        jobject view = env->CallStaticObjectMethod(t.classID, t.methodID);
-        env->DeleteLocalRef(t.classID);
-        if (clearException(env, "getInstance")) return nullptr;
-        return view;
+        if (auto e = currentEnv()) e->ExceptionClear();
+        for (auto [name, sig] : {std::pair{"openIMEKeyboard", "()V"}, std::pair{"closeIMEKeyboard", "()V"},
+                                 std::pair{"queueAccelerometer", "(FFFJ)V"}}) {
+            JniMethodInfo m;
+            if (!JniHelper::getStaticMethodInfo(m, kView, name, sig)) {
+                if (auto e = currentEnv()) e->ExceptionClear();
+                continue;
+            }
+            env = m.env;
+            jfieldID field = env->GetStaticFieldID(m.classID, "mCocos2dxGLSurfaceView", "Lorg/cocos2dx/lib/Cocos2dxGLSurfaceView;");
+            jobject view = nullptr;
+            if (!clearException(env, "mCocos2dxGLSurfaceView lookup") && field) {
+                view = env->GetStaticObjectField(m.classID, field);
+                if (clearException(env, "mCocos2dxGLSurfaceView")) view = nullptr;
+            }
+            env->DeleteLocalRef(m.classID);
+            if (view) return view;
+            break;
+        }
+        static bool warned = false;
+        if (!warned) {
+            warned = true;
+            log::warn("Axiom: game surface view not found, refresh rate detection and Surface.setFrameRate unavailable");
+        }
+        return nullptr;
     }
 
     bool FramePacing::detectRefresh() {

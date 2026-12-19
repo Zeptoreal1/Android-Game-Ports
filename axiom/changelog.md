@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.2.2
+- Fixed the freeze on entering the first level: building the trigger registry locked the same mutex twice (present since v0.1.0). Found from the Geode log: the game thread stopped right after the registry line.
+- Refresh-rate detection and Surface.setFrameRate now also find GD's surface view through its static field when getInstance() is missing.
+
 ## v0.2.1
 - Freeze and crash recovery: if a level freezes or crashes, the next launch turns every optimization off (a second freeze also turns off frame pacing) and shows a notice. A setting allows them again.
 - Frame pacing no longer calls into Android on every level start and exit, only at startup, resume and setting changes.

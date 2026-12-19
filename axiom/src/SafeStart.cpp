@@ -3,6 +3,7 @@
 
 #include <Geode/loader/Log.hpp>
 #include <cstdio>
+#include <cstring>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -10,6 +11,7 @@ using namespace geode::prelude;
 
 namespace axiom {
     namespace {
+        constexpr char const* kBuild = "v0.2.2";
         constexpr SafeFeature kOrder[] = {SafeRender, SafeGpuTimer, SafeFastFormat, SafeProfiler, SafePacing};
         char const* featureName(SafeFeature f) {
             switch (f) {
@@ -39,7 +41,7 @@ namespace axiom {
     void SafeStart::write() {
         if (m_path.empty()) return;
         char buf[64];
-        int len = std::snprintf(buf, sizeof(buf), "%d %u\n", m_armed ? 1 : 0, m_disabled);
+        int len = std::snprintf(buf, sizeof(buf), "%d %u %s\n", m_armed ? 1 : 0, m_disabled, kBuild);
         int fd = ::open(m_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
         if (fd < 0) return;
         if (len > 0) (void)!::write(fd, buf, size_t(len));
@@ -51,9 +53,16 @@ namespace axiom {
         m_path = saveDir + "/safe-start.txt";
         int armed = 0;
         unsigned disabled = 0;
+        char build[32] = {};
         if (FILE* f = std::fopen(m_path.c_str(), "r")) {
-            if (std::fscanf(f, "%d %u", &armed, &disabled) != 2) { armed = 0; disabled = 0; }
+            if (std::fscanf(f, "%d %u %31s", &armed, &disabled, build) < 2) { armed = 0; disabled = 0; }
             std::fclose(f);
+        }
+        // A freeze recorded by another Axiom version says nothing about this one.
+        if (std::strcmp(build, kBuild) != 0) {
+            if (armed || disabled) log::info("Axiom: freeze recovery state from {} cleared for {}", build[0] ? build : "an older build", kBuild);
+            armed = 0;
+            disabled = 0;
         }
         m_disabled = disabled & SafeAll;
         if (armed) {
