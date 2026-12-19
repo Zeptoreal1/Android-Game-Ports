@@ -1,5 +1,8 @@
 # Changelog
 
+## v0.3.0-beta.6 (not tested on a device)
+- Rotate triggers join the deferred path: eligible decoration rotated around a centre (or spun in place) skips undrawn steps; on the drawn step each recorded rotation is replayed in GD's order with GD's arithmetic (same cocos affine transform built from the centre and the claimed angle, the claimed move folded in, object rotation via GameObject::addRotation). Centres stay on GD's normal path.
+
 ## v0.3.0-beta.5 (not tested on a device)
 - Area triggers in ease-state mode (EnterEffectObject 0x7b5, used by jingle jumps) are now on the fast path: deferred decoration keeps its place in GD's walk but is given an out-of-range section for undrawn steps, and its ease slot is moved forward on the drawn step as if processed on the step before. Approximation: if an object crosses its ease range during skipped steps, the in/out side can differ from vanilla.
 - Fade and tint area triggers no longer stay normal in ease-state mode (they keep no per-object state).

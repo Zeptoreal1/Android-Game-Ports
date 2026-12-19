@@ -44,6 +44,11 @@ namespace axiom {
         // Inside moveObjects: returns the array GD should move now.
         cocos2d::CCArray* onMove(cocos2d::CCArray* arr, double dx, double dy);
         // Follow pass: getGroup() during it returns the kept part; deltas recorded after.
+        void beginRotate();
+        void endRotate();
+        void onClaimRotation(int target, int center, float rot, float objRot);
+        void onClaimMove(int group, float mx, float my);
+        cocos2d::CCArray* onRotateGroup(cocos2d::CCArray* arr);
         void beginFollow();
         void endFollow();
         cocos2d::CCArray* onFollowGroup(cocos2d::CCArray* arr);
@@ -57,9 +62,17 @@ namespace axiom {
 
     private:
         struct Entry { cocos2d::CCArray* kept = nullptr; std::vector<GameObject*> deferred; unsigned srcCount = 0; };
-        struct Op { Entry const* e; double dx, dy; };
+        enum OpKind : uint8_t { OpMove, OpRotate, OpSpin };
+        struct Op {
+            Entry const* e; double dx, dy;
+            OpKind kind = OpMove;
+            float a = 0, b = 0, c = 0, d = 0, tx = 0, ty = 0;  // rotate: GD's helper transform
+            float cx = 0, cy = 0, mx = 0, my = 0, objRot = 0;
+        };
         Entry& split(cocos2d::CCArray* arr);
         void record(Entry const& e, double dx, double dy);
+        Entry const* rotateEntry(int target);
+        void recordSpin();
         void flush();
         std::string strikes() const;
         void fallback(std::string reason);
@@ -86,7 +99,9 @@ namespace axiom {
         uint64_t m_deferrableObjects = 0, m_levelObjects = 0, m_blockedGroupCount = 0;
         uint64_t m_calls = 0, m_deferredCalls = 0, m_movesSkipped = 0, m_movesApplied = 0, m_flushes = 0;
         uint64_t m_checks = 0, m_followDeferred = 0;
-        bool m_inFollow = false;
+        bool m_inFollow = false, m_inRotate = false;
+        struct PendingRot { int target = 0, center = 0; float rot = 0, objRot = 0; bool valid = false; } m_rot;
+        uint64_t m_rotateDeferred = 0;
         std::vector<Entry const*> m_followSplit;
     };
 }

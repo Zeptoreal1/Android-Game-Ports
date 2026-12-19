@@ -72,7 +72,7 @@ namespace axiom {
             if (auto eff = typeinfo_cast<EffectGameObject*>(obj)) {
                 // Follow (1347) moves its target like a move trigger; Axiom defers that too.
                 // Its followee (centre group) stays blocked.
-                if (eff->m_targetGroupID > 0 && id != 1347) m_blockedGroups.insert(eff->m_targetGroupID);
+                if (eff->m_targetGroupID > 0 && id != 1347 && id != 1346) m_blockedGroups.insert(eff->m_targetGroupID);
                 if (eff->m_centerGroupID > 0) m_blockedGroups.insert(eff->m_centerGroupID);
             }
         }
@@ -112,7 +112,9 @@ namespace axiom {
         m_visibleStep = true;
         m_fallbackReason.clear();
         m_deferrableObjects = m_levelObjects = m_blockedGroupCount = 0;
-        m_calls = m_deferredCalls = m_movesSkipped = m_movesApplied = m_flushes = m_checks = m_followDeferred = 0;
+        m_calls = m_deferredCalls = m_movesSkipped = m_movesApplied = m_flushes = m_checks = m_followDeferred = m_rotateDeferred = 0;
+        m_inRotate = false;
+        m_rot = {};
         m_inFollow = false;
         m_followSplit.clear();
     }
@@ -252,14 +254,116 @@ namespace axiom {
         m_followSplit.clear();
     }
 
+    void MoveDefer::beginRotate() {
+        m_inRotate = m_enabled && m_inStep && !m_visibleStep;
+        m_rot = {};
+    }
+
+    void MoveDefer::endRotate() {
+        // A pending spin-only action (no centre object) is applied by GD right after the
+        // claim; record it here if it wasn't consumed by a claimMoveAction.
+        if (m_inRotate && m_rot.valid) recordSpin();
+        m_inRotate = false;
+        m_rot = {};
+    }
+
+    CCArray* MoveDefer::onRotateGroup(CCArray* arr) {
+        if (!m_inRotate || !arr) return arr;
+        auto& e = split(arr);
+        return e.deferred.empty() ? arr : e.kept;
+    }
+
+    // processRotationActions (2.2091): objects = getGroup(target) if the static array is
+    // non-empty, else getOptimizedGroup(target).
+    MoveDefer::Entry const* MoveDefer::rotateEntry(int target) {
+        auto stat = m_layer->getStaticGroup(target);
+        bool full = stat && stat->count() != 0;
+        bool was = m_inRotate;
+        m_inRotate = false;  // get the real arrays
+        auto arr = full ? m_layer->getGroup(target) : m_layer->getOptimizedGroup(target);
+        m_inRotate = was;
+        if (!arr) return nullptr;
+        auto& e = split(arr);
+        return e.deferred.empty() ? nullptr : &e;
+    }
+
+    void MoveDefer::recordSpin() {
+        auto pend = m_rot;
+        m_rot.valid = false;
+        if (pend.objRot == 0.f) return;
+        auto e = rotateEntry(pend.target);
+        if (!e) return;
+        Op op{e, 0, 0};
+        op.kind = OpSpin;
+        op.objRot = pend.objRot;
+        m_pending.push_back(op);
+        for (auto o : e->deferred) if (m_touchedSet.insert(o).second) m_touched.push_back(o);
+        m_rotateDeferred += e->deferred.size();
+    }
+
+    void MoveDefer::onClaimRotation(int target, int center, float rot, float objRot) {
+        if (!m_inRotate) return;
+        if (m_rot.valid) recordSpin();  // previous action had no centre
+        m_rot = {target, center, rot, objRot, true};
+        if (!m_layer->tryGetMainObject(center)) recordSpin();
+    }
+
+    void MoveDefer::onClaimMove(int, float mx, float my) {
+        if (!m_inRotate || !m_rot.valid) return;
+        auto pend = m_rot;
+        m_rot.valid = false;
+        auto center = m_layer->tryGetMainObject(pend.center);
+        if (!center) return;
+        auto e = rotateEntry(pend.target);
+        if (!e) return;
+        static CCNode* helper = [] { auto n = CCNode::create(); n->retain(); return n; }();
+        CCPoint c = center->getUnmodifiedPosition();
+        helper->setPosition(c);
+        helper->setScaleX(1.f);
+        helper->setScaleY(1.f);
+        helper->setSkewX(0.f);
+        helper->setSkewY(0.f);
+        helper->setRotation(pend.rot);
+        CCAffineTransform t = helper->nodeToParentTransform();
+        Op op{e, 0, 0};
+        op.kind = OpRotate;
+        op.a = t.a; op.b = t.b; op.c = t.c; op.d = t.d; op.tx = t.tx; op.ty = t.ty;
+        op.cx = c.x; op.cy = c.y; op.mx = mx; op.my = my; op.objRot = pend.objRot;
+        m_pending.push_back(op);
+        for (auto o : e->deferred) if (m_touchedSet.insert(o).second) m_touched.push_back(o);
+        m_rotateDeferred += e->deferred.size();
+    }
+
     void MoveDefer::flush() {
         if (m_pending.empty()) return;
         m_flushes++;
         // Same per-object arithmetic as moveObjects, in the original order.
         for (auto const& op : m_pending) {
+            if (op.kind == OpMove) {
+                for (auto o : op.e->deferred) {
+                    if (op.dx != 0.0 && !o->m_tempOffsetXRelated) o->m_positionX = o->m_positionX + op.dx;
+                    if (op.dy != 0.0) o->m_positionY = o->m_positionY + op.dy;
+                    m_movesApplied++;
+                }
+                continue;
+            }
+            CCAffineTransform t{op.a, op.b, op.c, op.d, op.tx, op.ty};
             for (auto o : op.e->deferred) {
-                if (op.dx != 0.0 && !o->m_tempOffsetXRelated) o->m_positionX = o->m_positionX + op.dx;
-                if (op.dy != 0.0) o->m_positionY = o->m_positionY + op.dy;
+                if (op.kind == OpRotate) {
+                    // Same arithmetic as processRotationActions' per-object loop.
+                    *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(o) + 0x348) = 1;
+                    *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(o) + 0x34a) = 1;
+                    double x = o->m_positionX, y = o->m_positionY;
+                    CCPoint local(float((x - o->m_positionXOffset) - op.cx), float((y - o->m_positionYOffset) - op.cy));
+                    CCPoint r = CCPointApplyAffineTransform(local, t);
+                    o->m_positionX = x + (double(r.x + op.mx) - x) + o->m_positionXOffset;
+                    o->m_positionY = y + (double(r.y + op.my) - y) + o->m_positionYOffset;
+                }
+                if (op.objRot != 0.f && *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(o) + 0x364)) {
+                    o->m_rotationXOffset += op.objRot;
+                    o->m_rotationYOffset += op.objRot;
+                    o->addRotation(op.objRot);
+                }
                 m_movesApplied++;
             }
         }
@@ -330,9 +434,9 @@ namespace axiom {
             : (m_layer ? std::string("optimization ON") : std::string("off")));
         return fmt::format(
             "move triggers: {}\n  eligible decoration objects: {} of {} ({} groups excluded because other triggers use them)\n"
-            "  {} follow moves deferred, {} object moves deferred and applied on drawn steps ({:.0f} per frame), {} flushes, {} of {} move calls used the fast path, "
+            "  {} rotate and {} follow object updates deferred, {} object moves deferred and applied on drawn steps ({:.0f} per frame), {} flushes, {} of {} move calls used the fast path, "
             "{} self-check samples passed, {} objects excluded at runtime (touched by area/enter effects or caught by the self-check)",
-            state, m_deferrableObjects, m_levelObjects, m_blockedGroupCount, m_followDeferred, m_movesApplied, m_movesApplied / n, m_flushes,
+            state, m_deferrableObjects, m_levelObjects, m_blockedGroupCount, m_rotateDeferred, m_followDeferred, m_movesApplied, m_movesApplied / n, m_flushes,
             m_deferredCalls, m_calls, m_checks, m_excludedCount) + strikes();
     }
 }
@@ -354,7 +458,25 @@ class $modify(AxiomMoveDeferLayer, GJBaseGameLayer) {
     sig { bool on = MoveDefer::get().active(this); GJBaseGameLayer::call; if (on) MoveDefer::get().afterPass(name); }
     AXIOM_PASS(void processDynamicObjectActions(int t, float dt), processDynamicObjectActions(t, dt), "dynamic move")
     AXIOM_PASS(void processTransformActions(bool v), processTransformActions(v), "scale/transform")
-    AXIOM_PASS(void processRotationActions(), processRotationActions(), "rotate")
+    void processRotationActions() {
+        bool on = MoveDefer::get().active(this);
+        if (on) MoveDefer::get().beginRotate();
+        GJBaseGameLayer::processRotationActions();
+        if (on) { MoveDefer::get().endRotate(); MoveDefer::get().afterPass("rotate"); }
+    }
+    void claimRotationAction(int target, int center, float& rot, float& objRot, bool a, bool b) {
+        GJBaseGameLayer::claimRotationAction(target, center, rot, objRot, a, b);
+        if (MoveDefer::get().active(this)) MoveDefer::get().onClaimRotation(target, center, rot, objRot);
+    }
+    CCPoint claimMoveAction(int group, bool ignoreStatic) {
+        CCPoint m = GJBaseGameLayer::claimMoveAction(group, ignoreStatic);
+        if (MoveDefer::get().active(this)) MoveDefer::get().onClaimMove(group, m.x, m.y);
+        return m;
+    }
+    CCArray* getOptimizedGroup(int id) {
+        auto arr = GJBaseGameLayer::getOptimizedGroup(id);
+        return MoveDefer::get().active(this) ? MoveDefer::get().onRotateGroup(arr) : arr;
+    }
     AXIOM_PASS(void processMoveActions(), processMoveActions(), "move")
     AXIOM_PASS(void processPlayerFollowActions(float dt), processPlayerFollowActions(dt), "follow player Y")
     AXIOM_PASS(void processAdvancedFollowActions(float dt), processAdvancedFollowActions(dt), "advanced follow")
@@ -366,7 +488,8 @@ class $modify(AxiomMoveDeferLayer, GJBaseGameLayer) {
     }
     CCArray* getGroup(int id) {
         auto arr = GJBaseGameLayer::getGroup(id);
-        return MoveDefer::get().active(this) ? MoveDefer::get().onFollowGroup(arr) : arr;
+        if (!MoveDefer::get().active(this)) return arr;
+        return MoveDefer::get().onRotateGroup(MoveDefer::get().onFollowGroup(arr));
     }
     AXIOM_PASS(void processAreaActions(float dt, bool v), processAreaActions(dt, v), "area/enter effect")
 #undef AXIOM_PASS
