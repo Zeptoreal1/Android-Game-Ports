@@ -107,6 +107,8 @@ bool isVideoPath(String path) => RegExp(r'\.(mp4|webm|mkv|mov|3gp|m4v)$', caseSe
 class Engine extends ChangeNotifier {
   /// Lets the engine part extensions redraw.
   void changed() => notifyListeners();
+  /// The coding course menu (set by the UI): learn {language, action, lesson?}.
+  static Future<Map<String, dynamic>> Function(Map<String, dynamic>)? learnTool;
   final codeRunner = CodeRunner();
   final settings = Settings();
   final List<Chat> chats = [];
@@ -464,6 +466,7 @@ class Engine extends ChangeNotifier {
         ...liveToolLines(c),
         'file_download {url, name?, path?, sha256?} — download a direct http(s) link natively (progress shown, SHA-256 returned and checked when given); saved in Space → Shared unless path is given (e.g. /sdcard/Download/x.apk)',
         'file_import {name?} — save a file ChatGPT made or linked in its recent replies (attachment card / sandbox link) into Space → Shared; name picks one by part of its name',
+        'learn {language, action: status|next|revise|restart, lesson?} — the coding course menu (Lua, Python, Java…): status lists progress; next/revise/restart opens that course chat and sends the lesson request',
         'file_open {path} — open a file with the phone\'s own app; an .apk opens Android\'s installer (the user confirms). After it installs, open it with phone_open_app',
         ...builderToolLines(),
         if (settings.githubUser.isNotEmpty && projectOf(c).repo != null)
@@ -1561,6 +1564,7 @@ class Engine extends ChangeNotifier {
   Future<Map<String, dynamic>> _tool(Chat c, Item card, String t, Map<String, dynamic> a) async {
     if (t.startsWith('live_')) return liveTool(c, card, t, a);
     if (t.startsWith('file_')) return fileTool(c, card, t, a);
+    if (t == 'learn' && learnTool != null) return learnTool!(a);
     if (t.startsWith('app_')) return appTool(c, card, t, a);
     if (t.startsWith('phone_') || t == 'shizuku_exec') return phoneTool(c, card, t, a);
     if (t.startsWith('tool_')) return builderTool(c, card, t, a);

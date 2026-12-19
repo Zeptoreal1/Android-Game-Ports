@@ -7,6 +7,7 @@ import '../main.dart';
 import 'expressive.dart';
 import 'look.dart';
 import 'shell.dart';
+import 'learn.dart';
 
 /// The shell's Scaffold, so any screen's menu button can open the sidebar.
 final shellKey = GlobalKey<ScaffoldState>();
@@ -73,6 +74,10 @@ class _SidebarState extends State<Sidebar> {
               _Link(icon: Icons.forum_outlined, label: 'All chats', id: 'tab.chats', selected: tab.value == 1, onTap: () => _go(1)),
               _Link(icon: Icons.folder_outlined, label: 'Space', id: 'tab.space', selected: tab.value == 2, onTap: () => _go(2)),
               _Link(icon: Icons.phone_android_outlined, label: 'Phone', id: 'tab.phone', selected: tab.value == 3, onTap: () => _go(3)),
+              _Link(icon: Icons.school_outlined, label: 'Learn to code', id: 'sidebar.learn', onTap: () {
+                final nav = Navigator.of(context)..pop();
+                nav.push(MaterialPageRoute<void>(builder: (_) => const LearnScreen()));
+              }),
               _Link(icon: Icons.extension_outlined, label: 'Tools', id: 'tab.tools', selected: tab.value == 4, onTap: () => _go(4)),
               const SizedBox(height: 10),
               InkWell(

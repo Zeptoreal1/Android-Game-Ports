@@ -329,6 +329,12 @@
       if (out.length && out[out.length - 1] === t) continue;
       out.push(t);
     }
+    // Newer ChatGPT shows the reasoning in a side panel instead of inline: read it too.
+    $all('[data-testid*="reasoning" i], [data-testid*="thought" i], [class*="reasoning" i], [class*="thoughts" i]').forEach(function (el) {
+      if (last.contains(el) || el.closest(USER) || !visible(el)) return;
+      var t = (el.innerText || '').trim();
+      if (t && t.length > 3 && out.join('\n').indexOf(t) < 0) out.push(t);
+    });
     return out.join('\n').slice(-8000);
   }
   function busy() {

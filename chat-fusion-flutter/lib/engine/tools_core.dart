@@ -31,6 +31,7 @@ const toolArgTypes = <String, Map<String, String>>{
   'file_download': {'url': 'string', 'name': 'string', 'path': 'string', 'sha256': 'string'},
   'file_import': {'name': 'string', 'path': 'string'},
   'file_open': {'path': 'string'},
+  'learn': {'language': 'string', 'action': 'string'},
   'phone_files': {'to': 'string', 'path': 'string', 'name': 'string', 'text': 'string', 'content': 'string'},
   'phone_tap': {'text': 'string'},
   'tool_test': {'args': 'object'},

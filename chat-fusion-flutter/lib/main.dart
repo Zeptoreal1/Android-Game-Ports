@@ -1,3 +1,4 @@
+import 'ui/learn.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -23,6 +24,7 @@ Future<int?> _accent() async {
 /// with Retry instead of a blank app (nothing is written until loading succeeded).
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  Engine.learnTool = Learn.tool;
   runApp(ChatFusionApp(wallpaper: await _accent()));
 }
 
