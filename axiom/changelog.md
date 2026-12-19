@@ -1,5 +1,8 @@
 # Changelog
 
+## v0.3.0-beta.11 (not tested on a device)
+- The per-level frames line in the log now also shows the time GD spends on object visibility and colours (PlayLayer::updateVisibility), the CPU half of object rendering. Together with GPU time and level draw time, this shows whether rewriting object rendering would help on a given level.
+
 ## v0.3.0-beta.10 (not tested on a device)
 - Light triggers: every trigger with a target or centre group used to keep that group's decoration off the move/rotate/scale/follow fast path unless it was on a 27-trigger list. 33 more are now cleared after checking GD 2.2091's code: they only ever read the main object of a group, which Axiom never defers. These are the camera triggers (zoom, static, offset, rotate, guide, edge, mode, gameplay offset), all 18 shader triggers, gradient, checkpoint, end, options, gravity and BG/MG speed. Light triggers with no groups never blocked anything. These still block, because they read or move every object in their groups: song and SFX (proximity), spawn particle, UI, keyframes, teleport, area and enter effects, advanced follow and follow player Y.
 - The move summary in the log now lists which trigger IDs keep groups on GD's normal path on that level, with counts.
