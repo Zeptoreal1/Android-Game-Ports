@@ -7,6 +7,7 @@
 
 namespace cocos2d { class CCArray; }
 class GJBaseGameLayer;
+class GroupCommandObject2;
 class GameObject;
 
 namespace axiom {
@@ -50,6 +51,13 @@ namespace axiom {
         void onClaimRotation(int target, int center, float rot, float objRot);
         void onClaimMove(int group, float mx, float my);
         cocos2d::CCArray* onRotateGroup(cocos2d::CCArray* arr);
+        // Scale/transform pass (processTransformActions): same idea, GD's per-object block
+        // replayed exactly on the drawn step with the helper matrix captured at record time.
+        void beginTransform(bool visibleFrame);
+        void endTransform();
+        cocos2d::CCArray* onTransformOptimizedGroup(int id, cocos2d::CCArray* arr);
+        cocos2d::CCArray* onTransformGroup(cocos2d::CCArray* arr);
+        void onPrepareTransform();
         void beginFollow();
         void endFollow();
         cocos2d::CCArray* onFollowGroup(cocos2d::CCArray* arr);
@@ -63,12 +71,14 @@ namespace axiom {
 
     private:
         struct Entry { cocos2d::CCArray* kept = nullptr; std::vector<GameObject*> deferred; unsigned srcCount = 0; };
-        enum OpKind : uint8_t { OpMove, OpRotate, OpSpin };
+        enum OpKind : uint8_t { OpMove, OpRotate, OpSpin, OpTransform };
         struct Op {
             Entry const* e; double dx, dy;
             OpKind kind = OpMove;
             float a = 0, b = 0, c = 0, d = 0, tx = 0, ty = 0;  // rotate: GD's helper transform
             float cx = 0, cy = 0, mx = 0, my = 0, objRot = 0;
+            uint8_t finishRelated = 0, onlyMove = 0, setScale = 0;  // transform flags
+            int counter = 0;                                       // GD's step counter (stamps)
         };
         Entry& split(cocos2d::CCArray* arr);
         void record(Entry const& e, double dx, double dy);
@@ -103,6 +113,13 @@ namespace axiom {
         bool m_inFollow = false, m_inRotate = false;
         struct PendingRot { int target = 0, center = 0; float rot = 0, objRot = 0; bool valid = false; } m_rot;
         uint64_t m_rotateDeferred = 0;
+        bool m_inTransform = false, m_xfArmed = false, m_xfVisibleFrame = false;
+        std::vector<GroupCommandObject2*> m_xfActions;
+        size_t m_xfCursor = 0;
+        Entry const* m_xfEntry = nullptr;
+        float m_xfObjRot = 0, m_xfMx = 0, m_xfMy = 0;
+        uint64_t m_transformDeferred = 0;
+        void applyTransform(Op const& op, GameObject* o);
         std::vector<Entry const*> m_followSplit;
     };
 }

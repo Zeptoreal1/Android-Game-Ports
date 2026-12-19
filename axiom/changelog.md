@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.3.0-beta.8 (not tested on a device)
+- Scale triggers (2067, with a centre object) join the deferred path: eligible decoration in a scale target group skips undrawn steps. Axiom records GD's parent matrix (taken from GD's own helper node after prepareTransformParent), the centre, the claimed move and rotation, and on the drawn step runs GD's per-object block for each recorded step in order: same float/double steps, fused multiply-adds, 1e7 position clamp, rotation offsets, oriented box, custom scale and step stamps. Scale without a centre object (scale-only mode) stays on GD's normal path.
+- Rotate, follow and scale target groups no longer block decoration from the move fast path, so more objects qualify on levels that mix them.
+- Not changed, on purpose: advanced follow (3016) and follow player Y (1814). Both read each target object's own position (advanced follow also its physics state) every physics step and move it from there, so skipping steps would change where objects end up. Replaying them later costs the same work, so there is nothing to gain without changing results.
+
 ## v0.3.0-beta.7 (not tested on a device)
 - Start-position loading (GD fast-forwards thousands of undrawn steps outside the normal frame) no longer goes through the area/move/rotate/follow fast paths, so nothing piles up and gets applied in one go when the level starts.
 
