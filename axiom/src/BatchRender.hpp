@@ -69,8 +69,9 @@ namespace axiom {
         BatchRender() = default;
         bool isPassthroughProgram(int program, int& mvpLocation);
         unsigned nextStreamBuffer();
+        bool blendKeepsDestForZero();
         uint32_t scanParallel(void const* quads, uint32_t start, uint32_t n, float const* mvp,
-                              bool dropHidden, bool dropOffscreen, uint16_t* out, bool& usedParallel);
+                              bool dropHidden, bool dropOffscreen, bool dropTransparent, uint16_t* out, bool& usedParallel);
 
         // Batch cache: a CPU copy of what each atlas's vertex buffer holds on the GPU, so an
         // atlas GD marks dirty without changing any quad isn't uploaded again.

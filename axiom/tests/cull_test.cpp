@@ -73,7 +73,9 @@ static Quad makeQuad(std::mt19937& rng, float range) {
         auto corner = [&](float dx, float dy, Vertex& v) { v.x = cx + dx * c - dy * s; v.y = cy + dx * s + dy * c; v.z = (k % 7 == 0) ? 3.f : 0.f; };
         corner(-w / 2, h / 2, q.tl); corner(-w / 2, -h / 2, q.bl); corner(w / 2, h / 2, q.tr); corner(w / 2, -h / 2, q.br);
     }
-    q.tl.u = 0.1f; q.br.v = 0.9f; q.tl.a = 255;
+    q.tl.u = 0.1f; q.br.v = 0.9f;
+    if (k < 10 || k >= 20) q.tl.a = 255;  // 10..19: fully transparent (all colours 0)
+    if (k >= 20 && k < 25) { q.br.a = 0; q.tl.a = 0; q.bl.r = 1; }  // one non-zero byte: visible
     return q;
 }
 
@@ -100,7 +102,9 @@ static void runCase(std::mt19937& rng, float const* mvp, uint32_t n, float range
         for (int which = 0; which < 2; which++) {
             bool kept = which ? keptB[i] : keptA[i];
             if (!kept) {
-                bool ok = (opt.dropHidden && hidden(q)) || (opt.dropOffscreen && trulyOutside(q, mvp, kMargin * 0.5));
+                uint32_t cz = 0;
+                for (Vertex const* v : {&q.tl, &q.bl, &q.tr, &q.br}) cz |= uint32_t(v->r) | v->g | v->b | v->a;
+                bool ok = (opt.dropTransparent && cz == 0) || (opt.dropHidden && hidden(q)) || (opt.dropOffscreen && trulyOutside(q, mvp, kMargin * 0.5));
                 CHECK(ok, "%s dropped a quad that may be visible (quad %u)", which ? "fast path" : "scalar", i);
             }
         }
@@ -123,7 +127,7 @@ int main() {
         ortho(proj, 1920, 1080);
         modelview(mv, iter % 3 == 0 ? 0.f : ang(rng), zoom(rng), t(rng), t(rng), iter % 5 == 0);
         mul(mvp, proj, mv);
-        Options opt{iter % 4 != 1, iter % 4 != 2};
+        Options opt{iter % 4 != 1, iter % 4 != 2, iter % 3 == 0};
         runCase(rng, mvp, 1 + (iter * 97) % kMaxQuads, 6000.f, opt, dropped, total);
     }
     // Non-affine (perspective) matrix goes through the scalar path and keeps w <= 0 quads.

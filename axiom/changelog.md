@@ -1,5 +1,8 @@
 # Changelog
 
+## v0.3.0-beta.16 (not tested on a device)
+- GPU overdraw cut: culling now also leaves out quads whose four vertex colours are all exactly zero (fully transparent: for example glow sprites at opacity 0, or objects faded out by alpha triggers, which GD still draws). It is only done when the batch's blend state proves such a quad can't change a pixel: blending on, ADD equation, source factor ONE or SRC_ALPHA, destination factor ONE or ONE_MINUS_SRC_ALPHA, and no depth or stencil test. Covered by the culling unit tests (scalar and NEON paths agree, and no visible quad is dropped).
+
 ## v0.3.0-beta.15 (not tested on a device)
 - Far-away solids (beta.14): when a far group's waiting moves pass the limit, Axiom now stops deferring at the end of that pass instead of in the middle, so an object in several groups can't end up deferred in one and moved in another. Level restarts and checkpoint loads now redo the near/far decisions straight away.
 - GPU time split: the log's frames line now shows the level layer's GPU time (objects, background, ground, player) apart from everything else in the frame (shader effects, UI, other mods' overlays). Even frames time the whole frame and odd frames only the level layer, because GPU timers can't nest. This shows whether object overdraw or something else uses the GPU budget.

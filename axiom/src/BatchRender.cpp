@@ -211,10 +211,28 @@ namespace axiom {
         return m_stream[m_streamIndex];
     }
 
+    // True when a fragment with colour (0,0,0,0) leaves the framebuffer exactly as it was:
+    // blending on, ADD for colour and alpha, source factor ONE or SRC_ALPHA (so the source
+    // term is 0), destination factor ONE or ONE_MINUS_SRC_ALPHA (so it is dst * 1), and no
+    // depth or stencil test that could still write.
+    bool BatchRender::blendKeepsDestForZero() {
+        if (!glIsEnabled(GL_BLEND) || glIsEnabled(GL_DEPTH_TEST) || glIsEnabled(GL_STENCIL_TEST)) return false;
+        GLint v[6] = {};
+        glGetIntegerv(GL_BLEND_EQUATION_RGB, &v[0]);
+        glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &v[1]);
+        glGetIntegerv(GL_BLEND_SRC_RGB, &v[2]);
+        glGetIntegerv(GL_BLEND_SRC_ALPHA, &v[3]);
+        glGetIntegerv(GL_BLEND_DST_RGB, &v[4]);
+        glGetIntegerv(GL_BLEND_DST_ALPHA, &v[5]);
+        auto srcOk = [](GLint f) { return f == GL_ONE || f == GL_SRC_ALPHA; };
+        auto dstOk = [](GLint f) { return f == GL_ONE || f == GL_ONE_MINUS_SRC_ALPHA; };
+        return v[0] == GL_FUNC_ADD && v[1] == GL_FUNC_ADD && srcOk(v[2]) && srcOk(v[3]) && dstOk(v[4]) && dstOk(v[5]);
+    }
+
     uint32_t BatchRender::scanParallel(void const* quadsRaw, uint32_t start, uint32_t n, float const* mvp,
-                                       bool dropHidden, bool dropOffscreen, uint16_t* out, bool& usedParallel) {
+                                       bool dropHidden, bool dropOffscreen, bool dropTransparent, uint16_t* out, bool& usedParallel) {
         auto quads = static_cast<cull::Quad const*>(quadsRaw) + start;
-        cull::Options opt{dropHidden, dropOffscreen};
+        cull::Options opt{dropHidden, dropOffscreen, dropTransparent};
         usedParallel = false;
 
         int pmode = Config::get().parallelMode; // 0 off, 1 auto, 2 on
@@ -312,7 +330,8 @@ namespace axiom {
             glGetUniformfv(GLuint(program), loc, mvp);
             if (indices.size() < size_t(cull::kMaxQuads) * 6 + 6) indices.resize(size_t(cull::kMaxQuads) * 6 + 6);
             bool usedParallel = false;
-            kept = scanParallel(quads, start, n, mvp, true, cfg.spatialCulling.load(), indices.data(), usedParallel);
+            bool transparentOk = blendKeepsDestForZero();
+            kept = scanParallel(quads, start, n, mvp, true, cfg.spatialCulling.load(), transparentOk, indices.data(), usedParallel);
             m_cur.scanned++;
             if (usedParallel) m_cur.parallelScans++;
             if (kept > n - n / 8) {

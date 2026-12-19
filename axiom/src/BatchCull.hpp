@@ -5,6 +5,10 @@
 // (see tests/). A quad is dropped only when it provably produces no fragments:
 //  * all four vertex positions identical  -> zero area under any affine transform
 //    (GD collapses hidden objects this way);
+//  * (only when the caller has checked the blend state, see BatchRender) all four vertex
+//    colours are exactly 0 (r = g = b = a = 0): with blending on, an ADD equation, a source
+//    factor of ONE or SRC_ALPHA and a destination factor of ONE or ONE_MINUS_SRC_ALPHA, every
+//    fragment adds exactly 0 and keeps the destination, and no depth/stencil test is on;
 //  * after the exact MVP the batch's vertex shader uses, all four vertices lie beyond the
 //    same clip edge (x < -1, x > 1, y < -1 or y > 1) by more than a small margin.
 // A triangle whose vertices are all outside one clip half-space has no visible fragment,
@@ -13,6 +17,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 #if defined(__aarch64__) && defined(__ARM_NEON)
 #include <arm_neon.h>
@@ -43,6 +48,7 @@ namespace axiom::cull {
     struct Options {
         bool dropHidden = true;
         bool dropOffscreen = true;
+        bool dropTransparent = false;
     };
 
     // Column-major 4x4 (OpenGL / kazmath order): clip = M * (x, y, z, 1).
@@ -69,6 +75,11 @@ namespace axiom::cull {
                 if (!(v[i]->x == v[0]->x && v[i]->y == v[0]->y && v[i]->z == v[0]->z)) { same = false; break; }
             }
             if (same) return false;
+        }
+        if (opt.dropTransparent) {
+            uint32_t c[4];
+            for (int i = 0; i < 4; i++) std::memcpy(&c[i], &v[i]->r, 4);
+            if ((c[0] | c[1] | c[2] | c[3]) == 0) return false;
         }
         if (!opt.dropOffscreen) return true;
         float minX = 0, maxX = 0, minY = 0, maxY = 0;
@@ -140,6 +151,10 @@ namespace axiom::cull {
                 uint32x4_t sy = vceqq_f32(ys, vdupq_laneq_f32(ys, 0));
                 uint32x4_t sz = vceqq_f32(zs, vdupq_laneq_f32(zs, 0));
                 if (vminvq_u32(vandq_u32(vandq_u32(sx, sy), sz)) == 0xffffffffu) keep = false;
+            }
+            if (keep && opt.dropTransparent) {
+                uint32x4_t cs = vreinterpretq_u32_f32(vuzp2q_f32(u0, u1));  // c0 c1 c2 c3
+                if (vmaxvq_u32(cs) == 0) keep = false;
             }
             if (keep && opt.dropOffscreen) {
                 float32x4_t cx = vdupq_n_f32(m[12]);
