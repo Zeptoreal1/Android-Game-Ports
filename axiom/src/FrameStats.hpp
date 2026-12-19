@@ -21,6 +21,7 @@ namespace axiom {
         int32_t triggerUs;     // trigger processing, nested calls counted once (Profiler)
         int32_t collisionUs;   // GJBaseGameLayer::checkCollisions
         int32_t gpuUs;         // GPU time of the frame from a timer query, -1 if unavailable
+        int32_t levelGpuUs = -1;  // GPU time of the level layer's draw only (alternate frames), -1 if unavailable
         int32_t quads;         // quads submitted to CCTextureAtlas::drawNumberOfQuads
         int32_t culledQuads;   // quads Axiom left out because they produce no pixels
     };
@@ -106,9 +107,9 @@ namespace axiom {
         FrameHistogram m_sessionCold, m_sessionSustained;
         int64_t m_sessionStartNs = 0;
         bool m_sessionActive = false;
-        double m_sessionUpdateMsSum = 0, m_sessionVisitMsSum = 0, m_sessionGpuMsSum = 0, m_sessionVisMsSum = 0, m_sessionCpuMsSum = 0;
+        double m_sessionUpdateMsSum = 0, m_sessionVisitMsSum = 0, m_sessionGpuMsSum = 0, m_sessionLevelGpuMsSum = 0, m_sessionVisMsSum = 0, m_sessionCpuMsSum = 0;
         uint64_t m_sessionFrames = 0, m_sessionSpikes = 0;
-        uint64_t m_sessionDraws = 0, m_sessionGpuFrames = 0, m_sessionQuads = 0, m_sessionCulled = 0, m_sessionOnScreen = 0;
+        uint64_t m_sessionDraws = 0, m_sessionGpuFrames = 0, m_sessionLevelGpuFrames = 0, m_sessionQuads = 0, m_sessionCulled = 0, m_sessionOnScreen = 0;
         std::string m_sessionLabel, m_sessionCensus;
         int m_sessionObjects = 0;
 

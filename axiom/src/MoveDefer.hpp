@@ -41,6 +41,7 @@ namespace axiom {
         void stepEnd();
         void frameEnd();          // after GJBaseGameLayer::update
         void discard();
+        void reset();
         void setInUpdate(bool v) { m_inUpdate = v; }           // level reset / checkpoint: pending moves are void
 
         // Inside moveObjects: returns the array GD should move now.
@@ -106,7 +107,7 @@ namespace axiom {
         std::unordered_set<int> m_rotScaleTargets;
         std::unordered_map<GameObject*, std::pair<uint32_t, bool>> m_farDec;
         uint32_t m_epoch = 1;
-        bool m_noFar = false, m_farAllowed = false, m_refSet = false;
+        bool m_tripPending = false, m_noFar = false, m_farAllowed = false, m_refSet = false;
         float m_ref1 = 0, m_ref2 = 0;
         uint64_t m_candObjects = 0, m_farMoves = 0, m_trips = 0, m_farEpochs = 0;
         std::string m_farOffReason;

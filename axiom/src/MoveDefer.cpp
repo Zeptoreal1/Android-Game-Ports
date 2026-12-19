@@ -131,7 +131,9 @@ namespace axiom {
         op.e->refs++;
         if (op.e->hasFar && (op.kind == OpMove)) {
             op.e->slack += std::fabs(op.dx);
-            if (op.e->slack > kPend) trip("a far-away group's pending moves passed the limit");
+            // Tripped at the end of the current call/pass, so every record of that pass is
+            // flushed together and no entry keeps a stale far decision.
+            if (op.e->slack > kPend) m_tripPending = true;
         }
     }
 
@@ -290,6 +292,15 @@ namespace axiom {
         flush();
     }
 
+    void MoveDefer::reset() {
+        // Level reset / checkpoint load: pending moves are void and players jump, so far
+        // decisions start over.
+        discard();
+        m_tripPending = false;
+        m_epoch++;
+        m_refSet = false;
+    }
+
     void MoveDefer::discard() {
         for (auto const& op : m_pending) { op.e->refs = 0; op.e->slack = 0; }
         m_pending.clear();
@@ -363,6 +374,7 @@ namespace axiom {
         record(e, dx, dy);
         m_deferredCalls++;
         m_movesSkipped += e.deferred.size();
+        if (m_tripPending) { m_tripPending = false; trip("a far-away group's pending moves passed the limit"); }
         return e.kept;
     }
 
@@ -397,6 +409,7 @@ namespace axiom {
             m_followDeferred += it->second.deferred.size();
         }
         m_followSplit.clear();
+        if (m_tripPending) { m_tripPending = false; trip("a far-away group's pending moves passed the limit"); }
     }
 
     void MoveDefer::beginRotate() {
@@ -847,11 +860,11 @@ class $modify(AxiomMoveDeferLayer, GJBaseGameLayer) {
 
 class $modify(AxiomMoveDeferPlayLayer, PlayLayer) {
     void resetLevel() {
-        MoveDefer::get().discard();
+        MoveDefer::get().reset();
         PlayLayer::resetLevel();
     }
     void loadFromCheckpoint(CheckpointObject* checkpoint) {
-        MoveDefer::get().discard();
+        MoveDefer::get().reset();
         PlayLayer::loadFromCheckpoint(checkpoint);
     }
 };

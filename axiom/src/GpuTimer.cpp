@@ -32,6 +32,11 @@ namespace axiom {
         return t;
     }
 
+    GpuTimer& GpuTimer::level() {
+        static GpuTimer t;
+        return t;
+    }
+
     bool GpuTimer::init() {
         m_tried = true;
         if (!Device::get().hasTimerQuery()) return false;

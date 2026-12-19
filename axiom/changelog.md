@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.3.0-beta.15 (not tested on a device)
+- Far-away solids (beta.14): when a far group's waiting moves pass the limit, Axiom now stops deferring at the end of that pass instead of in the middle, so an object in several groups can't end up deferred in one and moved in another. Level restarts and checkpoint loads now redo the near/far decisions straight away.
+- GPU time split: the log's frames line now shows the level layer's GPU time (objects, background, ground, player) apart from everything else in the frame (shader effects, UI, other mods' overlays). Even frames time the whole frame and odd frames only the level layer, because GPU timers can't nest. This shows whether object overdraw or something else uses the GPU budget.
+- Not done, on purpose: a GPU movement path (moving sprites by a shader offset instead of rewriting their quads). On harvester only a few hundred on-screen sprites move per frame, so skipping their quad rewrite would save well under 0.1 ms, and it would make positions differ from GD by up to one float step.
+
 ## v0.3.0-beta.14 (not tested on a device)
 - Move fast path, part 2: solid blocks, spikes and slopes now skip undrawn physics steps too, but only while they are more than 1200 units (plus their own size) away in x from both players. Each object's near/far state is decided once per frame, so an object in several groups is handled the same way in all of them. The frame stops deferring (everything is applied at once and the rest of the frame runs normally) if a player moves more than 150 units in x, or a far group's waiting moves add up to more than 150 units. Not used for: orbs, pads, portals, triggers and other special objects, collision blocks, objects with a group or area parent, objects in rotate/scale target groups, and levels that contain teleports.
 - Exactness fixes for every deferred object, decoration included: the replay now writes GD's "last position" and step stamp the way moveObjects, processFollowActions and processRotationActions do (moving platforms and follow speed use these), and rotate replays now update the oriented hitbox and the rotation-dirty flags the way GD does.

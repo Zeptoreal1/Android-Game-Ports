@@ -10,6 +10,9 @@ namespace axiom {
     class GpuTimer {
     public:
         static GpuTimer& get();
+        // Second timer for the level layer's own draw (GJBaseGameLayer::visit). Timer queries
+        // can't nest, so main.cpp alternates: even frames time drawScene, odd frames the level.
+        static GpuTimer& level();
         void begin();      // main thread, GL context current
         void end();        // main thread
         void reset();      // after a context loss

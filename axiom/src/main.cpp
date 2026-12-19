@@ -39,6 +39,7 @@
 using namespace geode::prelude;
 using namespace axiom;
 
+static bool g_timeLevelGpu = false;
 namespace {
     // Per-frame accumulators. Main thread only.
     struct FrameAccum {
@@ -131,11 +132,16 @@ class $modify(AxiomDirector, CCDirector) {
         // GPU timing only while someone is looking at the numbers.
         bool timeGpu = Device::get().hasTimerQuery() && Config::get().gpuTimer &&
             (Config::get().overlay || Config::get().logging);
-        if (timeGpu) gpu.begin();
+        // Queries can't nest: even frames time the whole frame, odd frames only the level layer.
+        static uint64_t s_gpuFrame = 0;
+        bool levelFrame = (s_gpuFrame++ & 1) != 0;
+        g_timeLevelGpu = timeGpu && levelFrame;
+        if (timeGpu && !levelFrame) gpu.begin();
 
         CCDirector::drawScene();
 
-        if (timeGpu) gpu.end();
+        if (timeGpu && !levelFrame) gpu.end();
+        g_timeLevelGpu = false;
         auto end = nowNs();
         auto const& zones = Profiler::get().current();
         auto const& batches = BatchRender::get().current();
@@ -169,6 +175,8 @@ class $modify(AxiomDirector, CCDirector) {
         s.triggerUs = int32_t(zones.triggerTopNs / 1000);
         s.collisionUs = int32_t(zones.ns[int(Zone::Collisions)] / 1000);
         float gpuMs = timeGpu ? gpu.lastMs() : -1.f; // result of an earlier frame (non-blocking)
+        float levelGpuMs = timeGpu ? GpuTimer::level().lastMs() : -1.f;
+        s.levelGpuUs = levelGpuMs >= 0 ? int32_t(levelGpuMs * 1000.f) : -1;
         s.gpuUs = gpuMs >= 0 ? int32_t(gpuMs * 1000.f) : -1;
         s.quads = int32_t(batches.quads);
         s.culledQuads = int32_t(batches.quads - batches.keptQuads);
@@ -204,7 +212,11 @@ class $modify(AxiomBaseLayer, GJBaseGameLayer) {
     }
     void visit() {
         ScopedTimer t(g_accum.visitNs);
+        bool lg = g_timeLevelGpu;
+        g_timeLevelGpu = false;  // only the outermost level visit
+        if (lg) GpuTimer::level().begin();
         GJBaseGameLayer::visit();
+        if (lg) GpuTimer::level().end();
     }
 };
 
@@ -251,6 +263,7 @@ class $modify(AxiomAppDelegate, AppDelegate) {
         g_lastFrameStart = 0;
         Device::get().queryGL(true);
         GpuTimer::get().reset();
+        GpuTimer::level().reset();
         BatchRender::get().onContextLost();
         FramePacing::get().apply("resume");
     }
