@@ -127,6 +127,9 @@ extension Mcp on Engine {
     if (e.type.startsWith('live') && onLiveEvent(e)) return;
     final d = e.data;
     switch (e.type) {
+      case 'fileProgress':
+        onFileProgress(d);
+        return;
       case 'pageGone':
         unawaited(onPageGone('${d['url'] ?? ''}', d['crashed'] == true));
       case 'mcpCall':

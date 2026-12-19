@@ -23,6 +23,7 @@ part 'github.dart';
 part 'live.dart';
 part 'api.dart';
 part 'app_control.dart';
+part 'files.dart';
 
 /// ChatGPT models as the picker names them (same catalogue and patterns as the web-view app).
 class ModelInfo {
@@ -104,6 +105,8 @@ class _Run {
 bool isVideoPath(String path) => RegExp(r'\.(mp4|webm|mkv|mov|3gp|m4v)$', caseSensitive: false).hasMatch(path);
 
 class Engine extends ChangeNotifier {
+  /// Lets the engine part extensions redraw.
+  void changed() => notifyListeners();
   final codeRunner = CodeRunner();
   final settings = Settings();
   final List<Chat> chats = [];
@@ -459,6 +462,9 @@ class Engine extends ChangeNotifier {
           'agents {action: spawn|send|read|list|wait, name?, task?, message?, timeout_s?} — helper chats (subagents), each its own ChatGPT chat working in parallel; wait blocks until the named (or all) helpers finish',
         ...phoneToolLines(),
         ...liveToolLines(c),
+        'file_download {url, name?, path?, sha256?} — download a direct http(s) link natively (progress shown, SHA-256 returned and checked when given); saved in Space → Shared unless path is given (e.g. /sdcard/Download/x.apk)',
+        'file_import {name?} — save a file ChatGPT made or linked in its recent replies (attachment card / sandbox link) into Space → Shared; name picks one by part of its name',
+        'file_open {path} — open a file with the phone\'s own app; an .apk opens Android\'s installer (the user confirms). After it installs, open it with phone_open_app',
         ...builderToolLines(),
         if (settings.githubUser.isNotEmpty && projectOf(c).repo != null)
           'github_pr {title, body?, branch?} — open a pull request on ${projectOf(c).repo} with every change in this project since it was imported (the user sees the diff and approves)',
@@ -1060,6 +1066,7 @@ class Engine extends ChangeNotifier {
     final files = <Map<String, dynamic>>[
       for (final f in (data['list'] as List? ?? (data['files'] as List? ?? []))) if (f is Map) Map<String, dynamic>.from(f),
     ];
+    unawaited(keepSent(c, files));
     final got = {for (final f in files) '${f['id'] ?? ''}'};
     final missing = <String>[];
     for (final id in ids) {
@@ -1553,6 +1560,7 @@ class Engine extends ChangeNotifier {
 
   Future<Map<String, dynamic>> _tool(Chat c, Item card, String t, Map<String, dynamic> a) async {
     if (t.startsWith('live_')) return liveTool(c, card, t, a);
+    if (t.startsWith('file_')) return fileTool(c, card, t, a);
     if (t.startsWith('app_')) return appTool(c, card, t, a);
     if (t.startsWith('phone_') || t == 'shizuku_exec') return phoneTool(c, card, t, a);
     if (t.startsWith('tool_')) return builderTool(c, card, t, a);

@@ -200,6 +200,28 @@ public class NativeBridge {
         io.chatfusion.flutter.live.LiveSession.start(p, optsJson, liveReply(cb));
     }
     @JavascriptInterface public void liveShare(String cb) { act.shareScreen(cb); }
+    @JavascriptInterface public void fileDownload(String url, String path, String sha, String cb) {
+        pool.execute(() -> {
+            try {
+                final long[] t0 = {0};
+                act.reply(cb, FileTools.download(url, new java.io.File(path), sha, (done, total) -> {
+                    long now = System.currentTimeMillis();
+                    if (now - t0[0] < 300 && done != total) return;
+                    t0[0] = now;
+                    try { act.emit("fileProgress", new JSONObject().put("path", path).put("done", done).put("total", total).toString()); } catch (Exception ignored) {}
+                }).toString());
+            } catch (Exception e) { act.reply(cb, err(e)); }
+        });
+    }
+    @JavascriptInterface public void fileAppend(String path, String b64, boolean first, String cb) {
+        pool.execute(() -> { try { act.reply(cb, FileTools.append(new java.io.File(path), b64, first).toString()); } catch (Exception e) { act.reply(cb, err(e)); } });
+    }
+    @JavascriptInterface public void fileSha(String path, String cb) {
+        pool.execute(() -> { try { act.reply(cb, new JSONObject().put("ok", true).put("sha256", FileTools.sha256(new java.io.File(path))).put("bytes", new java.io.File(path).length()).toString()); } catch (Exception e) { act.reply(cb, err(e)); } });
+    }
+    @JavascriptInterface public void fileOpen(String path, String cb) {
+        act.runOnUiThread(() -> { try { act.reply(cb, FileTools.open(act, new java.io.File(path)).toString()); } catch (Exception e) { act.reply(cb, err(e)); } });
+    }
     @JavascriptInterface public void liveShareStop() { io.chatfusion.flutter.live.ScreenShare.stop(false); }
     @JavascriptInterface public void liveEnd() { io.chatfusion.flutter.live.LiveSession.end("app"); }
     @JavascriptInterface public void liveSet(String key, boolean on) { io.chatfusion.flutter.live.LiveSession.set(key, on); }

@@ -120,7 +120,7 @@ bool isQuiet(String say) => RegExp(r'^\W*\(?quiet\)?\W*$', caseSensitive: false)
 extension LiveAssist on Engine {
   Chat? get liveChat => live.on ? byId(live.chatId) : null;
 
-  List<String> liveToolLines(Chat c) => c.mode != 'live' ? const [] : [
+  List<String> liveToolLines(Chat c) => c.mode != 'live' && !phoneOn ? const [] : [
         'live_look {force?: false} — the current screen: its elements, plus a screenshot when the screen has little text or is a new app (force: true always adds one). Picture coordinates are 720 px wide. Your own cursor (a small rounded arrow) can appear in it where you last pointed; it is not part of the app.',
         'live_tap {x, y, what} — tap with the on-screen pointer; "what" names the target, e.g. "Send button"',
         'live_long_press {x, y, what}', 'live_double_tap {x, y, what}',
@@ -352,7 +352,11 @@ extension LiveAssist on Engine {
       };
 
   Future<Map<String, dynamic>> liveTool(Chat c, Item card, String t, Map<String, dynamic> a) async {
-    if (!live.on || live.chatId != c.id) return {'ok': false, 'error': 'Live Assist is not running in this chat. The person can start it from the Live button.'};
+    if (!live.on || live.chatId != c.id) {
+      // No separate Live mode needed: the AI starts it when it wants to use it.
+      final s = await startLive(c);
+      if (!live.on || live.chatId != c.id) return {'ok': false, 'error': 'Could not start Live: ${s['error'] ?? 'unknown'}'};
+    }
     Future<Map<String, dynamic>> n(String m, List<Object?> args) => Native.async(m, args, const Duration(seconds: 20));
     Native.raw('liveStatusText', [describeLive(a)]);
     switch (t) {

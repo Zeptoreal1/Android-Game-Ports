@@ -569,6 +569,54 @@
         send: state.lastSend, modelResult: state.modelResult, modelList: state.modelList
       };
     },
+    // Lists file links ChatGPT made in its recent replies (sandbox files, downloads, file cards).
+    files: function () {
+      var out = [], seen = {};
+      var msgs = document.querySelectorAll('[data-message-author-role="assistant"]');
+      for (var i = Math.max(0, msgs.length - 6); i < msgs.length; i++) {
+        var m = msgs[i], mid = m.getAttribute('data-message-id') || '';
+        m.querySelectorAll('a[href], a[download]').forEach(function (a) {
+          var h = a.getAttribute('href') || '';
+          if (!h || /^#|^javascript:/i.test(h)) return;
+          var name = (a.getAttribute('download') || (a.innerText || '').trim() || h.split('/').pop().split('?')[0]).slice(0, 200);
+          var key = h + '|' + mid; if (seen[key]) return; seen[key] = 1;
+          out.push({ name: name, href: h, message: mid, sandbox: h.indexOf('sandbox:') === 0 });
+        });
+      }
+      return { ok: true, files: out.slice(-20) };
+    },
+    // Fetches a file with the page's own sign-in; a sandbox: link is resolved the way the page does.
+    fetchFile: function (href, mid, cb) {
+      state.files = state.files || {};
+      state.files[cb] = { pending: true };
+      var cid = (location.pathname.match(/\/c\/([^/?#]+)/) || [])[1] || '';
+      var go = function (url, head) { return fetch(url, { credentials: 'include', headers: head || {} }); };
+      var p;
+      if (href.indexOf('sandbox:') === 0) {
+        p = fetch('/api/auth/session', { credentials: 'include' }).then(function (r) { return r.json(); }).then(function (j) {
+          var head = j && j.accessToken ? { Authorization: 'Bearer ' + j.accessToken } : {};
+          return go('/backend-api/conversation/' + cid + '/interpreter/download?message_id=' + encodeURIComponent(mid) + '&sandbox_path=' + encodeURIComponent(href.slice(8)), head);
+        }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(function (j) {
+          if (!j.download_url) throw new Error(j.error_message || 'no download link');
+          return go(j.download_url);
+        });
+      } else p = go(href);
+      p.then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); }).then(function (b) {
+        var fr = new FileReader();
+        fr.onload = function () { state.files[cb] = { ok: true, type: b.type, size: b.size, data: String(fr.result).split(',')[1] }; };
+        fr.readAsDataURL(b);
+      }).catch(function (e) { state.files[cb] = { ok: false, error: String(e && e.message || e) }; });
+      return { ok: true };
+    },
+    // One 768 KB base64 slice of a fetched file; the last slice frees it.
+    takeFile: function (cb, i) {
+      var f = state.files && state.files[cb];
+      if (!f) return { ok: false, error: 'unknown file' };
+      if (f.pending || !f.ok) return f;
+      var n = 786432, part = f.data.slice(i * n, (i + 1) * n), last = (i + 1) * n >= f.data.length;
+      if (last) delete state.files[cb];
+      return { ok: true, type: f.type, size: f.size, part: part, last: last };
+    },
     // Fetches an image the page shows (with its own sign-in) as base64, for saving.
     fetchImage: function (url, cb) {
       fetch(url, { credentials: 'include' }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); }).then(function (b) {

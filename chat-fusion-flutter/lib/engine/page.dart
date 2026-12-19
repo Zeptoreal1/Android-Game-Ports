@@ -112,6 +112,29 @@ class ChatGptPage {
     return {'ok': false, 'error': 'timed out'};
   }
 
+  /// File links in ChatGPT's recent replies.
+  Future<Map<String, dynamic>> files() => call('__fusion.files()');
+  /// Fetches a file the page links to and hands it over in base64 slices ([onPart] per slice).
+  Future<Map<String, dynamic>> fetchFile(String href, String message, Future<void> Function(String part, bool first) onPart) async {
+    final id = 'f${DateTime.now().microsecondsSinceEpoch}';
+    final s = await call('__fusion.fetchFile(${jsonEncode(href)},${jsonEncode(message)},${jsonEncode(id)})');
+    if (s['ok'] != true) return s;
+    for (var i = 0; i < 480; i++) {
+      await Future.delayed(const Duration(milliseconds: 250));
+      final r = await call('__fusion.takeFile(${jsonEncode(id)},0)');
+      if (r['pending'] == true) continue;
+      if (r['ok'] != true) return r;
+      var part = r;
+      for (var n = 0;; n++) {
+        await onPart(part['part'] as String, n == 0);
+        if (part['last'] == true) return {'ok': true, 'type': r['type'], 'size': r['size']};
+        part = await call('__fusion.takeFile(${jsonEncode(id)},${n + 1})', timeout: const Duration(seconds: 20));
+        if (part['ok'] != true) return part;
+      }
+    }
+    return {'ok': false, 'error': 'timed out'};
+  }
+
   Future<Map<String, dynamic>> resend(String text, int usersBefore) => call('__fusion.resend(${jsonEncode(text)},$usersBefore)');
   Future<Map<String, dynamic>> stop() => call('__fusion.stop()');
   /// Puts files ([{name, type, data(base64)}]) into the composer before the next send.
