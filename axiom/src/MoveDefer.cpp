@@ -1,5 +1,6 @@
 #include "MoveDefer.hpp"
 #include "Config.hpp"
+#include <algorithm>
 
 #include <Geode/Geode.hpp>
 #include <Geode/binding/EffectGameObject.hpp>
@@ -38,7 +39,7 @@ namespace axiom {
     }
 
     bool MoveDefer::deferrable(GameObject* o) const {
-        if (!o || o->m_objectType != GameObjectType::Decoration || m_mainObjects.count(o)) return false;
+        if (!o || o->m_objectType != GameObjectType::Decoration || m_mainObjects.count(o) || m_excluded.count(o)) return false;
         if (byteAt(o, 0x305) != 0) return false;  // GD's "always process" flag
         if (!o->m_groups) return false;
         for (int i = 0; i < o->m_groupCount && i < 10; i++) {
@@ -94,6 +95,8 @@ namespace axiom {
         m_touchedSet.clear();
         m_mainObjects.clear();
         m_blockedGroups.clear();
+        m_excluded.clear();
+        m_excludedCount = 0;
         m_watch.clear();
         m_watchPos.clear();
         m_watchCursor = 0;
@@ -104,6 +107,44 @@ namespace axiom {
         m_fallbackReason.clear();
         m_deferrableObjects = m_levelObjects = m_blockedGroupCount = 0;
         m_calls = m_deferredCalls = m_movesSkipped = m_movesApplied = m_flushes = m_checks = 0;
+    }
+
+    void MoveDefer::exclude(CCArray* arr, char const* who) {
+        if (!arr || !m_layer) return;
+        bool changed = false;
+        for (auto o : CCArrayExt<GameObject*>(arr)) {
+            if (!o) break;
+            if (m_excluded.insert(o).second) {
+                m_excludedCount++;
+                if (m_enabled && o->m_objectType == GameObjectType::Decoration) changed = true;
+            }
+        }
+        if (!changed || !m_enabled) return;
+        // Apply what's pending for everything, then rebuild the split arrays without them.
+        flush();
+        for (auto& [a, e] : m_cache) {
+            if (e.kept) e.kept->release();
+        }
+        m_cache.clear();
+        m_watch.erase(std::remove_if(m_watch.begin(), m_watch.end(), [&](GameObject* o) { return m_excluded.count(o) != 0; }), m_watch.end());
+        m_watchPos.clear();
+        (void)who;
+    }
+
+    void MoveDefer::afterPass(char const* pass) {
+        // Same check as stepEnd, but per pass, so a fallback names the pass that moved it.
+        if (!m_enabled || !m_inStep || m_visibleStep || m_watchPos.empty()) return;
+        for (uint32_t k = 0; k < m_watchPos.size(); k++) {
+            auto o = m_watch[(m_watchCursor + k) % m_watch.size()];
+            if (o->m_positionX != m_watchPos[k].first || o->m_positionY != m_watchPos[k].second) {
+                fallback(fmt::format(
+                    "switched to vanilla: decoration object id {} was moved by GD's {} pass during an undrawn step "
+                    "(({:.3f}, {:.3f}) -> ({:.3f}, {:.3f}))",
+                    o->m_objectID, pass, m_watchPos[k].first, m_watchPos[k].second, o->m_positionX, o->m_positionY));
+                m_watchPos.clear();
+                return;
+            }
+        }
     }
 
     void MoveDefer::discard() {
@@ -216,9 +257,9 @@ namespace axiom {
         return fmt::format(
             "move triggers: {}\n  eligible decoration objects: {} of {} ({} groups excluded because other triggers use them)\n"
             "  {} object moves deferred and applied on drawn steps ({:.0f} per frame), {} flushes, {} of {} move calls used the fast path, "
-            "{} self-check samples passed",
+            "{} self-check samples passed, {} objects excluded at runtime (touched by area/enter effects)",
             state, m_deferrableObjects, m_levelObjects, m_blockedGroupCount, m_movesApplied, m_movesApplied / n, m_flushes,
-            m_deferredCalls, m_calls, m_checks);
+            m_deferredCalls, m_calls, m_checks, m_excludedCount);
     }
 }
 
@@ -235,6 +276,17 @@ class $modify(AxiomMoveDeferLayer, GJBaseGameLayer) {
         GJBaseGameLayer::processMoveActionsStep(dt, visible);
         if (on) MoveDefer::get().stepEnd();
     }
+#define AXIOM_PASS(sig, call, name) \
+    sig { bool on = MoveDefer::get().active(this); GJBaseGameLayer::call; if (on) MoveDefer::get().afterPass(name); }
+    AXIOM_PASS(void processDynamicObjectActions(int t, float dt), processDynamicObjectActions(t, dt), "dynamic move")
+    AXIOM_PASS(void processTransformActions(bool v), processTransformActions(v), "scale/transform")
+    AXIOM_PASS(void processRotationActions(), processRotationActions(), "rotate")
+    AXIOM_PASS(void processMoveActions(), processMoveActions(), "move")
+    AXIOM_PASS(void processPlayerFollowActions(float dt), processPlayerFollowActions(dt), "follow player Y")
+    AXIOM_PASS(void processAdvancedFollowActions(float dt), processAdvancedFollowActions(dt), "advanced follow")
+    AXIOM_PASS(void processFollowActions(), processFollowActions(), "follow")
+    AXIOM_PASS(void processAreaActions(float dt, bool v), processAreaActions(dt, v), "area/enter effect")
+#undef AXIOM_PASS
     void moveObjects(CCArray* objects, double dx, double dy, bool lockPlayerY) {
         if (MoveDefer::get().active(this)) objects = MoveDefer::get().onMove(objects, dx, dy);
         GJBaseGameLayer::moveObjects(objects, dx, dy, lockPlayerY);

@@ -61,6 +61,7 @@ namespace axiom {
         uint32_t m_missedFrames = 0;
         std::string m_fallbackReason;
         std::unordered_set<GameObject*> m_mainObjects;
+        std::unordered_set<cocos2d::CCArray*> m_seen;
         std::unordered_map<cocos2d::CCArray*, Entry> m_cache;
         struct Stats {
             uint64_t calls = 0, deferredCalls = 0, statefulCalls = 0;

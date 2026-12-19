@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.3.0-beta.2 (not tested on a device)
+- Move fast path: on jingle jumps the self-check caught a decoration object being moved by something other than a move trigger during an undrawn step, and switched to vanilla as designed. Objects touched by any area or enter effect are now taken off the deferred move path the moment GD first processes them (pending moves are applied first).
+- The self-check now runs after every GD pass, so a fallback names the pass that moved the object.
+
 ## v0.3.0-beta.1 (not tested on a device)
 - Area triggers (move, rotate, scale, fade, tint): decoration objects skip the physics steps that are never drawn; GD processes them as normal on the drawn step. Per-call vanilla fallback for triggers that keep per-object state (EnterEffectObject 0x7b5) and target-group mode. Level falls back to vanilla if frames end without a drawn step 3 times.
 - Move triggers: decoration objects that nothing else reads are moved once per drawn frame instead of every physics step, replaying GD's own additions in the same order (bit-identical doubles). Self-check: sampled deferred objects must stay still during undrawn steps, otherwise everything pending is applied and the level goes back to vanilla, with the reason in the log.

@@ -44,6 +44,10 @@ namespace axiom {
         // Inside moveObjects: returns the array GD should move now.
         cocos2d::CCArray* onMove(cocos2d::CCArray* arr, double dx, double dy);
         std::string summary(uint64_t frames) const;
+        // Objects some other system turned out to touch (e.g. area/enter effects that
+        // target objects without a group ID Axiom could see at level start).
+        void exclude(cocos2d::CCArray* arr, char const* who);
+        void afterPass(char const* pass);
         bool defersObject(GameObject* o) const { return m_enabled && m_layer && deferrable(o); }
 
     private:
@@ -58,6 +62,8 @@ namespace axiom {
         bool m_inStep = false, m_visibleStep = true;
         std::unordered_set<GameObject*> m_mainObjects;
         std::unordered_set<int> m_blockedGroups;
+        std::unordered_set<GameObject*> m_excluded;
+        uint64_t m_excludedCount = 0;
         std::unordered_map<cocos2d::CCArray*, Entry> m_cache;
         std::vector<Op> m_pending;
         std::vector<GameObject*> m_touched;

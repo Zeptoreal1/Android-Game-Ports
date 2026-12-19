@@ -1,6 +1,7 @@
 #include "AreaFast.hpp"
 #include "Clock.hpp"
 #include "Config.hpp"
+#include "MoveDefer.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/binding/EnterEffectInstance.hpp>
@@ -59,6 +60,7 @@ namespace axiom {
             if (e.filtered) e.filtered->release();
         }
         m_cache.clear();
+        m_seen.clear();
         m_mainObjects.clear();
         m_layer = nullptr;
         m_stats = {};
@@ -73,6 +75,8 @@ namespace axiom {
     CCArray* AreaFast::filter(Kind k, CCArray* arr, bool statefulCall) {
         auto& st = m_stats[k];
         st.calls++;
+        // Whatever an area or enter effect touches must not be on the deferred move path.
+        if (arr && m_seen.insert(arr).second) MoveDefer::get().exclude(arr, kNames[k]);
         if (!arr || !m_enabled || !m_inStep || m_visibleStep) return arr;
         if (statefulCall) {
             st.statefulCalls++;
