@@ -52,6 +52,7 @@ namespace axiom {
         // target objects without a group ID Axiom could see at level start).
         void exclude(cocos2d::CCArray* arr, char const* who);
         void afterPass(char const* pass);
+        void beforeSilentMove();
         bool defersObject(GameObject* o) const { return m_enabled && m_layer && deferrable(o); }
 
     private:
@@ -60,6 +61,7 @@ namespace axiom {
         Entry& split(cocos2d::CCArray* arr);
         void record(Entry const& e, double dx, double dy);
         void flush();
+        std::string strikes() const;
         void fallback(std::string reason);
         bool deferrable(GameObject* o) const;
 
@@ -70,6 +72,8 @@ namespace axiom {
         std::unordered_set<int> m_blockedGroups;
         std::unordered_set<GameObject*> m_excluded;
         uint64_t m_excludedCount = 0;
+        uint32_t m_strikes = 0;
+        std::vector<std::string> m_strikeLog;
         std::unordered_map<cocos2d::CCArray*, Entry> m_cache;
         std::vector<Op> m_pending;
         std::vector<GameObject*> m_touched;

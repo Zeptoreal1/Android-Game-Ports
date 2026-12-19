@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.3.0-beta.4 (not tested on a device)
+- Move fast path: when the self-check catches an object moved by something Axiom doesn't track, only that object leaves the fast path (pending moves applied first); the level falls back to vanilla only after 20 such objects. The first 5 are named in the level log. (Linger fell back after one object in beta.3.)
+- Instant (silent) moves fired by move triggers apply pending moves first, keeping GD's order.
+- Known: area move in jingle jumps stays vanilla because its area triggers keep per-object ease state (EnterEffectObject 0x7b5); not handled yet.
+
 ## v0.3.0-beta.3 (not tested on a device)
 - Follow triggers join the move fast path: followers that are eligible decoration skip undrawn steps; GD's own per-step follow deltas are replayed in order on the drawn step (same arithmetic as GD, bit-identical). Followees stay on GD's normal path.
 

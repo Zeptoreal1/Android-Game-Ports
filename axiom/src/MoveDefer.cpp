@@ -101,6 +101,8 @@ namespace axiom {
         m_blockedGroups.clear();
         m_excluded.clear();
         m_excludedCount = 0;
+        m_strikes = 0;
+        m_strikeLog.clear();
         m_watch.clear();
         m_watchPos.clear();
         m_watchCursor = 0;
@@ -138,19 +140,40 @@ namespace axiom {
     }
 
     void MoveDefer::afterPass(char const* pass) {
-        // Same check as stepEnd, but per pass, so a fallback names the pass that moved it.
+        // Same check as stepEnd, but per pass, so the log names the pass that moved it.
+        // First offences: take that object off the fast path (pending moves applied first)
+        // and carry on. After 20, the whole level goes back to vanilla.
         if (!m_enabled || !m_inStep || m_visibleStep || m_watchPos.empty()) return;
         for (uint32_t k = 0; k < m_watchPos.size(); k++) {
             auto o = m_watch[(m_watchCursor + k) % m_watch.size()];
-            if (o->m_positionX != m_watchPos[k].first || o->m_positionY != m_watchPos[k].second) {
-                fallback(fmt::format(
-                    "switched to vanilla: decoration object id {} was moved by GD's {} pass during an undrawn step "
-                    "(({:.3f}, {:.3f}) -> ({:.3f}, {:.3f}))",
-                    o->m_objectID, pass, m_watchPos[k].first, m_watchPos[k].second, o->m_positionX, o->m_positionY));
-                m_watchPos.clear();
+            if (o->m_positionX == m_watchPos[k].first && o->m_positionY == m_watchPos[k].second) continue;
+            auto what = fmt::format(
+                "decoration object id {} was moved by GD's {} pass during an undrawn step (({:.3f}, {:.3f}) -> ({:.3f}, {:.3f})), {}",
+                o->m_objectID, pass, m_watchPos[k].first, m_watchPos[k].second, o->m_positionX, o->m_positionY,
+                m_touchedSet.count(o) ? "it had moves pending" : "it had no moves pending");
+            m_watchPos.clear();
+            if (++m_strikes > 20) {
+                fallback("switched to vanilla after 20 objects were moved by something Axiom doesn't track; last: " + what);
                 return;
             }
+            if (m_strikeLog.size() < 5) m_strikeLog.push_back(what);
+            log::info("Axiom: move fast path: excluded one object: {}", what);
+            flush();
+            m_excluded.insert(o);
+            m_excludedCount++;
+            for (auto& [a, e] : m_cache) {
+                if (e.kept) e.kept->release();
+            }
+            m_cache.clear();
+            m_watch.erase(std::remove(m_watch.begin(), m_watch.end(), o), m_watch.end());
+            return;
         }
+    }
+
+    void MoveDefer::beforeSilentMove() {
+        // Instant (silent) moves fired by move triggers touch the group directly; apply what's
+        // pending first so the order of additions stays GD's.
+        flush();
     }
 
     void MoveDefer::discard() {
@@ -297,6 +320,12 @@ namespace axiom {
         flush();
     }
 
+    std::string MoveDefer::strikes() const {
+        std::string out;
+        for (auto const& s : m_strikeLog) out += "\n  self-check excluded: " + s;
+        return out;
+    }
+
     std::string MoveDefer::summary(uint64_t frames) const {
         double n = frames ? double(frames) : 1.0;
         std::string state = !m_fallbackReason.empty() ? m_fallbackReason
@@ -305,9 +334,9 @@ namespace axiom {
         return fmt::format(
             "move triggers: {}\n  eligible decoration objects: {} of {} ({} groups excluded because other triggers use them)\n"
             "  {} follow moves deferred, {} object moves deferred and applied on drawn steps ({:.0f} per frame), {} flushes, {} of {} move calls used the fast path, "
-            "{} self-check samples passed, {} objects excluded at runtime (touched by area/enter effects)",
+            "{} self-check samples passed, {} objects excluded at runtime (touched by area/enter effects or caught by the self-check)",
             state, m_deferrableObjects, m_levelObjects, m_blockedGroupCount, m_followDeferred, m_movesApplied, m_movesApplied / n, m_flushes,
-            m_deferredCalls, m_calls, m_checks, m_excludedCount);
+            m_deferredCalls, m_calls, m_checks, m_excludedCount) + strikes();
     }
 }
 
@@ -344,6 +373,10 @@ class $modify(AxiomMoveDeferLayer, GJBaseGameLayer) {
     }
     AXIOM_PASS(void processAreaActions(float dt, bool v), processAreaActions(dt, v), "area/enter effect")
 #undef AXIOM_PASS
+    void moveObjectsSilent(int group, double dx, double dy) {
+        if (MoveDefer::get().active(this)) MoveDefer::get().beforeSilentMove();
+        GJBaseGameLayer::moveObjectsSilent(group, dx, dy);
+    }
     void moveObjects(CCArray* objects, double dx, double dy, bool lockPlayerY) {
         if (MoveDefer::get().active(this)) objects = MoveDefer::get().onMove(objects, dx, dy);
         GJBaseGameLayer::moveObjects(objects, dx, dy, lockPlayerY);
