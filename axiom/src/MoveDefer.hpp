@@ -70,7 +70,14 @@ namespace axiom {
         bool defersObject(GameObject* o) const { return m_enabled && m_layer && deferrable(o); }
 
     private:
-        struct Entry { cocos2d::CCArray* kept = nullptr; std::vector<GameObject*> deferred; unsigned srcCount = 0; };
+        // objs/cls: the source array and each object's static class (0 kept, 1 deferrable deco,
+        // 2 far-candidate: a solid/hazard/slope that is deferred only while far from both players).
+        struct Entry {
+            cocos2d::CCArray* kept = nullptr; std::vector<GameObject*> deferred; unsigned srcCount = 0;
+            std::vector<GameObject*> objs; std::vector<uint8_t> cls; uint32_t nCand = 0;
+            uint32_t epoch = 0xffffffffu; bool hasFar = false;
+            mutable uint32_t refs = 0; mutable double slack = 0;
+        };
         enum OpKind : uint8_t { OpMove, OpRotate, OpSpin, OpTransform };
         struct Op {
             Entry const* e; double dx, dy;
@@ -88,6 +95,22 @@ namespace axiom {
         std::string strikes() const;
         void fallback(std::string reason);
         bool deferrable(GameObject* o) const;
+        bool farCandidate(GameObject* o) const;
+        bool farNow(GameObject* o);
+        void classify(Entry& e);
+        void push(Op const& op);
+        void trip(char const* why);
+        bool watchedNow(GameObject* o) const;
+        // Far deferral of solids/hazards/slopes (beta.14).
+        std::unordered_set<GameObject*> m_cand;
+        std::unordered_set<int> m_rotScaleTargets;
+        std::unordered_map<GameObject*, std::pair<uint32_t, bool>> m_farDec;
+        uint32_t m_epoch = 1;
+        bool m_noFar = false, m_farAllowed = false, m_refSet = false;
+        float m_ref1 = 0, m_ref2 = 0;
+        uint64_t m_candObjects = 0, m_farMoves = 0, m_trips = 0, m_farEpochs = 0;
+        std::string m_farOffReason;
+        std::vector<std::string> m_tripLog;
 
         GJBaseGameLayer* m_layer = nullptr;
         bool m_enabled = false;

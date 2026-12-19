@@ -10,6 +10,7 @@
 #include <Geode/binding/GJEffectManager.hpp>
 #include <Geode/binding/GroupCommandObject2.hpp>
 #include <Geode/binding/GameObject.hpp>
+#include <Geode/binding/PlayerObject.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 
@@ -48,6 +49,13 @@ namespace axiom {
                     return false;
             }
         }
+        // Far deferral (solids, hazards, slopes): an object is deferred for one frame only if it is
+        // more than kFar units (plus its own size) away in x from both players. y is ignored on
+        // purpose: spider orbs/pads and the spider portal search the whole column. The frame's
+        // deferral stops (everything applied, rest of the frame vanilla) if a player moves more
+        // than kSlack in x, or a deferred group's pending moves add up to more than kPend in x.
+        constexpr double kFar = 1200.0, kSlack = 150.0, kPend = 150.0;
+        template <class T> T& fld(void* o, uintptr_t off) { return *reinterpret_cast<T*>(reinterpret_cast<uintptr_t>(o) + off); }
         inline uint8_t byteAt(void const* p, size_t off) {
             return *reinterpret_cast<uint8_t const*>(reinterpret_cast<uintptr_t>(p) + off);
         }
@@ -70,6 +78,63 @@ namespace axiom {
         return true;
     }
 
+    bool MoveDefer::farCandidate(GameObject* o) const {
+        if (!o || !m_farAllowed || m_mainObjects.count(o) || m_excluded.count(o)) return false;
+        auto t = o->m_objectType;
+        if (t != GameObjectType::Solid && t != GameObjectType::Hazard && t != GameObjectType::Slope) return false;
+        if (typeinfo_cast<EffectGameObject*>(o)) return false;
+        if (o->m_hasGroupParent || o->m_hasAreaParent || !o->m_groups) return false;
+        for (int i = 0; i < o->m_groupCount && i < 10; i++) {
+            int g = o->m_groups->at(i);
+            if (m_blockedGroups.count(g) || m_rotScaleTargets.count(g)) return false;
+        }
+        return true;
+    }
+
+    bool MoveDefer::farNow(GameObject* o) {
+        if (m_noFar || !m_farAllowed || !m_layer) return false;
+        auto& d = m_farDec[o];
+        if (d.first == m_epoch) return d.second;
+        auto p1 = m_layer->m_player1;
+        auto p2 = m_layer->m_player2;
+        if (!m_refSet) {
+            m_ref1 = p1 ? p1->getPositionX() : 0.f;
+            m_ref2 = p2 ? p2->getPositionX() : 0.f;
+            m_refSet = true;
+        }
+        double half = 60.0 * std::max({1.0, double(std::fabs(o->m_scaleX)), double(std::fabs(o->m_scaleY))});
+        double x = o->m_positionX;
+        bool far = true;
+        if (p1 && std::fabs(x - double(p1->getPositionX())) <= kFar + half) far = false;
+        if (p2 && std::fabs(x - double(p2->getPositionX())) <= kFar + half) far = false;
+        d = {m_epoch, far};
+        return far;
+    }
+
+    bool MoveDefer::watchedNow(GameObject* o) const {
+        if (!m_cand.count(o)) return true;
+        auto it = m_farDec.find(o);
+        return it != m_farDec.end() && it->second.first == m_epoch && it->second.second;
+    }
+
+    void MoveDefer::trip(char const* why) {
+        flush();
+        m_epoch++;
+        m_refSet = false;
+        m_noFar = true;
+        m_trips++;
+        if (m_tripLog.size() < 3) m_tripLog.push_back(why);
+    }
+
+    void MoveDefer::push(Op const& op) {
+        m_pending.push_back(op);
+        op.e->refs++;
+        if (op.e->hasFar && (op.kind == OpMove)) {
+            op.e->slack += std::fabs(op.dx);
+            if (op.e->slack > kPend) trip("a far-away group's pending moves passed the limit");
+        }
+    }
+
     void MoveDefer::beginLevel(GJBaseGameLayer* layer, bool enabled) {
         endLevel();
         if (!layer || !layer->m_objects) return;
@@ -88,12 +153,15 @@ namespace axiom {
             // Any effect object (triggers, and to be safe orbs/pads too) that isn't a move or a
             // known-harmless trigger blocks the groups it points at.
             int id = obj->m_objectID;
+            if (id == 747 || id == 2902 || id == 3022 || obj->m_objectType == GameObjectType::TeleportPortal)
+                m_farOffReason = "this level has teleports (player position can jump)";
             if (id == 901 || harmlessTrigger(id)) continue;
             if (auto eff = typeinfo_cast<EffectGameObject*>(obj)) {
                 // Follow (1347) moves its target like a move trigger; Axiom defers that too.
                 // Its followee (centre group) stays blocked. Rotate (1346) and scale (2067)
                 // targets are deferred too; their centres stay blocked.
                 if (eff->m_targetGroupID > 0 && id != 1347 && id != 1346 && id != 2067) m_blockedGroups.insert(eff->m_targetGroupID);
+                if (eff->m_targetGroupID > 0 && (id == 1346 || id == 2067)) m_rotScaleTargets.insert(eff->m_targetGroupID);
                 if (eff->m_centerGroupID > 0) m_blockedGroups.insert(eff->m_centerGroupID);
                 if (eff->m_targetGroupID > 0 || eff->m_centerGroupID > 0) m_blockers[id]++;
             }
@@ -109,13 +177,19 @@ namespace axiom {
             for (size_t i = 0; i < v.size() && i < 8; i++)
                 m_blockerText += fmt::format("{}{} x{}", i ? ", " : "", v[i].first, v[i].second);
         }
+        m_farAllowed = m_farOffReason.empty();
+        uint32_t candWatch = 0;
         for (auto obj : CCArrayExt<GameObject*>(layer->m_objects)) {
             if (deferrable(obj)) {
                 m_deferrableObjects++;
                 if (m_watch.size() < 4096) m_watch.push_back(obj);
+            } else if (farCandidate(obj)) {
+                m_cand.insert(obj);
+                if (candWatch < 2048) { m_watch.push_back(obj); candWatch++; }
             }
         }
-        if (m_deferrableObjects == 0) m_enabled = false;
+        m_candObjects = m_cand.size();
+        if (m_deferrableObjects == 0 && m_cand.empty()) m_enabled = false;
     }
 
     void MoveDefer::endLevel() {
@@ -137,6 +211,15 @@ namespace axiom {
         m_watch.clear();
         m_watchPos.clear();
         m_watchCursor = 0;
+        m_cand.clear();
+        m_rotScaleTargets.clear();
+        m_farDec.clear();
+        m_noFar = m_refSet = false;
+        m_farAllowed = false;
+        m_farOffReason.clear();
+        m_tripLog.clear();
+        m_candObjects = m_farMoves = m_trips = 0;
+        m_epoch++;
         m_layer = nullptr;
         m_enabled = false;
         m_inStep = false;
@@ -157,7 +240,7 @@ namespace axiom {
             if (!o) break;
             if (m_excluded.insert(o).second) {
                 m_excludedCount++;
-                if (m_enabled && o->m_objectType == GameObjectType::Decoration) changed = true;
+                if (m_enabled && (o->m_objectType == GameObjectType::Decoration || m_cand.count(o))) changed = true;
             }
         }
         if (!changed || !m_enabled) return;
@@ -180,6 +263,7 @@ namespace axiom {
         for (uint32_t k = 0; k < m_watchPos.size(); k++) {
             auto o = m_watch[(m_watchCursor + k) % m_watch.size()];
             if (o->m_positionX == m_watchPos[k].first && o->m_positionY == m_watchPos[k].second) continue;
+            if (!watchedNow(o)) continue;  // a solid that is near a player this frame moves normally
             auto what = fmt::format(
                 "decoration object id {} was moved by GD's {} pass during an undrawn step (({:.3f}, {:.3f}) -> ({:.3f}, {:.3f})), {}",
                 o->m_objectID, pass, m_watchPos[k].first, m_watchPos[k].second, o->m_positionX, o->m_positionY,
@@ -207,6 +291,7 @@ namespace axiom {
     }
 
     void MoveDefer::discard() {
+        for (auto const& op : m_pending) { op.e->refs = 0; op.e->slack = 0; }
         m_pending.clear();
         m_touched.clear();
         m_touchedSet.clear();
@@ -216,23 +301,52 @@ namespace axiom {
         auto& e = m_cache[arr];
         unsigned count = arr->count();
         if (!e.kept || e.srcCount != count) {
-            if (e.kept) e.kept->release();
-            e.kept = CCArray::createWithCapacity(count);
-            e.kept->retain();
-            e.deferred.clear();
+            e.objs.clear();
+            e.cls.clear();
+            e.nCand = 0;
             for (auto o : CCArrayExt<GameObject*>(arr)) {
                 if (!o) break;  // GD stops at the first null
-                if (deferrable(o)) e.deferred.push_back(o);
-                else e.kept->addObject(o);
+                uint8_t c = deferrable(o) ? 1 : ((m_cand.count(o) && !m_excluded.count(o)) ? 2 : 0);
+                if (c == 2) e.nCand++;
+                e.objs.push_back(o);
+                e.cls.push_back(c);
             }
             e.srcCount = count;
+            e.epoch = 0xffffffffu;
         }
+        // Far status is decided once per object per frame, so an object in several groups is
+        // either deferred in all of them or in none. Pending ops always point at entries
+        // classified this frame (every frame starts with a flush).
+        if (e.epoch == 0xffffffffu || (e.nCand && e.epoch != m_epoch && e.refs == 0)) classify(e);
         return e;
+    }
+
+    void MoveDefer::classify(Entry& e) {
+        // The old array may still be in use by a caller up the stack: let the pool free it.
+        if (e.kept) e.kept->autorelease();
+        e.kept = CCArray::createWithCapacity(std::max<size_t>(1, e.objs.size()));
+        e.kept->retain();
+        e.deferred.clear();
+        e.hasFar = false;
+        e.slack = 0;
+        for (size_t i = 0; i < e.objs.size(); i++) {
+            auto o = e.objs[i];
+            bool d = e.cls[i] == 1 || (e.cls[i] == 2 && farNow(o));
+            if (d) {
+                e.deferred.push_back(o);
+                if (e.cls[i] == 2) e.hasFar = true;
+            } else {
+                e.kept->addObject(o);
+            }
+        }
+        e.epoch = m_epoch;
     }
 
     void MoveDefer::record(Entry const& e, double dx, double dy) {
         if (dx != 0.0 || dy != 0.0) {
-            m_pending.push_back({&e, dx, dy});
+            Op op{&e, dx, dy};
+            op.counter = fld<int>(m_layer, 0x3b0);
+            push(op);
             for (auto o : e.deferred) {
                 if (m_touchedSet.insert(o).second) m_touched.push_back(o);
             }
@@ -327,7 +441,7 @@ namespace axiom {
         Op op{e, 0, 0};
         op.kind = OpSpin;
         op.objRot = pend.objRot;
-        m_pending.push_back(op);
+        push(op);
         for (auto o : e->deferred) if (m_touchedSet.insert(o).second) m_touched.push_back(o);
         m_rotateDeferred += e->deferred.size();
     }
@@ -362,7 +476,8 @@ namespace axiom {
         op.kind = OpRotate;
         op.a = t.a; op.b = t.b; op.c = t.c; op.d = t.d; op.tx = t.tx; op.ty = t.ty;
         op.cx = c.x; op.cy = c.y; op.mx = mx; op.my = my; op.objRot = pend.objRot;
-        m_pending.push_back(op);
+        op.counter = fld<int>(m_layer, 0x3b0);
+        push(op);
         for (auto o : e->deferred) if (m_touchedSet.insert(o).second) m_touched.push_back(o);
         m_rotateDeferred += e->deferred.size();
     }
@@ -374,9 +489,6 @@ namespace axiom {
     // helper nodes, prepareTransformParent(true), and uses nodeToWorldTransform of the node at
     // 0x810 as the parent matrix M for every object. Without a centre it only scales, with
     // factors Axiom doesn't capture, so those actions are never deferred.
-    namespace {
-        template <class T> T& fld(void* o, uintptr_t off) { return *reinterpret_cast<T*>(reinterpret_cast<uintptr_t>(o) + off); }
-    }
     static_assert(offsetof(GameObject, m_isActivated) == 0x305);
     static_assert(offsetof(GroupCommandObject2, m_targetGroupID) == 0x28);
     static_assert(offsetof(GroupCommandObject2, m_centerGroupID) == 0x2c);
@@ -447,7 +559,7 @@ namespace axiom {
         op.onlyMove = fld<uint8_t>(act, 0x120);
         op.setScale = op.finishRelated ? 1 : uint8_t(m_xfVisibleFrame || fld<uint8_t>(act, 0x200));
         op.counter = fld<int>(m_layer, 0x3b0);
-        m_pending.push_back(op);
+        push(op);
         for (auto o : e->deferred) if (m_touchedSet.insert(o).second) m_touched.push_back(o);
         m_transformDeferred += e->deferred.size();
     }
@@ -514,6 +626,14 @@ namespace axiom {
         for (auto const& op : m_pending) {
             if (op.kind == OpMove) {
                 for (auto o : op.e->deferred) {
+                    // moveObjects / processFollowActions: last position + stamp on the first move of a step.
+                    if (!fld<uint8_t>(o, 0x50a) && fld<int>(o, 0x4d4) != op.counter) {
+                        fld<float>(o, 0x4c8) = float(o->m_positionX);
+                        fld<float>(o, 0x4cc) = float(o->m_positionY);
+                        fld<int>(o, 0x4d4) = op.counter;
+                        o->dirtifyObjectRect();
+                    }
+                    if (op.e->hasFar && o->m_objectType != GameObjectType::Decoration) m_farMoves++;
                     if (op.dx != 0.0 && !o->m_tempOffsetXRelated) o->m_positionX = o->m_positionX + op.dx;
                     if (op.dy != 0.0) o->m_positionY = o->m_positionY + op.dy;
                     m_movesApplied++;
@@ -527,7 +647,15 @@ namespace axiom {
             CCAffineTransform t{op.a, op.b, op.c, op.d, op.tx, op.ty};
             for (auto o : op.e->deferred) {
                 if (op.kind == OpRotate) {
-                    // Same arithmetic as processRotationActions' per-object loop.
+                    // Same arithmetic as processRotationActions' per-object loop. (GD also writes
+                    // 0x50b there; only processFollowActions reads it, for followees, which are
+                    // main objects and never deferred.)
+                    if (!fld<uint8_t>(o, 0x50a) && fld<int>(o, 0x4d4) != op.counter) {
+                        fld<float>(o, 0x4c8) = float(o->m_positionX);
+                        fld<float>(o, 0x4cc) = float(o->m_positionY);
+                        fld<int>(o, 0x4d4) = op.counter;
+                        o->dirtifyObjectRect();
+                    }
                     *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(o) + 0x348) = 1;
                     *reinterpret_cast<uint8_t*>(reinterpret_cast<uintptr_t>(o) + 0x34a) = 1;
                     double x = o->m_positionX, y = o->m_positionY;
@@ -540,6 +668,10 @@ namespace axiom {
                     o->m_rotationXOffset += op.objRot;
                     o->m_rotationYOffset += op.objRot;
                     o->addRotation(op.objRot);
+                    if (fld<int>(o, 0x398) != 7) {
+                        if (op.kind == OpSpin) { fld<uint8_t>(o, 0x360) = 1; fld<uint8_t>(o, 0x361) = 1; }
+                        if (!fld<uint8_t>(o, 0x2e8)) o->calculateOrientedBox();
+                    }
                 }
                 m_movesApplied++;
             }
@@ -567,7 +699,17 @@ namespace axiom {
         m_visibleStep = visible;
         if (visible) {
             flush();
+            m_epoch++;
+            m_refSet = false;
+            m_noFar = false;
             return;
+        }
+        if (m_refSet && !m_noFar && m_layer) {
+            auto p1 = m_layer->m_player1;
+            auto p2 = m_layer->m_player2;
+            if ((p1 && std::fabs(double(p1->getPositionX()) - m_ref1) > kSlack) ||
+                (p2 && std::fabs(double(p2->getPositionX()) - m_ref2) > kSlack))
+                trip("a player moved too far within one frame");
         }
         // Self-check sample for this undrawn step.
         m_watchPos.clear();
@@ -584,6 +726,7 @@ namespace axiom {
         for (uint32_t k = 0; k < m_watchPos.size(); k++) {
             auto o = m_watch[(m_watchCursor + k) % m_watch.size()];
             m_checks++;
+            if (!watchedNow(o)) continue;
             if (o->m_positionX != m_watchPos[k].first || o->m_positionY != m_watchPos[k].second) {
                 fallback(fmt::format(
                     "switched to vanilla: decoration object id {} moved during an undrawn step by something other than a move trigger "
@@ -599,6 +742,9 @@ namespace axiom {
     void MoveDefer::frameEnd() {
         // A frame can end without a drawn step (time-warp change); never draw stale positions.
         flush();
+        m_epoch++;
+        m_refSet = false;
+        m_noFar = false;
     }
 
     std::string MoveDefer::strikes() const {
@@ -610,7 +756,7 @@ namespace axiom {
     std::string MoveDefer::summary(uint64_t frames) const {
         double n = frames ? double(frames) : 1.0;
         std::string state = !m_fallbackReason.empty() ? m_fallbackReason
-            : (m_deferrableObjects == 0 ? std::string("nothing to optimize (no eligible decoration)")
+            : (m_deferrableObjects == 0 && m_candObjects == 0 ? std::string("nothing to optimize (no eligible objects)")
             : (m_layer ? std::string("optimization ON") : std::string("off")));
         return fmt::format(
             "move triggers: {}\n  eligible decoration objects: {} of {} ({} groups excluded because other triggers use them)\n"
@@ -618,6 +764,9 @@ namespace axiom {
             "{} self-check samples passed, {} objects excluded at runtime (touched by area/enter effects or caught by the self-check)",
             state, m_deferrableObjects, m_levelObjects, m_blockedGroupCount, m_transformDeferred, m_rotateDeferred, m_followDeferred, m_movesApplied, m_movesApplied / n, m_flushes,
             m_deferredCalls, m_calls, m_checks, m_excludedCount) + strikes()
+            + fmt::format("\n  far-away solids, spikes and slopes: {} can be deferred while more than {:.0f} units from both players{}; {} of their moves deferred ({:.0f} per frame), {} frames stopped early{}",
+                m_candObjects, kFar, m_farOffReason.empty() ? std::string() : " (off: " + m_farOffReason + ")", m_farMoves, m_farMoves / n, m_trips,
+                m_tripLog.empty() ? std::string() : " (first: " + m_tripLog.front() + ")")
             + (m_blockerText.empty() ? std::string() : "\n  triggers whose groups stay on GD's normal path (they move or read every object in their groups), id x count: " + m_blockerText);
     }
 }
