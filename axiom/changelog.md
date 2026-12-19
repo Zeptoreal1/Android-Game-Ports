@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.3.0-beta.5 (not tested on a device)
+- Area triggers in ease-state mode (EnterEffectObject 0x7b5, used by jingle jumps) are now on the fast path: deferred decoration keeps its place in GD's walk but is given an out-of-range section for undrawn steps, and its ease slot is moved forward on the drawn step as if processed on the step before. Approximation: if an object crosses its ease range during skipped steps, the in/out side can differ from vanilla.
+- Fade and tint area triggers no longer stay normal in ease-state mode (they keep no per-object state).
+- No optimization switches a whole level back to normal GD any more (user's choice). The move self-check still drops single objects that something else moves, so they don't end up in the wrong place.
+
 ## v0.3.0-beta.4 (not tested on a device)
 - Move fast path: when the self-check catches an object moved by something Axiom doesn't track, only that object leaves the fast path (pending moves applied first); the level falls back to vanilla only after 20 such objects. The first 5 are named in the level log. (Linger fell back after one object in beta.3.)
 - Instant (silent) moves fired by move triggers apply pending moves first, keeping GD's order.

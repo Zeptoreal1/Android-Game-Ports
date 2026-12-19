@@ -4,10 +4,13 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <map>
+#include <vector>
 
 namespace cocos2d { class CCArray; }
 class GJBaseGameLayer;
 class GameObject;
+class EnterEffectInstance;
 
 namespace axiom {
     // Area trigger optimization (area move, rotate, scale, fade, tint), GD 2.2091.
@@ -49,11 +52,19 @@ namespace axiom {
 
         // Returns the array GD should process this call.
         cocos2d::CCArray* filter(Kind k, cocos2d::CCArray* arr, bool statefulCall);
+        void hide(cocos2d::CCArray* arr);
+        void unhide(Kind k);
+        void fixEaseState(cocos2d::CCArray* arr, EnterEffectInstance* inst, int start);
         void record(Kind k, cocos2d::CCArray* passed, cocos2d::CCArray* original, int64_t ns);
         std::string summary(uint64_t frames) const;
 
+    public:
+        struct Entry { cocos2d::CCArray* filtered = nullptr; unsigned srcCount = 0; unsigned removed = 0;
+                       std::vector<std::pair<GameObject*, uint32_t>> deferredIdx; };
+        Entry& entry(cocos2d::CCArray* arr);
     private:
-        struct Entry { cocos2d::CCArray* filtered = nullptr; unsigned srcCount = 0; unsigned removed = 0; };
+        std::vector<std::pair<GameObject*, int>> m_hidden;
+        std::map<std::pair<void*, int>, int> m_lastDrawnEase;
         GJBaseGameLayer* m_layer = nullptr;
         bool m_enabled = false, m_probe = false;
         bool m_visibleStep = true, m_inStep = false;

@@ -4,6 +4,7 @@
 #include "MoveDefer.hpp"
 
 #include <Geode/Geode.hpp>
+#include <climits>
 #include <Geode/binding/EnterEffectInstance.hpp>
 #include <Geode/binding/EnterEffectObject.hpp>
 #include <Geode/binding/GameObject.hpp>
@@ -61,6 +62,8 @@ namespace axiom {
         }
         m_cache.clear();
         m_seen.clear();
+        m_lastDrawnEase.clear();
+        m_hidden.clear();
         m_mainObjects.clear();
         m_layer = nullptr;
         m_stats = {};
@@ -82,6 +85,15 @@ namespace axiom {
             st.statefulCalls++;
             return arr;
         }
+        auto& e = entry(arr);
+        if (!e.removed) return arr;
+        m_filteredThisFrame = true;
+        st.deferredCalls++;
+        st.objectsSkipped += e.removed;
+        return e.filtered;
+    }
+
+    AreaFast::Entry& AreaFast::entry(CCArray* arr) {
         auto& e = m_cache[arr];
         unsigned count = arr->count();
         if (!e.filtered || e.srcCount != count) {
@@ -89,20 +101,71 @@ namespace axiom {
             e.filtered = CCArray::createWithCapacity(count);
             e.filtered->retain();
             e.removed = 0;
+            e.deferredIdx.clear();
+            uint32_t i = 0;
             for (auto o : CCArrayExt<GameObject*>(arr)) {
                 if (!o) break;  // GD stops at the first null too
                 bool deferrable = o->m_objectType == GameObjectType::Decoration && !m_mainObjects.count(o) &&
                     byteAt(o, 0x305) == 0;
-                if (deferrable) e.removed++;
+                if (deferrable) { e.removed++; e.deferredIdx.push_back({o, i}); }
                 else e.filtered->addObject(o);
+                i++;
             }
             e.srcCount = count;
         }
-        if (!e.removed) return arr;
-        m_filteredThisFrame = true;
+        return e;
+    }
+
+    // Ease-state mode (EnterEffectObject 0x7b5). GD keeps one int per object, indexed by its
+    // position in the walk (start index + array index), set to m_easeIndex (+1) when the
+    // object is processed; m_easeIndex grows by 2 every step, and the next step reads "was it
+    // processed last step, and on which side". To keep indices, deferred objects stay in the
+    // array but get an out-of-range section for the undrawn step (GD then only counts them).
+    // On the drawn step their slots are moved forward as if they had been processed on the
+    // step before, keeping the side they were on.
+    void AreaFast::hide(CCArray* arr) {
+        if (!m_enabled || !m_inStep || m_visibleStep || !arr) return;
+        auto& e = entry(arr);
+        m_hidden.clear();
+        for (auto const& [o, i] : e.deferredIdx) {
+            auto sec = reinterpret_cast<int*>(reinterpret_cast<uintptr_t>(o) + 0x274);
+            m_hidden.push_back({o, *sec});
+            *sec = INT_MIN;
+        }
+        if (!m_hidden.empty()) m_filteredThisFrame = true;
+    }
+
+    void AreaFast::unhide(Kind k) {
+        if (m_hidden.empty()) return;
+        auto& st = m_stats[k];
         st.deferredCalls++;
-        st.objectsSkipped += e.removed;
-        return e.filtered;
+        st.objectsSkipped += m_hidden.size();
+        for (auto const& [o, sec] : m_hidden) {
+            *reinterpret_cast<int*>(reinterpret_cast<uintptr_t>(o) + 0x274) = sec;
+        }
+        m_hidden.clear();
+    }
+
+    void AreaFast::fixEaseState(CCArray* arr, EnterEffectInstance* inst, int start) {
+        if (!m_enabled || !m_inStep || !m_visibleStep || !arr || !inst) return;
+        auto key = std::make_pair((void*)inst->m_gameObject, inst->m_startOrder);
+        int cur = inst->m_easeIndex;
+        auto it = m_lastDrawnEase.find(key);
+        if (it != m_lastDrawnEase.end()) {
+            int last = it->second;
+            int shift = (cur - 2) - last;
+            if (shift > 0) {
+                auto& e = entry(arr);
+                auto& v = inst->m_easeIndices;
+                for (auto const& [o, i] : e.deferredIdx) {
+                    size_t slot = size_t(start) + i;
+                    if (slot >= v.size()) continue;
+                    int d = v[slot] - last;
+                    if (d == 0 || d == 1) v[slot] += shift;
+                }
+            }
+        }
+        m_lastDrawnEase[key] = cur;
     }
 
     void AreaFast::frameEnd() {
@@ -111,12 +174,8 @@ namespace axiom {
         // for that one frame. Count it; if it keeps happening, this level goes back to vanilla.
         if (m_enabled && m_filteredThisFrame && !m_sawVisible) {
             m_missedFrames++;
-            if (m_missedFrames >= 3) {
-                m_enabled = false;
-                m_fallbackReason = fmt::format(
-                    "switched to vanilla: {} frames ended without a drawn physics step (time warp changes)", m_missedFrames);
-                log::warn("Axiom: area triggers {}", m_fallbackReason);
-            }
+            // Kept on regardless (user's choice): at worst one frame shows decoration without
+            // its area offset.
         }
     }
 
@@ -141,7 +200,7 @@ namespace axiom {
             uint64_t total = s.objectsPassed + s.objectsSkipped;
             out += fmt::format(
                 "\n  area {}: {:.3f} ms per frame, {:.1f} calls per frame; {} object updates skipped of {} ({:.1f}%); "
-                "{} calls on undrawn steps used the fast path, {} kept vanilla (trigger keeps per-object state)",
+                "{} calls on undrawn steps used the fast path ({} were target-group or ease-state calls)",
                 kNames[k], s.ns / n / 1e6, s.calls / n, s.objectsSkipped, total,
                 total ? 100.0 * double(s.objectsSkipped) / double(total) : 0.0, s.deferredCalls, s.statefulCalls);
         }
@@ -161,15 +220,29 @@ namespace {
     }
 
     struct Call {
-        AreaFast::Kind k; CCArray* orig; CCArray* use; int64_t t0; bool on;
-        Call(GJBaseGameLayer* l, AreaFast::Kind k, CCArray* arr, bool stateful)
+        AreaFast::Kind k; CCArray* orig; CCArray* use; int64_t t0; bool on; bool hid = false;
+        // ranged: move/rotate/scale (index-preserving path available for ease-state mode)
+        Call(GJBaseGameLayer* l, AreaFast::Kind k, CCArray* arr, bool targetGroups, EnterEffectInstance* inst,
+             bool ranged, int start)
             : k(k), orig(arr), use(arr), t0(0), on(AreaFast::get().active(l)) {
             if (!on) return;
-            use = AreaFast::get().filter(k, arr, stateful);
+            bool easeState = ranged && keepsState(inst);
+            if (targetGroups) {
+                use = AreaFast::get().filter(k, arr, true);
+            } else if (easeState) {
+                AreaFast::get().filter(k, arr, true);  // counts the call, registers the array
+                AreaFast::get().fixEaseState(arr, inst, start);
+                AreaFast::get().hide(arr);
+                hid = true;
+            } else {
+                use = AreaFast::get().filter(k, arr, false);
+            }
             t0 = nowNs();
         }
         ~Call() {
-            if (on) AreaFast::get().record(k, use, orig, nowNs() - t0);
+            if (!on) return;
+            AreaFast::get().record(k, use, orig, nowNs() - t0);
+            if (hid) AreaFast::get().unhide(k);
         }
     };
 }
@@ -189,25 +262,25 @@ class $modify(AxiomAreaLayer, GJBaseGameLayer) {
     }
     void processAreaMoveGroupAction(CCArray* objs, EnterEffectInstance* inst, CCPoint pos, int a, int b, int c, int d,
                                     int start, bool targetGroups, bool reset) {
-        Call call(this, AreaFast::Move, objs, targetGroups || keepsState(inst));
+        Call call(this, AreaFast::Move, objs, targetGroups, inst, true, start);
         GJBaseGameLayer::processAreaMoveGroupAction(call.use, inst, pos, a, b, c, d, start, targetGroups, reset);
     }
     void processAreaRotateGroupAction(CCArray* objs, EnterEffectInstance* inst, CCPoint pos, int a, int b, int c, int d,
                                       int start, bool targetGroups, bool reset) {
-        Call call(this, AreaFast::Rotate, objs, targetGroups || keepsState(inst));
+        Call call(this, AreaFast::Rotate, objs, targetGroups, inst, true, start);
         GJBaseGameLayer::processAreaRotateGroupAction(call.use, inst, pos, a, b, c, d, start, targetGroups, reset);
     }
     void processAreaTransformGroupAction(CCArray* objs, EnterEffectInstance* inst, CCPoint pos, int a, int b, int c,
                                          int d, int start, bool targetGroups, bool reset) {
-        Call call(this, AreaFast::Transform, objs, targetGroups || keepsState(inst));
+        Call call(this, AreaFast::Transform, objs, targetGroups, inst, true, start);
         GJBaseGameLayer::processAreaTransformGroupAction(call.use, inst, pos, a, b, c, d, start, targetGroups, reset);
     }
     void processAreaFadeGroupAction(CCArray* objs, EnterEffectInstance* inst, CCPoint pos, bool targetGroups) {
-        Call call(this, AreaFast::Fade, objs, targetGroups || keepsState(inst));
+        Call call(this, AreaFast::Fade, objs, targetGroups, inst, false, 0);
         GJBaseGameLayer::processAreaFadeGroupAction(call.use, inst, pos, targetGroups);
     }
     void processAreaTintGroupAction(CCArray* objs, EnterEffectInstance* inst, CCPoint pos, bool targetGroups) {
-        Call call(this, AreaFast::Tint, objs, targetGroups || keepsState(inst));
+        Call call(this, AreaFast::Tint, objs, targetGroups, inst, false, 0);
         GJBaseGameLayer::processAreaTintGroupAction(call.use, inst, pos, targetGroups);
     }
 };

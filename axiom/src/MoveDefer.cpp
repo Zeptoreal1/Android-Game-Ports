@@ -152,10 +152,7 @@ namespace axiom {
                 o->m_objectID, pass, m_watchPos[k].first, m_watchPos[k].second, o->m_positionX, o->m_positionY,
                 m_touchedSet.count(o) ? "it had moves pending" : "it had no moves pending");
             m_watchPos.clear();
-            if (++m_strikes > 20) {
-                fallback("switched to vanilla after 20 objects were moved by something Axiom doesn't track; last: " + what);
-                return;
-            }
+            ++m_strikes;  // never switches the level back: only this object leaves the fast path
             if (m_strikeLog.size() < 5) m_strikeLog.push_back(what);
             log::info("Axiom: move fast path: excluded one object: {}", what);
             flush();
