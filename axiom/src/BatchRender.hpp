@@ -42,7 +42,8 @@ namespace axiom {
             uint32_t parallelScans = 0;
             uint32_t uploads = 0;        // dirty batches uploaded
             uint32_t cacheHits = 0;      // dirty batches whose quads were unchanged: upload skipped
-            uint32_t orphanUploads = 0;  // uploads into fresh buffer storage (no GPU sync)
+            uint32_t orphanUploads = 0;
+            uint32_t scanSkipped = 0;    // batches not scanned (culling never shortens them)  // uploads into fresh buffer storage (no GPU sync)
         };
         // GD changed or rebuilt an atlas's GPU buffer: forget what Axiom knows about it.
         void forget(cocos2d::CCTextureAtlas* atlas);
@@ -83,7 +84,9 @@ namespace axiom {
         bool m_cacheAllowed = false;
         uint32_t m_frameNo = 0;
         bool upload(cocos2d::CCTextureAtlas* atlas, void const* quads, unsigned start, unsigned n, unsigned capacity, unsigned vbo);
-        struct Totals { uint64_t frames = 0, batches = 0, quads = 0, kept = 0, uploads = 0, hits = 0, orphans = 0, bytes = 0, scanNs = 0, culled = 0, parallel = 0; } m_tot;
+        struct Totals { uint64_t frames = 0, batches = 0, quads = 0, kept = 0, uploads = 0, hits = 0, orphans = 0, bytes = 0, scanNs = 0, culled = 0, parallel = 0, skipped = 0; } m_tot;
+        struct CullSkip { uint32_t poor = 0, skipUntil = 0; };
+        std::unordered_map<cocos2d::CCTextureAtlas*, CullSkip> m_cullSkip;
 
         Counters m_cur, m_last;
         std::atomic<bool> m_autoActive{false};

@@ -28,6 +28,21 @@ namespace axiom {
                 case 1616: case 1811: case 1812: case 1815: case 1817: case 1912: case 1935: case 2068:
                 case 3604: case 3607: case 3609: case 3614: case 3615: case 3617: case 3618: case 3619:
                 case 3620: case 3641: case 3662:
+                // Only ever read the main object of their groups (checked in GD 2.2091:
+                // updateStaticCameraPosToGroup, getCameraEdgeValue, positionForShaderTarget,
+                // speedForShaderTarget, updateGradientLayers, processCheckpoints,
+                // activatePlatformerEndTrigger use tryGetMainObject and never the group
+                // arrays). Main objects are never deferred, so these can't see a stale one.
+                // Camera: zoom, static, offset, rotate, guide, edge, mode, gameplay offset.
+                case 1913: case 1914: case 1916: case 2015: case 2016: case 2062: case 2925: case 2901:
+                // Shaders: setup, shockwave, shockline, glitch, chromatic, chromatic glitch,
+                // pixelate, lens circle, radial blur, motion blur, bulge, pinch, grayscale,
+                // sepia, invert colour, hue, edit colour, split screen.
+                case 2904: case 2905: case 2907: case 2909: case 2910: case 2911: case 2912: case 2913:
+                case 2914: case 2915: case 2916: case 2917: case 2919: case 2920: case 2921: case 2922:
+                case 2923: case 2924:
+                // Gradient, checkpoint, end, options, gravity, BG/MG speed.
+                case 2903: case 2063: case 3600: case 2899: case 2066: case 3606: case 3612:
                     return true;
                 default:
                     return false;
@@ -78,12 +93,20 @@ namespace axiom {
                 // targets are deferred too; their centres stay blocked.
                 if (eff->m_targetGroupID > 0 && id != 1347 && id != 1346 && id != 2067) m_blockedGroups.insert(eff->m_targetGroupID);
                 if (eff->m_centerGroupID > 0) m_blockedGroups.insert(eff->m_centerGroupID);
+                if (eff->m_targetGroupID > 0 || eff->m_centerGroupID > 0) m_blockers[id]++;
             }
         }
         for (int g : groups) {
             if (auto m = layer->tryGetMainObject(g)) m_mainObjects.insert(m);
         }
         m_blockedGroupCount = m_blockedGroups.size();
+        if (!m_blockers.empty()) {
+            std::vector<std::pair<int, int>> v(m_blockers.begin(), m_blockers.end());
+            std::sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.second > b.second; });
+            m_blockerText.clear();
+            for (size_t i = 0; i < v.size() && i < 8; i++)
+                m_blockerText += fmt::format("{}{} x{}", i ? ", " : "", v[i].first, v[i].second);
+        }
         for (auto obj : CCArrayExt<GameObject*>(layer->m_objects)) {
             if (deferrable(obj)) {
                 m_deferrableObjects++;
@@ -94,6 +117,8 @@ namespace axiom {
     }
 
     void MoveDefer::endLevel() {
+        m_blockers.clear();
+        m_blockerText.clear();
         for (auto& [a, e] : m_cache) {
             if (e.kept) e.kept->release();
         }
@@ -589,7 +614,8 @@ namespace axiom {
             "  {} scale, {} rotate and {} follow object updates deferred, {} object moves deferred and applied on drawn steps ({:.0f} per frame), {} flushes, {} of {} move calls used the fast path, "
             "{} self-check samples passed, {} objects excluded at runtime (touched by area/enter effects or caught by the self-check)",
             state, m_deferrableObjects, m_levelObjects, m_blockedGroupCount, m_transformDeferred, m_rotateDeferred, m_followDeferred, m_movesApplied, m_movesApplied / n, m_flushes,
-            m_deferredCalls, m_calls, m_checks, m_excludedCount) + strikes();
+            m_deferredCalls, m_calls, m_checks, m_excludedCount) + strikes()
+            + (m_blockerText.empty() ? std::string() : "\n  triggers whose groups stay on GD's normal path (they move or read every object in their groups), id x count: " + m_blockerText);
     }
 }
 

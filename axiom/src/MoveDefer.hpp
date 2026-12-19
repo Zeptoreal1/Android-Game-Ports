@@ -119,6 +119,8 @@ namespace axiom {
         Entry const* m_xfEntry = nullptr;
         float m_xfObjRot = 0, m_xfMx = 0, m_xfMy = 0;
         uint64_t m_transformDeferred = 0;
+        std::unordered_map<int, int> m_blockers;
+        std::string m_blockerText;
         void applyTransform(Op const& op, GameObject* o);
         std::vector<Entry const*> m_followSplit;
     };

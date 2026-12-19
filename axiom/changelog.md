@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.3.0-beta.10 (not tested on a device)
+- Light triggers: every trigger with a target or centre group used to keep that group's decoration off the move/rotate/scale/follow fast path unless it was on a 27-trigger list. 33 more are now cleared after checking GD 2.2091's code: they only ever read the main object of a group, which Axiom never defers. These are the camera triggers (zoom, static, offset, rotate, guide, edge, mode, gameplay offset), all 18 shader triggers, gradient, checkpoint, end, options, gravity and BG/MG speed. Light triggers with no groups never blocked anything. These still block, because they read or move every object in their groups: song and SFX (proximity), spawn particle, UI, keyframes, teleport, area and enter effects, advanced follow and follow player Y.
+- The move summary in the log now lists which trigger IDs keep groups on GD's normal path on that level, with counts.
+- Culling: a batch that culling fails to shorten 16 times in a row isn't scanned for the next 60 frames, so its scan time goes away. Worker chunks are now 1024 quads instead of 2048, so batches from 2048 quads up can be split across cores. The existing per-batch measurement still picks single- or multi-threaded, whichever is faster.
+
 ## v0.3.0-beta.9 (not tested on a device)
 - Rendering audit. Axiom already had GPU-side culling (quads with no visible pixels left out of each batch's element list), a cull scan split across worker threads for big batches, and orphaned stream buffers for culled index lists. Changed now:
   - Batch cache: Axiom keeps a CPU copy of what each sprite batch's vertex buffer holds. When GD marks a batch dirty but no quad changed, the upload is skipped. Batches that change every frame stop being compared for 120 frames, so they cost nothing extra. Capped at 24 MB, cleared when GD rebuilds a buffer (init, resize, resume).

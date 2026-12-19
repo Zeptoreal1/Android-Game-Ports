@@ -47,6 +47,7 @@ namespace axiom {
         m_tot.uploads += m_cur.uploads; m_tot.hits += m_cur.cacheHits; m_tot.orphans += m_cur.orphanUploads;
         m_tot.bytes += m_cur.uploadBytes; m_tot.scanNs += m_cur.scanNs; m_tot.culled += m_cur.culledDraws;
         m_tot.parallel += m_cur.parallelScans;
+        m_tot.skipped += m_cur.scanSkipped;
         m_last = m_cur;
         m_cur = {};
         // Programs can be rebuilt (context loss, shader reload); re-resolve every frame.
@@ -116,12 +117,13 @@ namespace axiom {
         return fmt::format(
             "rendering: culling {}; per frame {:.1f} batches, {:.0f} quads, {:.1f}% left out (no visible pixels), {:.1f} batches drawn through Axiom's culling path, "
             "{:.1f} uploads of which {:.1f} skipped by the batch cache (quads unchanged) and {:.1f} into fresh buffer storage, {:.2f} MB uploaded, "
-            "cull scan {:.3f} ms ({:.1f} scans split across worker threads)",
+            "cull scan {:.3f} ms ({:.1f} scans split across worker threads, {:.1f} scans skipped on batches culling can't shorten)",
             controllerState(), m_tot.batches / f, m_tot.quads / f, m_tot.quads ? 100.0 * double(m_tot.quads - m_tot.kept) / double(m_tot.quads) : 0.0,
-            m_tot.culled / f, (m_tot.uploads + m_tot.hits) / f, m_tot.hits / f, m_tot.orphans / f, m_tot.bytes / f / 1e6, m_tot.scanNs / f / 1e6, m_tot.parallel / f);
+            m_tot.culled / f, (m_tot.uploads + m_tot.hits) / f, m_tot.hits / f, m_tot.orphans / f, m_tot.bytes / f / 1e6, m_tot.scanNs / f / 1e6, m_tot.parallel / f, m_tot.skipped / f);
     }
 
     void BatchRender::forget(CCTextureAtlas* atlas) {
+        m_cullSkip.erase(atlas);
         auto it = m_shadow.find(atlas);
         if (it == m_shadow.end()) return;
         m_shadowBytes -= it->second.bytes.size();
@@ -182,6 +184,7 @@ namespace axiom {
 
     void BatchRender::onContextLost() {
         m_shadow.clear();
+        m_cullSkip.clear();
         m_shadowBytes = 0;
         m_streamReady = false;
         m_passthrough[0] = m_passthrough[1] = 0;
@@ -215,7 +218,7 @@ namespace axiom {
         usedParallel = false;
 
         int pmode = Config::get().parallelMode; // 0 off, 1 auto, 2 on
-        constexpr uint32_t kChunk = 2048;
+        constexpr uint32_t kChunk = 1024;  // smaller chunks: 4+ workers get work from 2k-quad batches
         bool large = n >= 2 * kChunk;
         bool tryParallel = false;
         if (large && pmode == 2) tryParallel = true;
@@ -299,7 +302,12 @@ namespace axiom {
         // Culling: only while it pays (Auto controller) or when forced on.
         thread_local std::vector<uint16_t> indices; // reused scratch, sized once
         uint32_t kept = n;
-        if (engaged()) {
+        // Per batch: a batch that culling keeps failing to shorten (16 scans in a row dropping
+        // under 1/8) isn't scanned for the next 60 frames, so its scan cost goes away.
+        auto& skip = m_cullSkip[atlas];
+        bool scanThis = engaged() && m_frameNo >= skip.skipUntil;
+        if (engaged() && !scanThis) m_cur.scanSkipped++;
+        if (scanThis) {
             float mvp[16];
             glGetUniformfv(GLuint(program), loc, mvp);
             if (indices.size() < size_t(cull::kMaxQuads) * 6 + 6) indices.resize(size_t(cull::kMaxQuads) * 6 + 6);
@@ -307,6 +315,10 @@ namespace axiom {
             kept = scanParallel(quads, start, n, mvp, true, cfg.spatialCulling.load(), indices.data(), usedParallel);
             m_cur.scanned++;
             if (usedParallel) m_cur.parallelScans++;
+            if (kept > n - n / 8) {
+                if (++skip.poor >= 16) { skip.poor = 0; skip.skipUntil = m_frameNo + 60; }
+            }
+            else skip.poor = 0;
         }
         // Streaming indices only pays off when a meaningful share of the batch is dropped;
         // otherwise draw everything from the atlas's own index buffer, like GD does.
