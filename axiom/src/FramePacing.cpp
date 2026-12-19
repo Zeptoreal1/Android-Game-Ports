@@ -193,7 +193,9 @@ namespace axiom {
 
         int target = Config::get().frameRateTarget;
         if (target == 0) {
-            float best = m_max > 0 ? m_max : 60.f;
+            // Unknown display rate: aim at 120. VSync still caps at the real refresh rate,
+            // so this only removes the default 60 FPS cap.
+            float best = m_max > 0 ? m_max : 120.f;
             if (best > 120.f) best = 120.f;
             target = best >= 59.f ? int(best + 0.5f) : 60;
         }

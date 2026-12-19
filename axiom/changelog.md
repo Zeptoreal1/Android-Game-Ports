@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.2.3
+- Settings reduced to Enable, Performance overlay and Diagnostic logging. Every optimization is always on and self-tuning (Auto modes); freeze recovery stays automatic.
+- Frame rate target is automatic; if the display rate can't be read, the cap is lifted to 120 and VSync limits it.
+
 ## v0.2.2
 - Fixed the freeze on entering the first level: building the trigger registry locked the same mutex twice (present since v0.1.0). Found from the Geode log: the game thread stopped right after the registry line.
 - Refresh-rate detection and Surface.setFrameRate now also find GD's surface view through its static field when getInstance() is missing.

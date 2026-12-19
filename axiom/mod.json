@@ -5,119 +5,19 @@
     },
     "id": "axiom.performance",
     "name": "Axiom",
-    "version": "v0.2.2",
+    "version": "v0.2.3",
     "developer": "poli",
     "description": "Frame pacing, sprite-batch culling, trigger profiling and diagnostics for Geometry Dash on Android",
     "settings": {
-        "general-title": {
-            "type": "title",
-            "name": "General"
-        },
         "enabled": {
             "type": "bool",
             "name": "Enable Axiom",
-            "description": "Master switch. When off, every Axiom hook passes straight through to the original game code.",
+            "description": "Master switch. Every optimization (frame pacing, sprite-batch culling, multithreaded preparation, fast formatting, profiler) is on and tunes itself. If a level ever freezes or crashes, Axiom turns its optimizations off on the next launch by itself.",
             "default": true
-        },
-        "compatibility-mode": {
-            "type": "bool",
-            "name": "Compatibility mode",
-            "description": "Keeps measurement only. Axiom will not change the frame interval, ask Android for a display refresh rate, or change how anything is drawn. Use this if another mod controls FPS or rendering.",
-            "default": false
-        },
-        "opt-title": {
-            "type": "title",
-            "name": "Optimizations"
-        },
-        "rendering-optimization": {
-            "type": "string",
-            "name": "Rendering optimization",
-            "description": "Sprite batches skip quads that cannot produce a pixel (objects GD has collapsed to hide them, and, with spatial optimization, quads fully off screen). Every visible quad is drawn in the original order with the original shader and blending. Auto keeps it on only while it is removing a useful share of quads. Untested on a device.",
-            "default": "Auto",
-            "one-of": [
-                "Off",
-                "Auto",
-                "On"
-            ]
-        },
-        "spatial-optimization": {
-            "type": "bool",
-            "name": "Spatial optimization",
-            "description": "Also skips quads that lie entirely outside the screen, using the exact transform the GPU uses plus a safety margin. Off keeps only hidden-quad removal. Untested on a device.",
-            "default": true
-        },
-        "multithreaded-preparation": {
-            "type": "string",
-            "name": "Multithreaded preparation",
-            "description": "Lets worker threads share the quad visibility scan for very large batches (4096+ quads). Workers only read vertex data; all drawing stays on the game thread. Auto uses workers only when they measure faster. Untested on a device.",
-            "default": "Auto",
-            "one-of": [
-                "Off",
-                "Auto",
-                "On"
-            ]
-        },
-        "memory-optimization": {
-            "type": "bool",
-            "name": "Memory optimization",
-            "description": "Formats cocos2d strings (labels, keys, percentages) in a stack buffer instead of allocating 100 KB per call. Output text is identical. Untested on a device.",
-            "default": true
-        },
-        "cpu-profiler": {
-            "type": "bool",
-            "name": "Trigger and subsystem profiler",
-            "description": "Times trigger processing (move, rotate, transform, area, follow, items, enter effects and the command loop), collisions, camera, particles and shaders. Shown in the overlay and logs.",
-            "default": true
-        },
-        "pacing-title": {
-            "type": "title",
-            "name": "Frame pacing"
-        },
-        "frame-pacing": {
-            "type": "bool",
-            "name": "Frame pacing",
-            "description": "Sets the renderer frame interval to match the selected target and asks Android (11 or newer) to run the game's surface at that refresh rate. Gameplay physics in 2.2 runs on its own fixed step, so this changes how often frames are drawn, not how the game plays.",
-            "default": true
-        },
-        "frame-rate-target": {
-            "type": "string",
-            "name": "Frame rate target",
-            "description": "Auto uses the highest refresh rate the display reports, capped at 120.",
-            "default": "Auto",
-            "one-of": [
-                "Auto",
-                "60",
-                "90",
-                "120"
-            ],
-            "enable-if": "frame-pacing"
-        },
-        "workers-title": {
-            "type": "title",
-            "name": "Worker threads"
-        },
-        "auto-worker-count": {
-            "type": "bool",
-            "name": "Automatic worker count",
-            "description": "Starts with one background worker and adds one (up to three) only if queued work waits longer than 4 ms on average over 10 seconds.",
-            "default": true
-        },
-        "worker-count": {
-            "type": "int",
-            "name": "Manual worker count",
-            "description": "Number of persistent background workers used for statistics, thermal and memory sampling, and log writing. Workers never touch game objects or OpenGL.",
-            "default": 1,
-            "min": 1,
-            "max": 3,
-            "enable-if": "!auto-worker-count"
-        },
-        "diag-title": {
-            "type": "title",
-            "name": "Diagnostics"
         },
         "performance-overlay": {
             "type": "bool",
-            "name": "Performance overlay",
+            "name": "Performance overlay (detailed stats on top)",
             "description": "Shows measured FPS, frame time, lows, CPU time split, draw calls, object counts, workers, memory and thermal status. The overlay itself adds a few draw calls.",
             "default": false
         },
@@ -125,12 +25,6 @@
             "type": "bool",
             "name": "Diagnostic logging",
             "description": "Writes frame spikes with their likely cause and a summary of every level session to the mod's save folder.",
-            "default": false
-        },
-        "reset-freeze-recovery": {
-            "type": "bool",
-            "name": "Retry features turned off after a freeze",
-            "description": "If a level freezes or crashes, Axiom turns its optimizations off on the next launch and keeps them off (a second freeze also turns off frame pacing). Switch this on to allow them again. It switches itself back off.",
             "default": false
         }
     },

@@ -32,20 +32,9 @@ Files are written to the mod's save folder: `geode/save/axiom.performance/` insi
 
 | Setting | Default |
 | :--- | :--- |
-| Enable Axiom | On. When off, every hook passes straight through. |
-| Compatibility mode | Off. When on, Axiom only measures: no frame cap, display mode, rendering or formatting changes. |
-| Rendering optimization | Auto. Off, Auto (on while it removes a useful share of quads) or On. |
-| Spatial optimization | On. Also drop fully off-screen quads. |
-| Multithreaded preparation | Auto. Off, Auto or On. |
-| Memory optimization | On. Fast string formatting. |
-| Trigger and subsystem profiler | On. |
-| Frame pacing | On. |
-| Frame rate target | Auto (the highest rate the display reports, capped at 120). Also 60, 90 or 120. |
-| Automatic worker count / Manual worker count | Auto / 1 |
-| Performance overlay | Off |
-| Diagnostic logging | Off. Turn it on to get session reports and the spike log. |
-
-Use the reset button in Geode's settings popup to reset all settings.
+| Enable Axiom | On. Every optimization is on and tunes itself. When off, every hook passes straight through. |
+| Performance overlay | Off. Detailed stats in the top-left corner. |
+| Diagnostic logging | Off. Session reports and the spike log. |
 
 ## Building
 
