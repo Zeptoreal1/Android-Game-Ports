@@ -1,6 +1,7 @@
 #include "GroupShadow.hpp"
 #include "Config.hpp"
 #include "Diagnostics.hpp"
+#include "MoveDefer.hpp"
 
 #include <Geode/Geode.hpp>
 #include <Geode/binding/CCMoveCNode.hpp>
@@ -119,6 +120,8 @@ namespace axiom {
         for (uint32_t k = 0; k < kBatch && k < m_grouped.size(); k++) {
             auto obj = m_grouped[m_cursor++ % m_grouped.size()];
             if (index.count(obj)) break;
+            // Objects on Axiom's deferred move path are checked by MoveDefer's own self-check.
+            if (MoveDefer::get().defersObject(obj)) continue;
             index[obj] = uint16_t(m_samples.size());
             Sample s;
             s.obj = obj;

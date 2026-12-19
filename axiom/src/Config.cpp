@@ -42,6 +42,7 @@ namespace axiom {
         if (safe.off(SafeProfiler)) profiler = false;
         if (safe.off(SafePacing)) framePacing = false;
         gpuTimer = !safe.off(SafeGpuTimer);
+        triggerOpt = !compatibility && !safe.off(SafeTriggers);
     }
 
     void applyRuntimeToggles() {

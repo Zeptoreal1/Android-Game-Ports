@@ -1,0 +1,74 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+namespace cocos2d { class CCArray; }
+class GJBaseGameLayer;
+class GameObject;
+
+namespace axiom {
+    // Move trigger optimization, GD 2.2091.
+    //
+    // GD runs several physics steps per drawn frame and every move trigger moves its whole
+    // group on every step (GJBaseGameLayer::moveObjects: x += dx, y += dy, dirty flags,
+    // section update per object). For decoration objects that nothing reads between steps,
+    // Axiom takes them out of moveObjects on undrawn steps and records each (dx, dy) in
+    // order. At the start of the drawn step the recorded moves are added to those objects in
+    // the same order with the same rules (x skipped for m_tempOffsetXRelated, zero components
+    // not added), so the double positions are bit-identical to vanilla, then their dirty
+    // flags and section are updated once.
+    //
+    // An object is deferred only if it is decoration, is not the main object of any of its
+    // groups (so it is never a centre, follow target or camera target), and none of its
+    // groups is targeted by a trigger that moves, rotates, scales or reads objects other than
+    // move (rotate, follow, scale, area, keyframe, camera, shader, gradient, particles...).
+    //
+    // Self-check: sampled deferred objects must not move at all during undrawn steps. If one
+    // does, something Axiom doesn't know about moved it; Axiom applies everything pending at
+    // once and goes back to vanilla for the rest of the level, and says so in the log.
+    class MoveDefer {
+    public:
+        static MoveDefer& get();
+        void beginLevel(GJBaseGameLayer* layer, bool enabled);
+        void endLevel();
+        bool active(GJBaseGameLayer* l) const { return l == m_layer && m_enabled; }
+
+        void stepBegin(bool visible);
+        void stepEnd();
+        void frameEnd();          // after GJBaseGameLayer::update
+        void discard();           // level reset / checkpoint: pending moves are void
+
+        // Inside moveObjects: returns the array GD should move now.
+        cocos2d::CCArray* onMove(cocos2d::CCArray* arr, double dx, double dy);
+        std::string summary(uint64_t frames) const;
+        bool defersObject(GameObject* o) const { return m_enabled && m_layer && deferrable(o); }
+
+    private:
+        struct Entry { cocos2d::CCArray* kept = nullptr; std::vector<GameObject*> deferred; unsigned srcCount = 0; };
+        struct Op { Entry const* e; double dx, dy; };
+        void flush();
+        void fallback(std::string reason);
+        bool deferrable(GameObject* o) const;
+
+        GJBaseGameLayer* m_layer = nullptr;
+        bool m_enabled = false;
+        bool m_inStep = false, m_visibleStep = true;
+        std::unordered_set<GameObject*> m_mainObjects;
+        std::unordered_set<int> m_blockedGroups;
+        std::unordered_map<cocos2d::CCArray*, Entry> m_cache;
+        std::vector<Op> m_pending;
+        std::vector<GameObject*> m_touched;
+        std::unordered_set<GameObject*> m_touchedSet;
+        // self-check
+        std::vector<GameObject*> m_watch;
+        std::vector<std::pair<double, double>> m_watchPos;
+        uint32_t m_watchCursor = 0;
+        std::string m_fallbackReason;
+        uint64_t m_deferrableObjects = 0, m_levelObjects = 0, m_blockedGroupCount = 0;
+        uint64_t m_calls = 0, m_deferredCalls = 0, m_movesSkipped = 0, m_movesApplied = 0, m_flushes = 0;
+        uint64_t m_checks = 0;
+    };
+}

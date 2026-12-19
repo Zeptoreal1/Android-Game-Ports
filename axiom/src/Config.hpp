@@ -19,6 +19,7 @@ namespace axiom {
         std::atomic<bool> memoryOpt{true};     // fast string formatting
         std::atomic<bool> profiler{true};      // trigger and subsystem CPU zones
         std::atomic<bool> gpuTimer{true};      // allowed by freeze recovery
+        std::atomic<bool> triggerOpt{true};    // area + move trigger fast paths
 
         static Config& get();
         void reload();

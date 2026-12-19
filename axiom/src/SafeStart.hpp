@@ -16,7 +16,8 @@ namespace axiom {
         SafeFastFormat = 1u << 2,
         SafeProfiler = 1u << 3,
         SafePacing = 1u << 4,
-        SafeAll = 0x1F,
+        SafeTriggers = 1u << 5,   // area + move trigger fast paths
+        SafeAll = 0x3F,
     };
 
     class SafeStart {

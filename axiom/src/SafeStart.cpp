@@ -11,8 +11,8 @@ using namespace geode::prelude;
 
 namespace axiom {
     namespace {
-        constexpr char const* kBuild = "v0.3.0-alpha.1";
-        constexpr SafeFeature kOrder[] = {SafeRender, SafeGpuTimer, SafeFastFormat, SafeProfiler, SafePacing};
+        constexpr char const* kBuild = "v0.3.0-beta.1";
+        constexpr SafeFeature kOrder[] = {SafeRender, SafeGpuTimer, SafeFastFormat, SafeProfiler, SafePacing, SafeTriggers};
         char const* featureName(SafeFeature f) {
             switch (f) {
                 case SafeRender: return "Rendering optimization";
@@ -20,6 +20,7 @@ namespace axiom {
                 case SafeFastFormat: return "Memory optimization";
                 case SafeProfiler: return "Trigger profiler";
                 case SafePacing: return "Frame pacing";
+                case SafeTriggers: return "Trigger optimization";
                 default: return "?";
             }
         }
@@ -69,7 +70,7 @@ namespace axiom {
             // First freeze: every optimization that changes rendering or replaces game code
             // goes off at once, so one freeze is enough to get a working game back. Second
             // freeze: frame pacing too. After that only measurement is left.
-            constexpr uint32_t kFirst = SafeRender | SafeGpuTimer | SafeFastFormat | SafeProfiler;
+            constexpr uint32_t kFirst = SafeRender | SafeGpuTimer | SafeFastFormat | SafeProfiler | SafeTriggers;
             uint32_t before = m_disabled;
             if ((m_disabled & kFirst) != kFirst) m_disabled |= kFirst;
             else m_disabled |= SafePacing;

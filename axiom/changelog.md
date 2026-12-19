@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.3.0-beta.1 (not tested on a device)
+- Area triggers (move, rotate, scale, fade, tint): decoration objects skip the physics steps that are never drawn; GD processes them as normal on the drawn step. Per-call vanilla fallback for triggers that keep per-object state (EnterEffectObject 0x7b5) and target-group mode. Level falls back to vanilla if frames end without a drawn step 3 times.
+- Move triggers: decoration objects that nothing else reads are moved once per drawn frame instead of every physics step, replaying GD's own additions in the same order (bit-identical doubles). Self-check: sampled deferred objects must stay still during undrawn steps, otherwise everything pending is applied and the level goes back to vanilla, with the reason in the log.
+- Level-end log says, per optimization, whether it was ON, OFF or switched to vanilla and why, how many object updates it skipped, and the per-frame CPU time of every trigger pass.
+- Freeze recovery also turns the trigger optimizations off after a freeze or crash.
+
 ## v0.3.0-alpha.1 (diagnostic test build, not tested on a device)
 - First step toward the GPU object renderer: a trigger parity harness (runs only with Diagnostic logging on, in real levels). Changes no game state.
   - Builds group combinations at level start.
