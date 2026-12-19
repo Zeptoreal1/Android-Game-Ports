@@ -1,6 +1,6 @@
 # Axiom status
 
-[Back to Axiom](../README.md) · Last updated 2026-12-19 · Version v0.2.0
+[Back to Axiom](../README.md) · Last updated 2026-12-19 · Version v0.2.1
 
 Statuses follow the brief: **Fully Done (Tested)**, **Fully Done (Not Tested)**, **Partial**, **Incomplete**, **Blocked**. "Tested" here means tested off the device (unit tests, emulated ARM64, real link). Nothing has run inside Geometry Dash on a phone yet.
 
@@ -37,7 +37,8 @@ Statuses follow the brief: **Fully Done (Tested)**, **Fully Done (Not Tested)**,
 | Thermal, memory and device sampling | Fully Done (Not Tested) | Unchanged. |
 | Worker pool | Fully Done (Not Tested) | Adds `parallelFor` (the caller always participates, so it can't deadlock). |
 | Compatibility mode | Fully Done (Not Tested) | Turns off frame pacing, culling and fast formatting; keeps measurement. |
-| Crash recovery | Partial | Every replaced path validates its inputs and falls back to the original function. GL state is reset after resume. There is no automatic disable after a crash. |
+| Crash recovery | Fully Done (Not Tested) | Every replaced path validates its inputs and falls back to the original function. GL state is reset after resume. A marker file is armed on level entry and cleared after 20 s, on exit or when backgrounded; if it's still armed at the next launch, the optimizations are turned off automatically. |
+| Level freeze reported on v0.2.0 | **Incomplete** | Reported on the A07 without logs. Cause not yet identified; v0.2.1 recovers from it automatically and logs which features are off. |
 | Spatial partitioning of game objects | **Incomplete** | GD already sections objects. Axiom culls at the draw level instead, which doesn't touch game state. |
 | PGO | **Blocked** | Needs profile runs on the device. |
 | Visual regression testing | **Blocked** | Needs a device or emulator that runs GD. |

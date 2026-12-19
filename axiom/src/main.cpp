@@ -16,6 +16,8 @@
 #include "FramePacing.hpp"
 #include "GpuTimer.hpp"
 #include "Profiler.hpp"
+#include "SafeStart.hpp"
+#include <Geode/ui/Notification.hpp>
 #include "FrameStats.hpp"
 #include "Overlay.hpp"
 #include "TriggerRegistry.hpp"
@@ -42,6 +44,7 @@ namespace {
     int64_t g_lastSecondTick = 0;
     int64_t g_lastFlush = 0;
     bool g_started = false;
+    bool g_noticeShown = false;
 
     // Level session tracking. The pointer is only compared, never dereferenced.
     void* g_sessionLayer = nullptr;
@@ -75,12 +78,12 @@ namespace {
         g_sessionTriggers = census.triggers;
         std::string label = fmt::format("{} {} ({})", kind, level ? level->m_levelName : std::string("?"),
             level ? level->m_levelID.value() : 0);
-        FramePacing::get().apply("level start");
         FrameStats::get().beginSession(label, g_sessionObjects, census.text);
     }
 }
 
 $on_mod(Loaded) {
+    SafeStart::get().load(Mod::get()->getSaveDir().string());
     Config::get().reload();
     Config::get().listen();
     Diagnostics::get().init(Mod::get()->getSaveDir().string());
@@ -110,7 +113,9 @@ class $modify(AxiomDirector, CCDirector) {
         Profiler::get().beginFrame();
         BatchRender::get().beginFrame();
         auto& gpu = GpuTimer::get();
-        bool timeGpu = Device::get().hasTimerQuery();
+        // GPU timing only while someone is looking at the numbers.
+        bool timeGpu = Device::get().hasTimerQuery() && Config::get().gpuTimer &&
+            (Config::get().overlay || Config::get().logging);
         if (timeGpu) gpu.begin();
 
         CCDirector::drawScene();
@@ -126,7 +131,7 @@ class $modify(AxiomDirector, CCDirector) {
         if (g_sessionLayer && layer != g_sessionLayer) {
             FrameStats::get().endSession("left level");
             g_sessionLayer = nullptr;
-            FramePacing::get().apply("level end");
+            SafeStart::get().disarm();
         }
 
         FrameSample s{};
@@ -150,6 +155,12 @@ class $modify(AxiomDirector, CCDirector) {
         // Ignore the first frame and frames after a long pause (backgrounding).
         if (s.intervalUs > 0 && s.intervalUs < 5'000'000) FrameStats::get().push(s);
 
+        SafeStart::get().tick(end, s.inLevel != 0);
+        if (!g_noticeShown) {
+            g_noticeShown = true;
+            auto notice = SafeStart::get().takeNotice();
+            if (!notice.empty()) Notification::create(notice, NotificationIcon::Warning, 6.f)->show();
+        }
         FrameStats::get().maybeDispatch(end);
         Device::get().maybeSample(end);
         if (end - g_lastSecondTick > 1'000'000'000LL) {
@@ -176,6 +187,10 @@ class $modify(AxiomBaseLayer, GJBaseGameLayer) {
 };
 
 class $modify(AxiomPlayLayer, PlayLayer) {
+    bool init(GJGameLevel* level, bool dontCreateObjects) {
+        if (Config::get().enabled) SafeStart::get().arm();
+        return PlayLayer::init(level, dontCreateObjects);
+    }
     // GD 2.2 creates level objects over several frames; setupHasCompleted runs once they
     // all exist, so the census and session start see the complete level.
     void setupHasCompleted() {
@@ -190,6 +205,7 @@ class $modify(AxiomPlayLayer, PlayLayer) {
 
 class $modify(AxiomEditorLayer, LevelEditorLayer) {
     bool init(GJGameLevel* level, bool noUI) {
+        if (Config::get().enabled) SafeStart::get().arm();
         if (!LevelEditorLayer::init(level, noUI)) return false;
         beginLevelSession(this, level, "editor");
         return true;
@@ -201,6 +217,11 @@ class $modify(AxiomEditorLayer, LevelEditorLayer) {
 };
 
 class $modify(AxiomAppDelegate, AppDelegate) {
+    void applicationDidEnterBackground() {
+        // Leaving the app (including closing it from recents) is not a freeze.
+        SafeStart::get().disarm();
+        AppDelegate::applicationDidEnterBackground();
+    }
     void applicationWillEnterForeground() {
         AppDelegate::applicationWillEnterForeground();
         if (!Config::get().enabled) return;

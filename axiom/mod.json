@@ -5,7 +5,7 @@
     },
     "id": "axiom.performance",
     "name": "Axiom",
-    "version": "v0.2.0",
+    "version": "v0.2.1",
     "developer": "poli",
     "description": "Frame pacing, sprite-batch culling, trigger profiling and diagnostics for Geometry Dash on Android",
     "settings": {
@@ -125,6 +125,12 @@
             "type": "bool",
             "name": "Diagnostic logging",
             "description": "Writes frame spikes with their likely cause and a summary of every level session to the mod's save folder.",
+            "default": false
+        },
+        "reset-freeze-recovery": {
+            "type": "bool",
+            "name": "Retry features turned off after a freeze",
+            "description": "If a level freezes or crashes, Axiom turns its optimizations off on the next launch and keeps them off (a second freeze also turns off frame pacing). Switch this on to allow them again. It switches itself back off.",
             "default": false
         }
     },

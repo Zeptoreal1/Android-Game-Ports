@@ -4,6 +4,7 @@
 #include "WorkerPool.hpp"
 #include "FastFormat.hpp"
 #include "Profiler.hpp"
+#include "SafeStart.hpp"
 
 #include <Geode/loader/Mod.hpp>
 #include <Geode/loader/SettingV3.hpp>
@@ -44,6 +45,14 @@ namespace axiom {
         parallelMode = parseMode(mod->getSettingValue<std::string>("multithreaded-preparation"));
         memoryOpt = mod->getSettingValue<bool>("memory-optimization");
         profiler = mod->getSettingValue<bool>("cpu-profiler");
+
+        // Features that froze or crashed a level stay off (SafeStart.hpp).
+        auto& safe = SafeStart::get();
+        if (safe.off(SafeRender)) { renderMode = 0; parallelMode = 0; }
+        if (safe.off(SafeFastFormat)) memoryOpt = false;
+        if (safe.off(SafeProfiler)) profiler = false;
+        if (safe.off(SafePacing)) framePacing = false;
+        gpuTimer = !safe.off(SafeGpuTimer);
     }
 
     void applyRuntimeToggles() {
@@ -71,5 +80,11 @@ namespace axiom {
             listenForSettingChanges<std::string>(key, [](std::string) { onChanged(); });
         }
         listenForSettingChanges<int64_t>("worker-count", [](int64_t) { onChanged(); });
+        listenForSettingChanges<bool>("reset-freeze-recovery", [](bool on) {
+            if (!on) return;
+            SafeStart::get().clear();
+            Mod::get()->setSettingValue<bool>("reset-freeze-recovery", false);
+            onChanged();
+        });
     }
 }

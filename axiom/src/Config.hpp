@@ -18,6 +18,7 @@ namespace axiom {
         std::atomic<int> parallelMode{1};      // multithreaded preparation: 0 off, 1 auto, 2 on
         std::atomic<bool> memoryOpt{true};     // fast string formatting
         std::atomic<bool> profiler{true};      // trigger and subsystem CPU zones
+        std::atomic<bool> gpuTimer{true};      // allowed by freeze recovery
 
         static Config& get();
         void reload();

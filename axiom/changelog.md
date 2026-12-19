@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.2.1
+- Freeze and crash recovery: if a level freezes or crashes, the next launch turns every optimization off (a second freeze also turns off frame pacing) and shows a notice. A setting allows them again.
+- Frame pacing no longer calls into Android on every level start and exit, only at startup, resume and setting changes.
+- GPU timer queries only run while the overlay or diagnostic logging is on.
+
 ## v0.2.0 (not yet tested on a device)
 - Rendering optimization: sprite batches skip quads that can't produce a pixel (hidden by collapse, or fully off screen with Spatial optimization). Exact clip-space test with the GPU's own matrix, NEON scan, original draw order.
 - Streamed, orphaned index buffers for culled batches.
