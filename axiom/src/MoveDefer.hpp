@@ -43,6 +43,10 @@ namespace axiom {
 
         // Inside moveObjects: returns the array GD should move now.
         cocos2d::CCArray* onMove(cocos2d::CCArray* arr, double dx, double dy);
+        // Follow pass: getGroup() during it returns the kept part; deltas recorded after.
+        void beginFollow();
+        void endFollow();
+        cocos2d::CCArray* onFollowGroup(cocos2d::CCArray* arr);
         std::string summary(uint64_t frames) const;
         // Objects some other system turned out to touch (e.g. area/enter effects that
         // target objects without a group ID Axiom could see at level start).
@@ -53,6 +57,8 @@ namespace axiom {
     private:
         struct Entry { cocos2d::CCArray* kept = nullptr; std::vector<GameObject*> deferred; unsigned srcCount = 0; };
         struct Op { Entry const* e; double dx, dy; };
+        Entry& split(cocos2d::CCArray* arr);
+        void record(Entry const& e, double dx, double dy);
         void flush();
         void fallback(std::string reason);
         bool deferrable(GameObject* o) const;
@@ -75,6 +81,8 @@ namespace axiom {
         std::string m_fallbackReason;
         uint64_t m_deferrableObjects = 0, m_levelObjects = 0, m_blockedGroupCount = 0;
         uint64_t m_calls = 0, m_deferredCalls = 0, m_movesSkipped = 0, m_movesApplied = 0, m_flushes = 0;
-        uint64_t m_checks = 0;
+        uint64_t m_checks = 0, m_followDeferred = 0;
+        bool m_inFollow = false;
+        std::vector<Entry const*> m_followSplit;
     };
 }

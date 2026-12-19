@@ -1,5 +1,8 @@
 # Changelog
 
+## v0.3.0-beta.3 (not tested on a device)
+- Follow triggers join the move fast path: followers that are eligible decoration skip undrawn steps; GD's own per-step follow deltas are replayed in order on the drawn step (same arithmetic as GD, bit-identical). Followees stay on GD's normal path.
+
 ## v0.3.0-beta.2 (not tested on a device)
 - Move fast path: on jingle jumps the self-check caught a decoration object being moved by something other than a move trigger during an undrawn step, and switched to vanilla as designed. Objects touched by any area or enter effect are now taken off the deferred move path the moment GD first processes them (pending moves are applied first).
 - The self-check now runs after every GD pass, so a fallback names the pass that moved the object.

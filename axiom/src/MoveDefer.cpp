@@ -4,6 +4,8 @@
 
 #include <Geode/Geode.hpp>
 #include <Geode/binding/EffectGameObject.hpp>
+#include <Geode/binding/CCMoveCNode.hpp>
+#include <Geode/binding/GJEffectManager.hpp>
 #include <Geode/binding/GameObject.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
@@ -68,7 +70,9 @@ namespace axiom {
             int id = obj->m_objectID;
             if (id == 901 || harmlessTrigger(id)) continue;
             if (auto eff = typeinfo_cast<EffectGameObject*>(obj)) {
-                if (eff->m_targetGroupID > 0) m_blockedGroups.insert(eff->m_targetGroupID);
+                // Follow (1347) moves its target like a move trigger; Axiom defers that too.
+                // Its followee (centre group) stays blocked.
+                if (eff->m_targetGroupID > 0 && id != 1347) m_blockedGroups.insert(eff->m_targetGroupID);
                 if (eff->m_centerGroupID > 0) m_blockedGroups.insert(eff->m_centerGroupID);
             }
         }
@@ -106,7 +110,9 @@ namespace axiom {
         m_visibleStep = true;
         m_fallbackReason.clear();
         m_deferrableObjects = m_levelObjects = m_blockedGroupCount = 0;
-        m_calls = m_deferredCalls = m_movesSkipped = m_movesApplied = m_flushes = m_checks = 0;
+        m_calls = m_deferredCalls = m_movesSkipped = m_movesApplied = m_flushes = m_checks = m_followDeferred = 0;
+        m_inFollow = false;
+        m_followSplit.clear();
     }
 
     void MoveDefer::exclude(CCArray* arr, char const* who) {
@@ -153,9 +159,7 @@ namespace axiom {
         m_touchedSet.clear();
     }
 
-    CCArray* MoveDefer::onMove(CCArray* arr, double dx, double dy) {
-        m_calls++;
-        if (!arr || !m_inStep || m_visibleStep) return arr;
+    MoveDefer::Entry& MoveDefer::split(CCArray* arr) {
         auto& e = m_cache[arr];
         unsigned count = arr->count();
         if (!e.kept || e.srcCount != count) {
@@ -170,18 +174,62 @@ namespace axiom {
             }
             e.srcCount = count;
         }
-        if (e.deferred.empty()) return arr;
-        // GD skips the whole call only when both deltas are zero and the node isn't forced;
-        // moveObjects itself then adds nothing, so a zero op needs no record.
+        return e;
+    }
+
+    void MoveDefer::record(Entry const& e, double dx, double dy) {
         if (dx != 0.0 || dy != 0.0) {
             m_pending.push_back({&e, dx, dy});
             for (auto o : e.deferred) {
                 if (m_touchedSet.insert(o).second) m_touched.push_back(o);
             }
         }
+    }
+
+    CCArray* MoveDefer::onMove(CCArray* arr, double dx, double dy) {
+        m_calls++;
+        if (!arr || !m_inStep || m_visibleStep) return arr;
+        auto& e = split(arr);
+        if (e.deferred.empty()) return arr;
+        // GD skips the whole call only when both deltas are zero and the node isn't forced;
+        // moveObjects itself then adds nothing, so a zero op needs no record.
+        record(e, dx, dy);
         m_deferredCalls++;
         m_movesSkipped += e.deferred.size();
         return e.kept;
+    }
+
+    CCArray* MoveDefer::onFollowGroup(CCArray* arr) {
+        if (!m_inFollow || !arr || !m_inStep || m_visibleStep) return arr;
+        auto& e = split(arr);
+        if (e.deferred.empty()) return arr;
+        m_followSplit.push_back(&e);
+        return e.kept;
+    }
+
+    void MoveDefer::beginFollow() {
+        m_inFollow = m_enabled && m_inStep && !m_visibleStep;
+        m_followSplit.clear();
+    }
+
+    void MoveDefer::endFollow() {
+        if (!m_inFollow) return;
+        m_inFollow = false;
+        // GJBaseGameLayer::processFollowActions (2.2091): per follow node, in order, if the
+        // followee (main object of m_centerGroupID) exists, GD has just stored the delta in
+        // m_moveX/m_moveY and added it to getGroup(tag): y if non-zero, x if non-zero and not
+        // m_tempOffsetXRelated -- the same rule moveObjects uses, so the same replay applies.
+        if (!m_layer->m_effectManager || m_followSplit.empty()) return;
+        for (auto node : m_layer->m_effectManager->m_followActionVector) {
+            if (!node || !m_layer->tryGetMainObject(node->m_centerGroupID)) continue;
+            auto arr = m_layer->getGroup(node->getTag());
+            if (!arr) continue;
+            auto it = m_cache.find(arr);
+            if (it == m_cache.end() || it->second.deferred.empty()) continue;
+            record(it->second, node->m_moveX, node->m_moveY);
+            m_followDeferred += it->second.deferred.size();
+        }
+        m_followSplit.clear();
     }
 
     void MoveDefer::flush() {
@@ -256,9 +304,9 @@ namespace axiom {
             : (m_layer ? std::string("optimization ON") : std::string("off")));
         return fmt::format(
             "move triggers: {}\n  eligible decoration objects: {} of {} ({} groups excluded because other triggers use them)\n"
-            "  {} object moves deferred and applied on drawn steps ({:.0f} per frame), {} flushes, {} of {} move calls used the fast path, "
+            "  {} follow moves deferred, {} object moves deferred and applied on drawn steps ({:.0f} per frame), {} flushes, {} of {} move calls used the fast path, "
             "{} self-check samples passed, {} objects excluded at runtime (touched by area/enter effects)",
-            state, m_deferrableObjects, m_levelObjects, m_blockedGroupCount, m_movesApplied, m_movesApplied / n, m_flushes,
+            state, m_deferrableObjects, m_levelObjects, m_blockedGroupCount, m_followDeferred, m_movesApplied, m_movesApplied / n, m_flushes,
             m_deferredCalls, m_calls, m_checks, m_excludedCount);
     }
 }
@@ -284,7 +332,16 @@ class $modify(AxiomMoveDeferLayer, GJBaseGameLayer) {
     AXIOM_PASS(void processMoveActions(), processMoveActions(), "move")
     AXIOM_PASS(void processPlayerFollowActions(float dt), processPlayerFollowActions(dt), "follow player Y")
     AXIOM_PASS(void processAdvancedFollowActions(float dt), processAdvancedFollowActions(dt), "advanced follow")
-    AXIOM_PASS(void processFollowActions(), processFollowActions(), "follow")
+    void processFollowActions() {
+        bool on = MoveDefer::get().active(this);
+        if (on) MoveDefer::get().beginFollow();
+        GJBaseGameLayer::processFollowActions();
+        if (on) { MoveDefer::get().endFollow(); MoveDefer::get().afterPass("follow"); }
+    }
+    CCArray* getGroup(int id) {
+        auto arr = GJBaseGameLayer::getGroup(id);
+        return MoveDefer::get().active(this) ? MoveDefer::get().onFollowGroup(arr) : arr;
+    }
     AXIOM_PASS(void processAreaActions(float dt, bool v), processAreaActions(dt, v), "area/enter effect")
 #undef AXIOM_PASS
     void moveObjects(CCArray* objects, double dx, double dy, bool lockPlayerY) {
