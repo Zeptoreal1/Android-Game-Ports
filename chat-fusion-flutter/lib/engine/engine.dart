@@ -105,6 +105,15 @@ class _Run {
 bool isVideoPath(String path) => RegExp(r'\.(mp4|webm|mkv|mov|3gp|m4v)$', caseSensitive: false).hasMatch(path);
 
 class Engine extends ChangeNotifier {
+  /// ChatGPT sometimes tries a ChatGPT connector/MCP app (whose tunnel can be down) instead of
+  /// Chat Fusion's own tools. Those need no connector: tell it to write fusion-tool blocks.
+  static String connectorHint(String reply) {
+    if (completeCalls(reply).isNotEmpty) return '';
+    if (!RegExp(r'tunnel|connector|MCP|not been seen|reconnect|bridge|connection fail|cannot (reach|access) the (tools|workspace)', caseSensitive: false).hasMatch(reply)) return '';
+    return '\n[Chat Fusion: do NOT use any ChatGPT connector, app or MCP tool — it is not needed and its tunnel is down. '
+        'Chat Fusion runs tools itself from your reply: write ```fusion-tool``` JSON blocks (as in the first message) and they run right away on the phone. Do that now.]';
+  }
+
   /// Lets the engine part extensions redraw.
   void changed() => notifyListeners();
   /// The coding course menu (set by the UI): learn {language, action, lesson?}.
@@ -498,8 +507,9 @@ class Engine extends ChangeNotifier {
       '## How to call tools',
       if (mcpMode) ...[
         '- Use the tools of the "Chat Fusion" connector (MCP) that is enabled in this chat. Pass "chat": "${c.id}" in every call so results go to this chat.',
-        '- If the connector is not available, say so once and use fusion-tool blocks as below.',
+        '- If the connector fails or is not available (e.g. a tunnel error), do not retry it: use fusion-tool blocks as below for the rest of the chat.',
       ],
+      if (!mcpMode) '- Do NOT use ChatGPT connectors, apps or MCP tools for this work: they are not Chat Fusion and may be offline. Chat Fusion reads the blocks below from your reply and runs them itself.',
       '- Reply with one or more fenced code blocks tagged `fusion-tool`, each holding exactly ONE JSON object with a "tool" field. Example:',
       '```fusion-tool\n{"tool":"read","path":"${folderOf(c)}/README.md"}\n```',
       '- After the tool blocks, STOP and wait. The app runs them and replies with `fusion-result` blocks (and screenshots as attached images).',
@@ -874,7 +884,7 @@ class Engine extends ChangeNotifier {
             }
             c.continuations++;
             push(c, Item(kind: 'note', text: 'Continuing · ${_left(c)} left', status: 'continue'));
-            payload = '$continueText\n${_checkpoint(c)}';
+            payload = '$continueText\n${_checkpoint(c)}${connectorHint(text)}';
             continue;
           }
           if (c.finished != null) break;
@@ -891,7 +901,7 @@ class Engine extends ChangeNotifier {
           c.continuations++;
           rt.idle++;
           push(c, Item(kind: 'note', text: 'Continuing (${c.continuations}) — the task is not finished yet.', status: 'continue'));
-          payload = '$continueText\n${_checkpoint(c)}';
+          payload = '$continueText\n${_checkpoint(c)}${connectorHint(text)}';
         } catch (e) {
           if (rt.abort) break;
           // A timed session gets more patience: up to 10 tries, waiting up to a minute between.
