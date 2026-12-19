@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.3.0-alpha.1 (diagnostic test build, not tested on a device)
+- First step toward the GPU object renderer: a trigger parity harness (runs only with Diagnostic logging on, in real levels). Changes no game state.
+  - Builds group combinations at level start.
+  - Follows 64 sampled objects at a time through every one of GD's per-step position passes (dynamic, transform/scale, rotate, move, follow player Y, advanced follow, follow, area) and records which pass moved each one.
+  - Move, rotate and follow triggers are predicted from GD's own action data and checked against GD's result (exact / within 0.001 / wrong). These are the families the renderer can take over first if they match.
+  - Level-end log: per-family counts and mismatches (first 30 logged in detail).
+- Level-end log also gives average CPU time per frame for every trigger pass, collisions, camera, particles, shader and colours.
+
 ## v0.2.3
 - Settings reduced to Enable, Performance overlay and Diagnostic logging. Every optimization is always on and self-tuning (Auto modes); freeze recovery stays automatic.
 - Frame rate target is automatic; if the display rate can't be read, the cap is lifted to 120 and VSync limits it.

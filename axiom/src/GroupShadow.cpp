@@ -9,6 +9,7 @@
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <map>
 #include <unordered_set>
@@ -18,7 +19,7 @@ using namespace geode::prelude;
 namespace axiom {
     namespace {
         constexpr uint32_t kBatch = 64;
-        constexpr int64_t kBatchNs = 1'000'000'000LL;
+        constexpr int64_t kBatchNs = 2'000'000'000LL;
 
         // CCNode used only to build the same affine transform GD's rotation helper node
         // builds (position = centre, rotation = angle, scale 1, skew 0, zero anchor), so the
@@ -100,6 +101,7 @@ namespace axiom {
         m_pending = {};
         m_logged = 0;
         m_batches = 0;
+        m_pickMaxNs = m_pickTotalNs = 0;
     }
 
     void GroupShadow::rebaseline() {
@@ -149,7 +151,11 @@ namespace axiom {
         if (!m_layer) return;
         if (m_samples.empty() || now - m_batchStart >= kBatchNs) {
             m_batchStart = now;
+            auto t0 = std::chrono::steady_clock::now();
             pickBatch();
+            int64_t dt = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
+            m_pickTotalNs += dt;
+            m_pickMaxNs = std::max(m_pickMaxNs, dt);
         }
     }
 
@@ -189,7 +195,7 @@ namespace axiom {
             m_pending = {};
         }
         auto& st = m_stats[f];
-        bool modelled = f == Move || f == Rotate;
+        bool modelled = f == Move || f == Rotate || f == Follow;
         for (auto& s : m_samples) {
             double ax = s.obj->m_positionX, ay = s.obj->m_positionY;
             bool moved = ax != s.snapX || ay != s.snapY;
@@ -252,6 +258,27 @@ namespace axiom {
         }
     }
 
+    void GroupShadow::predictFollow() {
+        if (!m_layer->m_effectManager) return;
+        // GJBaseGameLayer::processFollowActions (2.2091): for each follow node whose followee
+        // (m_centerGroupID's main object) exists, GD stores the followee's per-frame delta
+        // times the mods in m_moveX/m_moveY and adds it to every object of getGroup(tag):
+        // y if non-zero, x if non-zero and the object is not m_tempOffsetXRelated.
+        for (auto node : m_layer->m_effectManager->m_followActionVector) {
+            if (!node) continue;
+            auto it = m_member.find(node->getTag());
+            if (it == m_member.end() || it->second.full.empty()) continue;
+            if (!m_layer->tryGetMainObject(node->m_centerGroupID)) continue;
+            double dx = node->m_moveX, dy = node->m_moveY;
+            for (auto i : it->second.full) {
+                auto& s = m_samples[i];
+                if (!s.hasPred) { s.predX = s.snapX; s.predY = s.snapY; s.hasPred = true; }
+                if (dy != 0.0) s.predY += dy;
+                if (dx != 0.0 && !s.obj->m_tempOffsetXRelated) s.predX += dx;
+            }
+        }
+    }
+
     void GroupShadow::onClaimRotation(int target, int center, float rot, float) {
         if (!m_inRotate) return;
         m_pending = {target, center, rot, true};
@@ -300,14 +327,15 @@ namespace axiom {
 
     std::string GroupShadow::summary() const {
         std::string out = fmt::format(
-            "group shadow summary: {} objects, {} grouped, {} groups, {} combinations ({:.1f} objects per combination), {} sample batches",
+            "group shadow summary: {} objects, {} grouped, {} groups, {} combinations ({:.1f} objects per combination), {} sample batches (batch setup avg {:.3f} ms, max {:.3f} ms)",
             m_objects, m_grouped.size(), m_groups, m_combos,
-            m_combos ? double(m_grouped.size()) / m_combos : 0.0, m_batches);
+            m_combos ? double(m_grouped.size()) / m_combos : 0.0, m_batches,
+            m_batches ? m_pickTotalNs / double(m_batches) / 1e6 : 0.0, m_pickMaxNs / 1e6);
         for (int f = 0; f < kFamilies; f++) {
             auto const& s = m_stats[f];
             if (!s.moved && !s.predicted) continue;
             out += fmt::format("\n  {}: {} sample moves", familyName(Family(f)), s.moved);
-            if (f == Move || f == Rotate) {
+            if (f == Move || f == Rotate || f == Follow) {
                 out += fmt::format(", {} predicted: {} exact, {} within 0.001, {} wrong, {} unpredicted moves",
                     s.predicted, s.exact, s.close, s.wrong, s.unpredicted);
             } else {
@@ -368,6 +396,7 @@ class $modify(AxiomShadowLayer, GJBaseGameLayer) {
     void processFollowActions() {
         PassGuard g(this, GroupShadow::Follow);
         GJBaseGameLayer::processFollowActions();
+        if (g.on) GroupShadow::get().predictFollow();
     }
     void processAreaActions(float dt, bool visible) {
         PassGuard g(this, GroupShadow::Area);

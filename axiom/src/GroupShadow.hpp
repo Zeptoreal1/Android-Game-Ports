@@ -45,6 +45,7 @@ namespace axiom {
         void stepBegin();
         void stepEnd();
         void predictMoves();                            // inside the Move pass, after GD's walk
+        void predictFollow();                           // inside the Follow pass, after GD's walk
         void onClaimRotation(int target, int center, float rot, float objRot);
         void onClaimMove(int group, float mx, float my); // inside the Rotate pass
         void tick(int64_t nowNs);                        // once per frame: rotates sample batches
@@ -84,5 +85,6 @@ namespace axiom {
         struct PendingRot { int target, center; float rot; bool valid = false; } m_pending;
         uint32_t m_logged = 0;
         uint64_t m_batches = 0;
+        int64_t m_pickMaxNs = 0, m_pickTotalNs = 0;
     };
 }

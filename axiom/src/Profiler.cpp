@@ -1,5 +1,7 @@
 #include "Profiler.hpp"
 #include "Config.hpp"
+#include "Diagnostics.hpp"
+#include <algorithm>
 
 #include <Geode/Geode.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
@@ -20,6 +22,22 @@ namespace axiom {
         };
         int i = int(z);
         return i >= 0 && i < kZoneCount ? names[i] : "?";
+    }
+
+    std::string Profiler::totalsSummary() const {
+        if (!m_totalFrames) return "cpu zones: no frames";
+        double n = double(m_totalFrames);
+        std::string out = fmt::format("cpu zones over {} frames (avg ms per frame, inclusive): triggers total {:.3f}",
+            m_totalFrames, m_total.triggerTopNs / n / 1e6);
+        int order[kZoneCount];
+        for (int i = 0; i < kZoneCount; i++) order[i] = i;
+        std::sort(order, order + kZoneCount, [&](int a, int b) { return m_total.ns[a] > m_total.ns[b]; });
+        for (int k = 0; k < kZoneCount; k++) {
+            int i = order[k];
+            if (!m_total.calls[i]) continue;
+            out += fmt::format(", {} {:.3f} ({:.1f} calls)", zoneName(Zone(i)), m_total.ns[i] / n / 1e6, m_total.calls[i] / n);
+        }
+        return out;
     }
 }
 

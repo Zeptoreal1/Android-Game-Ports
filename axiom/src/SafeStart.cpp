@@ -11,7 +11,7 @@ using namespace geode::prelude;
 
 namespace axiom {
     namespace {
-        constexpr char const* kBuild = "v0.2.3";
+        constexpr char const* kBuild = "v0.3.0-alpha.1";
         constexpr SafeFeature kOrder[] = {SafeRender, SafeGpuTimer, SafeFastFormat, SafeProfiler, SafePacing};
         char const* featureName(SafeFeature f) {
             switch (f) {

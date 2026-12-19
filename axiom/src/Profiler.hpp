@@ -3,6 +3,7 @@
 #include <array>
 #include <optional>
 #include <cstdint>
+#include <string>
 
 namespace axiom {
     // Per-frame CPU zones inside GJBaseGameLayer. Main thread only.
@@ -33,7 +34,15 @@ namespace axiom {
         static Profiler& get();
         bool on() const { return m_on; }
         void setOn(bool on) { m_on = on; }
-        void beginFrame() { m_last = m_cur; m_cur = {}; m_triggerDepth = 0; }
+        void beginFrame() {
+            for (int i = 0; i < kZoneCount; i++) { m_total.ns[i] += m_cur.ns[i]; m_total.calls[i] += m_cur.calls[i]; }
+            m_total.triggerTopNs += m_cur.triggerTopNs;
+            m_totalFrames++;
+            m_last = m_cur; m_cur = {}; m_triggerDepth = 0;
+        }
+        // Per-level totals: reset at level start, summarised at level end.
+        void resetTotals() { m_total = {}; m_totalFrames = 0; }
+        std::string totalsSummary() const;
         ZoneFrame const& lastFrame() const { return m_last; }
         ZoneFrame const& current() const { return m_cur; }
 
@@ -58,5 +67,7 @@ namespace axiom {
         bool m_on = true;
         int m_triggerDepth = 0;
         ZoneFrame m_cur, m_last;
+        struct { std::array<int64_t, kZoneCount> ns{}; std::array<uint64_t, kZoneCount> calls{}; int64_t triggerTopNs = 0; } m_total;
+        uint64_t m_totalFrames = 0;
     };
 }

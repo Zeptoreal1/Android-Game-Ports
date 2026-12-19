@@ -18,6 +18,7 @@
 #include "Profiler.hpp"
 #include "SafeStart.hpp"
 #include "GroupShadow.hpp"
+#include <string_view>
 #include <Geode/ui/Notification.hpp>
 #include "FrameStats.hpp"
 #include "Overlay.hpp"
@@ -80,7 +81,10 @@ namespace {
         std::string label = fmt::format("{} {} ({})", kind, level ? level->m_levelName : std::string("?"),
             level ? level->m_levelID.value() : 0);
         FrameStats::get().beginSession(label, g_sessionObjects, census.text);
-        GroupShadow::get().beginLevel(layer);
+        // The parity harness is a diagnostic: it only runs with Diagnostic logging on, and only
+        // in real levels (the editor rebuilds groups constantly).
+        if (Config::get().logging && std::string_view(kind) == "level") GroupShadow::get().beginLevel(layer);
+        Profiler::get().resetTotals();
     }
 }
 
@@ -134,6 +138,7 @@ class $modify(AxiomDirector, CCDirector) {
             FrameStats::get().endSession("left level");
             g_sessionLayer = nullptr;
             GroupShadow::get().endLevel();
+            { auto z = Profiler::get().totalsSummary(); Diagnostics::get().line(z); log::info("Axiom: {}", z); }
             SafeStart::get().disarm();
         }
 
