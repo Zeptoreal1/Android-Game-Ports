@@ -60,7 +60,9 @@ namespace axiom {
 
     bool MoveDefer::deferrable(GameObject* o) const {
         if (!o || o->m_objectType != GameObjectType::Decoration || m_mainObjects.count(o) || m_excluded.count(o)) return false;
-        if (byteAt(o, 0x305) != 0) return false;  // GD's "always process" flag
+        // (0x305 is GameObject::m_isActivated, i.e. "on screen right now". It used to exclude objects
+        // here, which only made the result depend on what was on screen when a group first moved.
+        // Undrawn steps never draw or read deco, and the drawn step flushes first, so it isn't needed.)
         if (!o->m_groups) return false;
         for (int i = 0; i < o->m_groupCount && i < 10; i++) {
             if (m_blockedGroups.count(o->m_groups->at(i))) return false;
@@ -375,6 +377,7 @@ namespace axiom {
     namespace {
         template <class T> T& fld(void* o, uintptr_t off) { return *reinterpret_cast<T*>(reinterpret_cast<uintptr_t>(o) + off); }
     }
+    static_assert(offsetof(GameObject, m_isActivated) == 0x305);
     static_assert(offsetof(GroupCommandObject2, m_targetGroupID) == 0x28);
     static_assert(offsetof(GroupCommandObject2, m_centerGroupID) == 0x2c);
     static_assert(offsetof(GroupCommandObject2, m_finishRelated) == 0x72);

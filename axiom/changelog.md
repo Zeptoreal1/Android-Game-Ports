@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.3.0-beta.12 (not tested on a device)
+- Fast paths: objects that happened to be on screen when their group first moved were wrongly kept out of the move/rotate/scale/follow fast path for the rest of the level (the check read GameObject::m_isActivated, i.e. "on screen now"). That check is gone, so more objects skip undrawn steps. It is also why the harvester log showed the scale self-check "catching" object 1887: that object was never deferred in the first place.
+- The frames line in the log now also shows the average number of objects on screen.
+
 ## v0.3.0-beta.11 (not tested on a device)
 - The per-level frames line in the log now also shows the time GD spends on object visibility and colours (PlayLayer::updateVisibility), the CPU half of object rendering. Together with GPU time and level draw time, this shows whether rewriting object rendering would help on a given level.
 
