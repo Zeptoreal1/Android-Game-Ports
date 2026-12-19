@@ -61,6 +61,7 @@ namespace axiom {
         m_snap.glVersion = version;
         m_snap.isMali = m_snap.glRenderer.find("Mali") != std::string::npos;
         m_snap.hasTimerQuery = has("GL_EXT_disjoint_timer_query");
+        m_timerQuery = m_snap.hasTimerQuery;
         m_snap.hasMapBufferRange = es3 || has("GL_EXT_map_buffer_range");
         m_snap.hasVAO = es3 || has("GL_OES_vertex_array_object");
         m_snap.hasInstancing = es3 || has("GL_EXT_instanced_arrays");

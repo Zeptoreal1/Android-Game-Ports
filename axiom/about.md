@@ -1,7 +1,10 @@
 # Axiom
 
-Frame-time diagnostics and refresh-rate aware frame pacing for Geometry Dash 2.2091 on Android.
+Performance mod for Geometry Dash 2.2091 on Android.
 
-Axiom never removes or simplifies anything. Every hook calls the original game code once, unchanged, and only measures around it. The one behaviour change, frame pacing, changes how often frames are drawn: it lets a 90 Hz or 120 Hz screen show more frames instead of the default 60 FPS cap. Gameplay physics keeps its own fixed step.
+- Frame pacing for 90 Hz and 120 Hz screens. Gameplay physics keeps its own fixed step.
+- Sprite batches skip quads that can't produce a pixel (hidden or fully off screen). Every visible object is drawn exactly as before.
+- String formatting without a 100 KB allocation per call.
+- Overlay and logs with FPS, lows, CPU split, trigger, collision and GPU time.
 
-Settings: enable/disable, compatibility mode (measurement only), frame pacing and target (Auto/60/90/120), worker threads, performance overlay and diagnostic logs.
+Gameplay, trigger, physics and visibility logic is never replaced. Each optimization has its own setting, and Compatibility mode turns them all off.

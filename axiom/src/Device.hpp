@@ -30,6 +30,7 @@ namespace axiom {
         void maybeSample(int64_t nowNs);
 
         DeviceSnapshot snapshot();
+        bool hasTimerQuery() const { return m_timerQuery.load(std::memory_order_relaxed); }
 
     private:
         Device() = default;
@@ -42,6 +43,7 @@ namespace axiom {
         bool m_cpuDone = false;
         int64_t m_lastSample = 0;
         std::atomic<bool> m_sampleQueued{false};
+        std::atomic<bool> m_timerQuery{false};
         void* m_thermalManager = nullptr;
         bool m_thermalTried = false;
     };

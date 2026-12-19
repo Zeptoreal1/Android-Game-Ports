@@ -1,15 +1,21 @@
 // Axiom: measurement-first performance mod for Geometry Dash 2.2091 on Android.
 //
-// Every hook below calls the original function exactly once, with the original arguments,
-// on the original thread. Axiom only times the calls, counts things the game already
-// counts, and (when frame pacing is on) changes the renderer's frame cap. No gameplay,
-// trigger, physics, visibility or rendering logic is replaced.
+// Every hook in this file calls the original function exactly once, with the original
+// arguments, on the original thread. Gameplay, trigger, physics and visibility logic is
+// never replaced. The only replaced code paths are, each behind its own setting:
+//   - CCTextureAtlas::drawNumberOfQuads (BatchRender.cpp): same draw, minus quads that
+//     cannot produce pixels;
+//   - CCString::initWithFormatAndValist (FastFormat.cpp): same string, no 100 KB malloc.
 
 #include "Clock.hpp"
 #include "Config.hpp"
 #include "Device.hpp"
 #include "Diagnostics.hpp"
+#include "BatchRender.hpp"
+#include "FastFormat.hpp"
 #include "FramePacing.hpp"
+#include "GpuTimer.hpp"
+#include "Profiler.hpp"
 #include "FrameStats.hpp"
 #include "Overlay.hpp"
 #include "TriggerRegistry.hpp"
@@ -79,6 +85,8 @@ $on_mod(Loaded) {
     Config::get().listen();
     Diagnostics::get().init(Mod::get()->getSaveDir().string());
     WorkerPool::get().configure();
+    FastFormat::get().install();
+    applyRuntimeToggles();
     log::info("Axiom loaded (enabled: {}, compatibility: {}, frame pacing: {})",
         Config::get().enabled.load(), Config::get().compatibility.load(), Config::get().framePacing.load());
 }
@@ -99,10 +107,19 @@ class $modify(AxiomDirector, CCDirector) {
         auto counter = drawCounter();
         unsigned int drawsBefore = counter ? *counter : 0;
         g_accum = {};
+        Profiler::get().beginFrame();
+        BatchRender::get().beginFrame();
+        auto& gpu = GpuTimer::get();
+        bool timeGpu = Device::get().hasTimerQuery();
+        if (timeGpu) gpu.begin();
 
         CCDirector::drawScene();
 
+        if (timeGpu) gpu.end();
         auto end = nowNs();
+        auto const& zones = Profiler::get().current();
+        auto const& batches = BatchRender::get().current();
+        BatchRender::get().tickController(end);
         unsigned int drawsAfter = counter ? *counter : 0;
 
         auto layer = GJBaseGameLayer::get();
@@ -123,6 +140,12 @@ class $modify(AxiomDirector, CCDirector) {
         s.draws = counter ? int32_t(drawsAfter >= drawsBefore ? drawsAfter - drawsBefore : drawsAfter) : -1;
         s.activeObjects = layer ? layer->m_activeObjectsCount : 0;
         s.inLevel = layer && layer == g_sessionLayer ? 1 : 0;
+        s.triggerUs = int32_t(zones.triggerTopNs / 1000);
+        s.collisionUs = int32_t(zones.ns[int(Zone::Collisions)] / 1000);
+        float gpuMs = timeGpu ? gpu.lastMs() : -1.f; // result of an earlier frame (non-blocking)
+        s.gpuUs = gpuMs >= 0 ? int32_t(gpuMs * 1000.f) : -1;
+        s.quads = int32_t(batches.quads);
+        s.culledQuads = int32_t(batches.quads - batches.keptQuads);
         g_lastFrameStart = start;
         // Ignore the first frame and frames after a long pause (backgrounding).
         if (s.intervalUs > 0 && s.intervalUs < 5'000'000) FrameStats::get().push(s);
@@ -184,6 +207,8 @@ class $modify(AxiomAppDelegate, AppDelegate) {
         // The GL context may have been recreated and Android may have reset the display mode.
         g_lastFrameStart = 0;
         Device::get().queryGL(true);
+        GpuTimer::get().reset();
+        BatchRender::get().onContextLost();
         FramePacing::get().apply("resume");
     }
 };

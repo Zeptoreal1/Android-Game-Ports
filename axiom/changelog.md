@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.2.0 (not yet tested on a device)
+- Rendering optimization: sprite batches skip quads that can't produce a pixel (hidden by collapse, or fully off screen with Spatial optimization). Exact clip-space test with the GPU's own matrix, NEON scan, original draw order.
+- Streamed, orphaned index buffers for culled batches.
+- Multithreaded preparation: large batch scans shared with worker threads.
+- Adaptive controller for Auto modes.
+- Memory optimization: `CCString` formatting without a 100 KB allocation per call.
+- GPU frame time via timer queries where supported.
+- Trigger and subsystem profiler (move, rotate, transform, area, follow, items, enter effects, command loop, collisions, camera, particles, shaders, colours).
+- New bottleneck causes: trigger processing, collision checks, measured GPU.
+- Overlay and spike log show the new numbers.
+
 ## v0.1.0 (first build, not yet tested on a device)
 - Frame-time instrumentation around `CCDirector::drawScene`, `GJBaseGameLayer::update`, `GJBaseGameLayer::visit` and `updateVisibility` (play and editor).
 - Rolling FPS, average, 1% and 0.1% lows, median, p95 and p99, computed on a background worker.

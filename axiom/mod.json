@@ -5,11 +5,14 @@
     },
     "id": "axiom.performance",
     "name": "Axiom",
-    "version": "v0.1.0",
+    "version": "v0.2.0",
     "developer": "poli",
-    "description": "Frame-time diagnostics and high refresh rate pacing for Geometry Dash on Android",
+    "description": "Frame pacing, sprite-batch culling, trigger profiling and diagnostics for Geometry Dash on Android",
     "settings": {
-        "general-title": { "type": "title", "name": "General" },
+        "general-title": {
+            "type": "title",
+            "name": "General"
+        },
         "enabled": {
             "type": "bool",
             "name": "Enable Axiom",
@@ -19,10 +22,57 @@
         "compatibility-mode": {
             "type": "bool",
             "name": "Compatibility mode",
-            "description": "Keeps measurement only. Axiom will not change the frame interval or ask Android for a display refresh rate. Use this if another mod controls FPS.",
+            "description": "Keeps measurement only. Axiom will not change the frame interval, ask Android for a display refresh rate, or change how anything is drawn. Use this if another mod controls FPS or rendering.",
             "default": false
         },
-        "pacing-title": { "type": "title", "name": "Frame pacing" },
+        "opt-title": {
+            "type": "title",
+            "name": "Optimizations"
+        },
+        "rendering-optimization": {
+            "type": "string",
+            "name": "Rendering optimization",
+            "description": "Sprite batches skip quads that cannot produce a pixel (objects GD has collapsed to hide them, and, with spatial optimization, quads fully off screen). Every visible quad is drawn in the original order with the original shader and blending. Auto keeps it on only while it is removing a useful share of quads. Untested on a device.",
+            "default": "Auto",
+            "one-of": [
+                "Off",
+                "Auto",
+                "On"
+            ]
+        },
+        "spatial-optimization": {
+            "type": "bool",
+            "name": "Spatial optimization",
+            "description": "Also skips quads that lie entirely outside the screen, using the exact transform the GPU uses plus a safety margin. Off keeps only hidden-quad removal. Untested on a device.",
+            "default": true
+        },
+        "multithreaded-preparation": {
+            "type": "string",
+            "name": "Multithreaded preparation",
+            "description": "Lets worker threads share the quad visibility scan for very large batches (4096+ quads). Workers only read vertex data; all drawing stays on the game thread. Auto uses workers only when they measure faster. Untested on a device.",
+            "default": "Auto",
+            "one-of": [
+                "Off",
+                "Auto",
+                "On"
+            ]
+        },
+        "memory-optimization": {
+            "type": "bool",
+            "name": "Memory optimization",
+            "description": "Formats cocos2d strings (labels, keys, percentages) in a stack buffer instead of allocating 100 KB per call. Output text is identical. Untested on a device.",
+            "default": true
+        },
+        "cpu-profiler": {
+            "type": "bool",
+            "name": "Trigger and subsystem profiler",
+            "description": "Times trigger processing (move, rotate, transform, area, follow, items, enter effects and the command loop), collisions, camera, particles and shaders. Shown in the overlay and logs.",
+            "default": true
+        },
+        "pacing-title": {
+            "type": "title",
+            "name": "Frame pacing"
+        },
         "frame-pacing": {
             "type": "bool",
             "name": "Frame pacing",
@@ -34,10 +84,18 @@
             "name": "Frame rate target",
             "description": "Auto uses the highest refresh rate the display reports, capped at 120.",
             "default": "Auto",
-            "one-of": ["Auto", "60", "90", "120"],
+            "one-of": [
+                "Auto",
+                "60",
+                "90",
+                "120"
+            ],
             "enable-if": "frame-pacing"
         },
-        "workers-title": { "type": "title", "name": "Worker threads" },
+        "workers-title": {
+            "type": "title",
+            "name": "Worker threads"
+        },
         "auto-worker-count": {
             "type": "bool",
             "name": "Automatic worker count",
@@ -53,7 +111,10 @@
             "max": 3,
             "enable-if": "!auto-worker-count"
         },
-        "diag-title": { "type": "title", "name": "Diagnostics" },
+        "diag-title": {
+            "type": "title",
+            "name": "Diagnostics"
+        },
         "performance-overlay": {
             "type": "bool",
             "name": "Performance overlay",
@@ -67,5 +128,8 @@
             "default": false
         }
     },
-    "tags": ["performance", "utility"]
+    "tags": [
+        "performance",
+        "utility"
+    ]
 }

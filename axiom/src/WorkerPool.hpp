@@ -24,6 +24,12 @@ namespace axiom {
         void configure();
         // Queue a job. Returns false if the pool is saturated (job dropped, caller retries later).
         bool submit(std::function<void()> job);
+        // Runs fn(0..chunks-1) on the calling thread plus idle workers and returns when every
+        // chunk is done. The caller always participates, so this completes even when every
+        // worker is busy (no deadlock, no busy-wait: the caller sleeps only on chunks that
+        // workers already claimed). fn must follow the same rules as submit().
+        void parallelFor(int chunks, std::function<void(int)> const& fn);
+
         // Called about once per second from the main thread to evaluate auto scaling.
         void tick(int64_t nowNs);
 

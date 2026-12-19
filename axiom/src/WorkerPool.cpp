@@ -4,6 +4,7 @@
 
 #include <Geode/loader/Log.hpp>
 #include <sys/resource.h>
+#include <memory>
 #include <thread>
 #include <unistd.h>
 #include <sys/syscall.h>
@@ -55,6 +56,49 @@ namespace axiom {
         }
         m_cv.notify_one();
         return true;
+    }
+
+    namespace {
+        struct ParallelState {
+            std::function<void(int)> const* fn;
+            int chunks;
+            std::atomic<int> next{0};
+            std::atomic<int> done{0};
+            std::mutex mutex;
+            std::condition_variable cv;
+            void runAvailable() {
+                int claimed = 0;
+                while (true) {
+                    int c = next.fetch_add(1);
+                    if (c >= chunks) break;
+                    (*fn)(c);
+                    claimed++;
+                }
+                if (claimed && done.fetch_add(claimed) + claimed == chunks) {
+                    std::lock_guard lock(mutex);
+                    cv.notify_all();
+                }
+            }
+        };
+    }
+
+    void WorkerPool::parallelFor(int chunks, std::function<void(int)> const& fn) {
+        if (chunks <= 1 || m_running.load() == 0) {
+            for (int c = 0; c < chunks; c++) fn(c);
+            return;
+        }
+        auto state = std::make_shared<ParallelState>();
+        state->fn = &fn;
+        state->chunks = chunks;
+        int helpers = std::min(chunks - 1, m_running.load());
+        for (int i = 0; i < helpers; i++) {
+            // A helper that starts after every chunk is claimed returns at once, so `fn`
+            // is never touched after this function returns.
+            submit([state] { state->runAvailable(); });
+        }
+        state->runAvailable();
+        std::unique_lock lock(state->mutex);
+        state->cv.wait(lock, [&] { return state->done.load() == chunks; });
     }
 
     void WorkerPool::workerMain(int index) {

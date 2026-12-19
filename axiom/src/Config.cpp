@@ -2,6 +2,8 @@
 #include "FramePacing.hpp"
 #include "Overlay.hpp"
 #include "WorkerPool.hpp"
+#include "FastFormat.hpp"
+#include "Profiler.hpp"
 
 #include <Geode/loader/Mod.hpp>
 #include <Geode/loader/SettingV3.hpp>
@@ -21,6 +23,12 @@ namespace axiom {
         return 0;
     }
 
+    static int parseMode(std::string const& s) {
+        if (s == "Off") return 0;
+        if (s == "On") return 2;
+        return 1;
+    }
+
     void Config::reload() {
         auto mod = Mod::get();
         enabled = mod->getSettingValue<bool>("enabled");
@@ -31,6 +39,18 @@ namespace axiom {
         manualWorkers = int(mod->getSettingValue<int64_t>("worker-count"));
         overlay = mod->getSettingValue<bool>("performance-overlay");
         logging = mod->getSettingValue<bool>("diagnostic-logging");
+        renderMode = parseMode(mod->getSettingValue<std::string>("rendering-optimization"));
+        spatialCulling = mod->getSettingValue<bool>("spatial-optimization");
+        parallelMode = parseMode(mod->getSettingValue<std::string>("multithreaded-preparation"));
+        memoryOpt = mod->getSettingValue<bool>("memory-optimization");
+        profiler = mod->getSettingValue<bool>("cpu-profiler");
+    }
+
+    void applyRuntimeToggles() {
+        auto& c = Config::get();
+        bool on = c.enabled && !c.compatibility;
+        FastFormat::get().setEnabled(on && c.memoryOpt);
+        Profiler::get().setOn(c.enabled && c.profiler);
     }
 
     static void onChanged() {
@@ -38,14 +58,18 @@ namespace axiom {
         FramePacing::get().apply("setting changed");
         WorkerPool::get().configure();
         Overlay::get().refreshVisibility();
+        applyRuntimeToggles();
     }
 
     void Config::listen() {
         for (auto key : {"enabled", "compatibility-mode", "frame-pacing", "auto-worker-count",
-                         "performance-overlay", "diagnostic-logging"}) {
+                         "performance-overlay", "diagnostic-logging", "spatial-optimization",
+                         "memory-optimization", "cpu-profiler"}) {
             listenForSettingChanges<bool>(key, [](bool) { onChanged(); });
         }
-        listenForSettingChanges<std::string>("frame-rate-target", [](std::string) { onChanged(); });
+        for (auto key : {"frame-rate-target", "rendering-optimization", "multithreaded-preparation"}) {
+            listenForSettingChanges<std::string>(key, [](std::string) { onChanged(); });
+        }
         listenForSettingChanges<int64_t>("worker-count", [](int64_t) { onChanged(); });
     }
 }

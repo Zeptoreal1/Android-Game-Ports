@@ -13,10 +13,17 @@ namespace axiom {
         std::atomic<int> manualWorkers{1};
         std::atomic<bool> overlay{false};
         std::atomic<bool> logging{false};
+        std::atomic<int> renderMode{1};        // rendering optimization: 0 off, 1 auto, 2 on
+        std::atomic<bool> spatialCulling{true}; // drop off-screen quads (else hidden only)
+        std::atomic<int> parallelMode{1};      // multithreaded preparation: 0 off, 1 auto, 2 on
+        std::atomic<bool> memoryOpt{true};     // fast string formatting
+        std::atomic<bool> profiler{true};      // trigger and subsystem CPU zones
 
         static Config& get();
         void reload();
         void listen();
         bool pacingActive() const { return enabled && framePacing && !compatibility; }
     };
+    // Applies settings that switch hooks or subsystems on and off. Main thread.
+    void applyRuntimeToggles();
 }

@@ -29,13 +29,35 @@ namespace axiom {
         return kBins / 10.0;
     }
 
-    std::string classifyBottleneck(double frameMs, double cpuMs, double updateMs, double visitMs, double targetMs) {
-        if (frameMs <= targetMs * 1.15) return "within budget";
-        if (cpuMs >= frameMs * 0.8) {
-            if (updateMs >= visitMs) return "CPU: gameplay and trigger update";
+    BottleneckInput bottleneckInput(FrameSample const& s, double targetMs) {
+        BottleneckInput in;
+        in.frameMs = s.intervalUs / 1000.0;
+        in.cpuMs = s.cpuUs / 1000.0;
+        in.updateMs = s.updateUs / 1000.0;
+        in.visitMs = s.visitUs / 1000.0;
+        in.triggerMs = s.triggerUs / 1000.0;
+        in.collisionMs = s.collisionUs / 1000.0;
+        in.gpuMs = s.gpuUs >= 0 ? s.gpuUs / 1000.0 : -1;
+        in.targetMs = targetMs;
+        return in;
+    }
+
+    std::string classifyBottleneck(BottleneckInput const& in) {
+        if (in.frameMs <= in.targetMs * 1.15) return "within budget";
+        // A measured GPU time close to the frame time is direct evidence of a GPU limit.
+        if (in.gpuMs >= 0 && in.gpuMs >= in.frameMs * 0.85 && in.gpuMs > in.cpuMs) return "GPU: rendering (measured)";
+        if (in.cpuMs >= in.frameMs * 0.8) {
+            if (in.updateMs >= in.visitMs) {
+                if (in.triggerMs >= in.updateMs * 0.5) return "CPU: trigger processing";
+                if (in.collisionMs >= in.updateMs * 0.5) return "CPU: collision checks";
+                return "CPU: gameplay update";
+            }
             return "CPU: scene traversal and draw submission";
         }
-        if (cpuMs <= frameMs * 0.6) return "outside game frame: GPU, buffer swap or display wait";
+        if (in.cpuMs <= in.frameMs * 0.6) {
+            if (in.gpuMs >= 0) return "outside game frame: buffer swap or display wait";
+            return "outside game frame: GPU, buffer swap or display wait";
+        }
         return "mixed CPU and GPU";
     }
 
@@ -167,10 +189,12 @@ namespace axiom {
                         if (Config::get().logging) {
                             auto dev = Device::get().snapshot();
                             diag.line(fmt::format(
-                                "spike {:.2f} ms (budget {:.2f}): drawScene {:.2f}, update {:.2f}, visibility {:.2f}, visit {:.2f}, draws {}, active objects {}, thermal {} -> {}",
-                                frameMs, target, s.cpuUs / 1000.0, s.updateUs / 1000.0, s.visibilityUs / 1000.0,
-                                s.visitUs / 1000.0, s.draws, s.activeObjects, dev.thermalLabel(),
-                                classifyBottleneck(frameMs, s.cpuUs / 1000.0, s.updateUs / 1000.0, s.visitUs / 1000.0, target)));
+                                "spike {:.2f} ms (budget {:.2f}): drawScene {:.2f}, update {:.2f} (triggers {:.2f}, collisions {:.2f}), visibility {:.2f}, visit {:.2f}, GPU {}, draws {}, quads {} (culled {}), active objects {}, thermal {} -> {}",
+                                frameMs, target, s.cpuUs / 1000.0, s.updateUs / 1000.0, s.triggerUs / 1000.0,
+                                s.collisionUs / 1000.0, s.visibilityUs / 1000.0, s.visitUs / 1000.0,
+                                s.gpuUs >= 0 ? fmt::format("{:.2f}", s.gpuUs / 1000.0) : std::string("n/a"),
+                                s.draws, s.quads, s.culledQuads, s.activeObjects, dev.thermalLabel(),
+                                classifyBottleneck(bottleneckInput(s, target))));
                         }
                     }
                 }
@@ -189,7 +213,14 @@ namespace axiom {
         scratch.reserve(m_window.size());
 
         double sumInterval = 0, sumCpu = 0, sumUpdate = 0, sumVis = 0, sumVisit = 0;
+        double sumTrigger = 0, sumCollision = 0, sumGpu = 0, sumQuads = 0, sumCulled = 0;
+        size_t gpuN = 0;
         for (auto const& s : m_window) {
+            sumTrigger += s.triggerUs;
+            sumCollision += s.collisionUs;
+            if (s.gpuUs >= 0) { sumGpu += s.gpuUs; gpuN++; }
+            sumQuads += s.quads;
+            sumCulled += s.culledQuads;
             scratch.push_back(s.intervalUs);
             sumInterval += s.intervalUs;
             sumCpu += s.cpuUs;
@@ -237,7 +268,15 @@ namespace axiom {
         snap.visitMs = sumVisit / double(n) / 1000.0;
         snap.draws = m_window.back().draws;
         snap.activeObjects = m_window.back().activeObjects;
-        snap.bottleneck = classifyBottleneck(snap.avgFrameMs, snap.cpuMs, snap.updateMs, snap.visitMs, targetFrameMs());
+        snap.triggerMs = sumTrigger / double(n) / 1000.0;
+        snap.collisionMs = sumCollision / double(n) / 1000.0;
+        snap.gpuMs = gpuN ? sumGpu / double(gpuN) / 1000.0 : -1;
+        snap.culledPct = sumQuads > 0 ? 100.0 * sumCulled / sumQuads : 0;
+        BottleneckInput in;
+        in.frameMs = snap.avgFrameMs; in.cpuMs = snap.cpuMs; in.updateMs = snap.updateMs; in.visitMs = snap.visitMs;
+        in.triggerMs = snap.triggerMs; in.collisionMs = snap.collisionMs; in.gpuMs = snap.gpuMs;
+        in.targetMs = targetFrameMs();
+        snap.bottleneck = classifyBottleneck(in);
 
         std::lock_guard lock(m_pubMutex);
         m_published = std::move(snap);
