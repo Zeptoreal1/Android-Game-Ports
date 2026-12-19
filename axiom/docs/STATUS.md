@@ -55,3 +55,6 @@ Statuses follow the brief: **Fully Done (Tested)**, **Fully Done (Not Tested)**,
 - Culling only helps when batches contain many hidden or off-screen quads. Levels whose cost is triggers or collisions won't speed up from it; the profiler will show that.
 - `glGetUniformfv` is read once per culled batch. It's a client-side read on Mali drivers, but its real cost is unmeasured.
 - The overlay adds a few draw calls while it's visible.
+
+| Batch cache and Mali buffer uploads (v0.3.0-beta.9) | Fully Done (Not Tested) | Unchanged dirty batches skip the upload (CPU copy compared byte for byte; disabled per batch after 8 misses for 120 frames; 24 MB cap; cleared on buffer rebuild). Full-batch uploads go into orphaned storage. All stock pass-through sprite batches are drawn by Axiom with GD's state order. |
+| Indirect drawing, GPU colour processing | Not added | Indirect draws don't remove GD's per-batch CPU work. GPU colour needs the GPU object renderer (later step). |

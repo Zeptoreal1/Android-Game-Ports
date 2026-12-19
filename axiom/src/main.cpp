@@ -87,6 +87,7 @@ namespace {
         // in real levels (the editor rebuilds groups constantly).
         if (Config::get().logging && std::string_view(kind) == "level") GroupShadow::get().beginLevel(layer);
         Profiler::get().resetTotals();
+        BatchRender::get().resetTotals();
         if (std::string_view(kind) == "level") {
             AreaFast::get().beginLevel(layer, Config::get().enabled && Config::get().triggerOpt, Config::get().logging);
             MoveDefer::get().beginLevel(layer, Config::get().enabled && Config::get().triggerOpt);
@@ -147,6 +148,7 @@ class $modify(AxiomDirector, CCDirector) {
             { auto z = Profiler::get().totalsSummary(); Diagnostics::get().line(z); log::info("Axiom: {}", z); }
             { auto a = AreaFast::get().summary(Profiler::get().totalFrames()); Diagnostics::get().line(a); log::info("Axiom: {}", a); AreaFast::get().endLevel(); }
             { auto m = MoveDefer::get().summary(Profiler::get().totalFrames()); Diagnostics::get().line(m); log::info("Axiom: {}", m); MoveDefer::get().endLevel(); }
+            { auto r = BatchRender::get().summary(); Diagnostics::get().line(r); log::info("Axiom: {}", r); }
             SafeStart::get().disarm();
         }
 

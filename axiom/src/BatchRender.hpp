@@ -1,6 +1,9 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 namespace cocos2d { class CCTextureAtlas; }
 
@@ -37,7 +40,15 @@ namespace axiom {
             uint64_t scanNs = 0;         // CPU time spent scanning
             uint64_t uploadBytes = 0;    // vertex + streamed index bytes uploaded
             uint32_t parallelScans = 0;
+            uint32_t uploads = 0;        // dirty batches uploaded
+            uint32_t cacheHits = 0;      // dirty batches whose quads were unchanged: upload skipped
+            uint32_t orphanUploads = 0;  // uploads into fresh buffer storage (no GPU sync)
         };
+        // GD changed or rebuilt an atlas's GPU buffer: forget what Axiom knows about it.
+        void forget(cocos2d::CCTextureAtlas* atlas);
+        std::string summary() const;     // per-level totals, main thread
+        void resetTotals();
+        void setCacheAllowed(bool on) { m_cacheAllowed = on; }
         Counters lastFrame() const;
         Counters const& current() const { return m_cur; }
 
@@ -59,6 +70,20 @@ namespace axiom {
         unsigned nextStreamBuffer();
         uint32_t scanParallel(void const* quads, uint32_t start, uint32_t n, float const* mvp,
                               bool dropHidden, bool dropOffscreen, uint16_t* out, bool& usedParallel);
+
+        // Batch cache: a CPU copy of what each atlas's vertex buffer holds on the GPU, so an
+        // atlas GD marks dirty without changing any quad isn't uploaded again.
+        struct Shadow {
+            unsigned vbo = 0, capacity = 0, n = 0;
+            std::vector<unsigned char> bytes;
+            uint32_t misses = 0, skipUntil = 0;  // stop comparing after repeated misses
+        };
+        std::unordered_map<cocos2d::CCTextureAtlas*, Shadow> m_shadow;
+        size_t m_shadowBytes = 0;
+        bool m_cacheAllowed = false;
+        uint32_t m_frameNo = 0;
+        bool upload(cocos2d::CCTextureAtlas* atlas, void const* quads, unsigned start, unsigned n, unsigned capacity, unsigned vbo);
+        struct Totals { uint64_t frames = 0, batches = 0, quads = 0, kept = 0, uploads = 0, hits = 0, orphans = 0, bytes = 0, scanNs = 0, culled = 0, parallel = 0; } m_tot;
 
         Counters m_cur, m_last;
         std::atomic<bool> m_autoActive{false};

@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.3.0-beta.9 (not tested on a device)
+- Rendering audit. Axiom already had GPU-side culling (quads with no visible pixels left out of each batch's element list), a cull scan split across worker threads for big batches, and orphaned stream buffers for culled index lists. Changed now:
+  - Batch cache: Axiom keeps a CPU copy of what each sprite batch's vertex buffer holds. When GD marks a batch dirty but no quad changed, the upload is skipped. Batches that change every frame stop being compared for 120 frames, so they cost nothing extra. Capped at 24 MB, cleared when GD rebuilds a buffer (init, resize, resume).
+  - Efficient GPU buffers: full-batch uploads now go into fresh buffer storage (orphaning), so the Mali driver doesn't copy or wait for a buffer the GPU may still be reading. This now applies to every stock sprite batch, not only the ones culling shortened.
+  - Batches where culling drops little are drawn from the atlas's own index buffer, as GD does, with no streamed indices.
+- Logging: at the end of every level the Geode log now has a frame line (FPS, p99, CPU split into gameplay and level draw, GPU time, draw calls, quads) and a rendering line (culling state, cache hits, upload MB, scan time). Before this, those numbers were only in the session report file, so a laggy level with cheap triggers (for example Dash: 0.4 to 0.8 ms of triggers per frame) didn't show where the time went.
+- Not added, on purpose: indirect drawing (GD issues one draw per batch from the CPU either way; an indirect call doesn't remove that work) and GPU colour processing (GD computes sprite colours on the CPU per sprite; moving that to the GPU means replacing GD's sprite renderer, which is the later GPU object renderer step).
+
 ## v0.3.0-beta.8 (not tested on a device)
 - Scale triggers (2067, with a centre object) join the deferred path: eligible decoration in a scale target group skips undrawn steps. Axiom records GD's parent matrix (taken from GD's own helper node after prepareTransformParent), the centre, the claimed move and rotation, and on the drawn step runs GD's per-object block for each recorded step in order: same float/double steps, fused multiply-adds, 1e7 position clamp, rotation offsets, oriented box, custom scale and step stamps. Scale without a centre object (scale-only mode) stays on GD's normal path.
 - Rotate, follow and scale target groups no longer block decoration from the move fast path, so more objects qualify on levels that mix them.

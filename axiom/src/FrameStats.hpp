@@ -106,9 +106,9 @@ namespace axiom {
         FrameHistogram m_sessionCold, m_sessionSustained;
         int64_t m_sessionStartNs = 0;
         bool m_sessionActive = false;
-        double m_sessionUpdateMsSum = 0, m_sessionVisitMsSum = 0, m_sessionCpuMsSum = 0;
+        double m_sessionUpdateMsSum = 0, m_sessionVisitMsSum = 0, m_sessionGpuMsSum = 0, m_sessionCpuMsSum = 0;
         uint64_t m_sessionFrames = 0, m_sessionSpikes = 0;
-        uint64_t m_sessionDraws = 0;
+        uint64_t m_sessionDraws = 0, m_sessionGpuFrames = 0, m_sessionQuads = 0, m_sessionCulled = 0;
         std::string m_sessionLabel, m_sessionCensus;
         int m_sessionObjects = 0;
 

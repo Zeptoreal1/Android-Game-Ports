@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <fmt/format.h>
+#include <Geode/loader/Log.hpp>
 
 namespace axiom {
     void FrameHistogram::add(double ms) {
@@ -154,7 +155,8 @@ namespace axiom {
                 m_sessionStartNs = item.timeNs;
                 m_sessionCold.clear();
                 m_sessionSustained.clear();
-                m_sessionUpdateMsSum = m_sessionVisitMsSum = m_sessionCpuMsSum = 0;
+                m_sessionUpdateMsSum = m_sessionVisitMsSum = m_sessionCpuMsSum = m_sessionGpuMsSum = 0;
+                m_sessionGpuFrames = m_sessionQuads = m_sessionCulled = 0;
                 m_sessionFrames = m_sessionSpikes = m_sessionDraws = 0;
                 m_sessionLabel = item.label;
                 m_sessionCensus = item.census;
@@ -183,6 +185,9 @@ namespace axiom {
                     m_sessionUpdateMsSum += s.updateUs / 1000.0;
                     m_sessionVisitMsSum += s.visitUs / 1000.0;
                     m_sessionDraws += uint64_t(std::max(0, s.draws));
+                    if (s.gpuUs >= 0) { m_sessionGpuMsSum += s.gpuUs / 1000.0; m_sessionGpuFrames++; }
+                    m_sessionQuads += uint64_t(std::max(0, s.quads));
+                    m_sessionCulled += uint64_t(std::max(0, s.culledQuads));
 
                     if (frameMs > target * 1.5 && frameMs < 5000.0) {
                         m_sessionSpikes++;
@@ -312,6 +317,13 @@ namespace axiom {
                 "frames over 1.5x budget: {}\n",
                 m_sessionCpuMsSum / f, m_sessionUpdateMsSum / f, m_sessionVisitMsSum / f,
                 double(m_sessionDraws) / f, m_sessionSpikes);
+            // One line in the Geode log too, so the cause of lag is visible without the report file.
+            double avg = all.count ? all.sumMs / double(all.count) : 0.0;
+            std::string gpu = m_sessionGpuFrames ? fmt::format("{:.2f} ms", m_sessionGpuMsSum / double(m_sessionGpuFrames)) : std::string("not measured (turn on Overlay or Diagnostic logging)");
+            geode::log::info("Axiom: frames: {} frames, avg {:.2f} ms ({:.1f} FPS), p99 {:.2f} ms, spikes {}; per frame: CPU {:.2f} ms (gameplay {:.2f}, level draw {:.2f}), GPU {}, draw calls {:.1f}, quads {:.0f} ({:.1f}% left out by culling)",
+                all.count, avg, avg > 0 ? 1000.0 / avg : 0.0, all.percentileMs(0.99), m_sessionSpikes,
+                m_sessionCpuMsSum / f, m_sessionUpdateMsSum / f, m_sessionVisitMsSum / f, gpu, double(m_sessionDraws) / f,
+                double(m_sessionQuads) / f, m_sessionQuads ? 100.0 * double(m_sessionCulled) / double(m_sessionQuads) : 0.0);
         }
         report += fmt::format("\ndevice: {}\n", dev.summary());
         report += fmt::format("\ntrigger census (object ID x count, from this level's objects):\n{}\n", m_sessionCensus);
