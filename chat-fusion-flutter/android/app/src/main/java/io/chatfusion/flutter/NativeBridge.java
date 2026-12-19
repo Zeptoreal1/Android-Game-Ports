@@ -368,11 +368,15 @@ public class NativeBridge {
         try {
             int p = port <= 0 ? 8765 : port;
             String script = "command -v cloudflared >/dev/null 2>&1 || pkg install -y cloudflared\n"
+                    + "command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock\n"
                     + "echo 'Chat Fusion: starting a public tunnel to the MCP server on port " + p + ". Keep this session open.'\n"
-                    + "cloudflared tunnel --no-autoupdate --url http://127.0.0.1:" + p + " 2>&1 | while IFS= read -r l; do\n"
+                    + "while true; do sent=\n"
+                    + "cloudflared tunnel --no-autoupdate --protocol http2 --url http://127.0.0.1:" + p + " 2>&1 | while IFS= read -r l; do\n"
                     + "  echo \"$l\"\n"
                     + "  if [ -z \"$sent\" ]; then u=$(printf '%s' \"$l\" | grep -o 'https://[a-z0-9-]*\\.trycloudflare\\.com' | grep -v '://api\\.' | head -n1)\n"
                     + "    if [ -n \"$u\" ]; then sent=1; am start -a android.intent.action.VIEW -d \"chatfusion://tunnel?url=$u\" >/dev/null 2>&1; echo \"Chat Fusion: sent $u to the app\"; fi; fi\n"
+                    + "done\n"
+                    + "echo 'Chat Fusion: tunnel stopped, restarting in 3 s (the URL changes: the app updates itself; update the ChatGPT connector URL)'; sleep 3\n"
                     + "done\n";
             Intent i = new Intent("com.termux.RUN_COMMAND");
             i.setClassName("com.termux", "com.termux.app.RunCommandService");

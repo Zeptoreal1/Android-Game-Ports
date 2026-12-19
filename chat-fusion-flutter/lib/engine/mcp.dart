@@ -48,6 +48,7 @@ extension Mcp on Engine {
     settings.mcpOn = on;
     if (!on) {
       await Native.raw('mcpStop');
+      if (!settings.persistent && !chats.any((x) => x.running)) Native.raw('persistent', [false]);
       mcp = {'running': false};
       touch();
       return {'ok': true, 'running': false};
@@ -55,6 +56,9 @@ extension Mcp on Engine {
     final r = Native.decode('${await Native.raw('mcpStart', [settings.mcpPort, jsonEncode(mcpManifest())]) ?? '{"ok":false,"error":"Only available in the Android app"}'}');
     if (r['ok'] != true) { settings.mcpOn = false; toast('${r['error']}'); }
     mcp = r['ok'] == true ? r : {'running': false};
+    // ChatGPT calls in at any time: keep the app (and so the server) alive in the background,
+    // otherwise Android freezes it and the connector reports the tunnel client as gone.
+    if (r['ok'] == true) Native.raw('persistent', [true]);
     touch();
     return r;
   }

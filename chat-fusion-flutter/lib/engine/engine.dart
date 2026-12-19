@@ -926,7 +926,7 @@ class Engine extends ChangeNotifier {
       rt.deadline?.cancel();
       _unlockPage(c);
       for (final it in c.items) { it.streaming = false; }
-      if (keepAlive && !settings.persistent && !chats.any((x) => x != c && x.running)) Native.raw('persistent', [false]);
+      if (keepAlive && !settings.persistent && !settings.mcpOn && !chats.any((x) => x != c && x.running)) Native.raw('persistent', [false]);
       // ChatGPT sent the user into other apps: come back to the chat when the task ends.
       if (rt.usedPhone && !foreground && settings.returnToApp) Native.raw('appToFront');
       if (!chats.any((x) => x.running)) Native.raw('phoneBarHide');
