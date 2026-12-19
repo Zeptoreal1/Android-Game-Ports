@@ -8,6 +8,7 @@ import 'package:chat_fusion/engine/models.dart';
 import 'package:chat_fusion/main.dart';
 import 'package:chat_fusion/ui/chat.dart';
 import 'package:chat_fusion/ui/shell.dart';
+import 'package:chat_fusion/ui/sidebar.dart';
 import 'package:chat_fusion/ui/writing.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -314,13 +315,21 @@ void main() {
     engine.settings.look = {};
     await shot(t, '20b-bubbles-default');
     await shot(t, '21-attach-menu', act: (t) async {
-      await t.tap(find.byTooltip('Attach a photo, video or file'));
+      await t.tap(find.byTooltip('Add photos & files'));
       for (var i = 0; i < 6; i++) {
         await t.pump(const Duration(milliseconds: 100));
       }
     });
     engine.settings.look = {};
     tab.value = 0;
+    await shot(t, '22-sidebar', act: (t) async {
+      shellKey.currentState!.openDrawer();
+      for (var i = 0; i < 8; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+    });
+    shellKey.currentState!.closeDrawer();
+    await t.pump(const Duration(milliseconds: 400));
     c.status = 'idle';
   });
 }

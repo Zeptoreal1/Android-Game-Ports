@@ -19,6 +19,7 @@ import 'shell.dart' show KeyboardState;
 import 'writing.dart';
 import 'steps.dart';
 import 'look.dart';
+import 'sidebar.dart';
 
 export 'sheets.dart';
 export 'steps.dart' show ImageThumb, DiffPage, ChangesCard, StepGroup, StepRow, ThinkingView;
@@ -247,63 +248,47 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  /// The chat's name, with its project and mode below; the glowing model chip and the menu.
+  /// Chat On Steroids' chat header: the sidebar button, a live status dot, the chat's name
+  /// with a small mono subtitle (project · mode · model), a new-chat button and the menu.
   PreferredSizeWidget _appBar(BuildContext context, Chat? c) {
     final t = Theme.of(context).textTheme;
     final cs = Theme.of(context).colorScheme;
     final m = modelById(c?.model ?? 'current');
+    final waiting = c != null && c.items.any((i) => engine.approvalFor(i) != null);
     return AppBar(
-      titleSpacing: 20,
-      toolbarHeight: 68,
-      title: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-        Text(c?.title ?? 'New chat', maxLines: 1, overflow: TextOverflow.ellipsis,
-            style: t.titleLarge?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -.3)),
-        if (c != null)
-          Text(
-            '${engine.projectOf(c).name} · ${modeLabels[c.mode] ?? c.mode}${c.parent != null ? ' · helper' : ''}',
-            maxLines: 1, overflow: TextOverflow.ellipsis,
-            style: t.labelMedium?.copyWith(color: cs.onSurfaceVariant),
+      leading: const SidebarButton(),
+      titleSpacing: 4,
+      toolbarHeight: 60,
+      shape: Border(bottom: BorderSide(color: cs.outlineVariant)),
+      title: Row(children: [
+        if (c != null) Padding(
+          padding: const EdgeInsets.only(right: 10),
+          child: LiveDot(busy: c.running, color: waiting ? cs.primary : c.status == 'error' ? cs.error : null),
+        ),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 220),
+            child: Text(c?.title ?? 'New chat', key: ValueKey(c?.title), maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: t.titleSmall?.copyWith(fontSize: 15, letterSpacing: -.2)),
           ),
+          if (c != null)
+            Text(
+              '${engine.projectOf(c).name} · ${modeLabels[c.mode] ?? c.mode} · ${m.short}${c.effort.isEmpty ? '' : ' ${c.effort}'}${c.parent != null ? ' · helper' : ''}',
+              maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: t.labelSmall?.copyWith(color: cs.outline, fontFamily: 'JetBrainsMono', fontSize: 11, letterSpacing: 0),
+            ),
+        ])),
       ]),
       actions: [
-        if (c != null)
-          HighlightTarget(id: 'model', child: _ModelChip(label: c.effort.isEmpty ? m.short : '${m.short} · ${c.effort}', icon: modelIcon(m.id), onTap: () => showModelSheet(context, c))),
+        IconButton(tooltip: 'New chat', icon: const Icon(Icons.edit_note_rounded, size: 28), onPressed: () { HapticFeedback.selectionClick(); engine.newChat(); }),
         IconButton(
-          tooltip: 'Menu',
+          tooltip: 'Chat settings',
           icon: const Icon(Icons.more_horiz_rounded),
           onPressed: () => c == null ? engine.newChat() : showChatMenu(context, c, onRename: () => renameDialog(context, c)),
         ),
         const SizedBox(width: 4),
       ],
     );
-  }
-}
-
-class _ModelChip extends StatelessWidget {
-  const _ModelChip({required this.label, required this.icon, required this.onTap});
-  final String label;
-  final IconData icon;
-  final VoidCallback onTap;
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme, t = Theme.of(context).textTheme;
-    return GlowEdge(child: Material(
-      color: cs.surfaceContainerHigh,
-      shape: const StadiumBorder(),
-      child: InkWell(
-        customBorder: const StadiumBorder(),
-        onTap: () { HapticFeedback.selectionClick(); onTap(); },
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 7, 8, 7),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(icon, size: 16, color: cs.primary),
-            const SizedBox(width: 6),
-            ConstrainedBox(constraints: const BoxConstraints(maxWidth: 120), child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.labelLarge)),
-            Icon(Icons.unfold_more_rounded, size: 16, color: cs.onSurfaceVariant),
-          ]),
-        ),
-      ),
-    ));
   }
 }
 
@@ -471,9 +456,12 @@ class _UserBubble extends StatelessWidget {
     final t = Theme.of(context).textTheme;
     final look = Look.current;
     final r = look.bubbleRadius;
-    final fill = steer ? cs.secondaryContainer : look.bubble ?? cs.primaryContainer;
+    // Chat On Steroids: a soft grey bubble with round corners; a bubble colour set in the look
+    // keeps its own colour and tail.
+    final plain = engine.settings.steroids && look.bubble == null;
+    final fill = steer ? cs.secondaryContainer : look.bubble ?? (plain ? cs.surfaceContainerHighest : cs.primaryContainer);
     // A custom bubble colour picks its own readable ink.
-    final ink = steer ? cs.onSecondaryContainer : look.bubble == null ? cs.onPrimaryContainer
+    final ink = steer ? cs.onSecondaryContainer : look.bubble == null ? (plain ? cs.onSurface : cs.onPrimaryContainer)
         : (ThemeData.estimateBrightnessForColor(fill) == Brightness.dark ? Colors.white : Colors.black);
     return Align(
       alignment: Alignment.centerRight,
@@ -482,12 +470,12 @@ class _UserBubble extends StatelessWidget {
         onLongPressStart: (d) => _menu(context, d.globalPosition),
         child: Container(
         margin: const EdgeInsets.only(left: 48, top: 10, bottom: 6),
-        padding: const EdgeInsets.fromLTRB(17, 12, 17, 12),
-        // Rounded, with the little tail at the bottom right.
+        padding: plain ? const EdgeInsets.fromLTRB(18, 13, 18, 13) : const EdgeInsets.fromLTRB(17, 12, 17, 12),
+        // Rounded, with the little tail at the bottom right (custom bubble colours).
         decoration: ShapeDecoration(
           color: fill,
-          shadows: const [BoxShadow(color: Color(0x1A000000), blurRadius: 10, offset: Offset(0, 2))],
-          shape: BubbleBorder(radius: r),
+          shadows: plain ? const [] : const [BoxShadow(color: Color(0x1A000000), blurRadius: 10, offset: Offset(0, 2))],
+          shape: plain ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(r)) : BubbleBorder(radius: r),
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (steer)
@@ -566,10 +554,12 @@ class _Reply extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final text = Engine.stripTools(item.text);
-    if (text.isEmpty) return const SizedBox.shrink();
+    // Nothing to show: an empty reply, or a Live watch turn that had nothing to say.
+    if (text.isEmpty || (chat.mode == 'live' && isQuiet(text))) return const SizedBox.shrink();
     final cs = Theme.of(context).colorScheme, t = Theme.of(context).textTheme;
     final look = Look.current;
     final r = look.bubbleRadius;
+    final flat = engine.settings.steroids && !look.hasBackground && look.colors['reply'] == null;
     var writing = 0; // which writing block of this reply (blocks are built in document order)
     final name = engine.useApi ? (engine.settings.apiModel.isEmpty ? 'AI' : engine.settings.apiModel) : 'ChatGPT';
     return Padding(
@@ -588,11 +578,13 @@ class _Reply extends StatelessWidget {
               Text(name, style: t.labelLarge?.copyWith(color: cs.onSurface, fontWeight: FontWeight.w700)),
             ]),
           ),
-        // A soft tonal bubble, so replies stay readable on any background the look sets.
+        if (item.thought.isNotEmpty) ThoughtFold(item: item),
+        // Chat On Steroids writes replies as flat text on the page. A background picture or a
+        // reply colour from the look puts them on a soft tonal card, so they stay readable.
         Container(
           width: double.infinity,
-          padding: const EdgeInsets.fromLTRB(17, 11, 17, 11),
-          decoration: BoxDecoration(
+          padding: flat ? const EdgeInsets.fromLTRB(4, 2, 4, 2) : const EdgeInsets.fromLTRB(17, 11, 17, 11),
+          decoration: flat ? null : BoxDecoration(
             color: look.replyFill(cs),
             borderRadius: BorderRadius.circular(r),
             border: Border.all(color: cs.outlineVariant.withValues(alpha: .35)),
@@ -622,6 +614,58 @@ class _Reply extends StatelessWidget {
                   icon: const Icon(Icons.refresh_rounded)),
             ]),
           ),
+      ]),
+    );
+  }
+}
+
+/// What ChatGPT thought before a reply: "Thought for 12 s", tap to read all of it.
+class ThoughtFold extends StatefulWidget {
+  const ThoughtFold({super.key, required this.item});
+  final Item item;
+  @override
+  State<ThoughtFold> createState() => _ThoughtFoldState();
+}
+
+class _ThoughtFoldState extends State<ThoughtFold> {
+  bool open = false;
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme, t = Theme.of(context).textTheme;
+    final it = widget.item;
+    final lines = it.thought.split('\n');
+    final head = it.streaming && it.text.trim().isEmpty ? 'Thinking' : it.thoughtSecs > 0 ? 'Thought for ${it.thoughtSecs} s' : 'Thoughts';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: () => setState(() => open = !open),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.psychology_alt_rounded, size: 18, color: cs.onSurfaceVariant),
+              const SizedBox(width: 8),
+              Text(head, style: t.labelLarge?.copyWith(color: cs.onSurfaceVariant)),
+              AnimatedRotation(
+                turns: open ? .5 : 0,
+                duration: const Duration(milliseconds: 220),
+                child: Icon(Icons.expand_more_rounded, size: 18, color: cs.onSurfaceVariant),
+              ),
+            ]),
+          ),
+        ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 280),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topLeft,
+          child: !open ? const SizedBox(width: double.infinity) : Container(
+            margin: const EdgeInsets.only(left: 14, top: 4),
+            padding: const EdgeInsets.only(left: 16),
+            decoration: BoxDecoration(border: Border(left: BorderSide(color: cs.outlineVariant, width: 2))),
+            child: SelectableText(lines.join('\n'), style: t.bodyMedium?.copyWith(color: cs.onSurfaceVariant, height: 1.5)),
+          ),
+        ),
       ]),
     );
   }
@@ -840,7 +884,7 @@ class _Composer extends StatelessWidget {
     // From the shell, as a dependency: this rebuilds the moment the keyboard opens or closes.
     final keyboard = KeyboardState.of(context);
     return Padding(
-      padding: EdgeInsets.fromLTRB(12, 4, 12, keyboard ? 8 : 88),
+      padding: EdgeInsets.fromLTRB(10, 4, 10, keyboard ? 8 : 10 + MediaQuery.paddingOf(context).bottom),
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (c != null && c.mode == 'live') LiveBar(chat: c),
         if (running && c != null) RunControls(chat: c, redirect: redirect, onRedirect: onRedirect),
@@ -855,40 +899,63 @@ class _Composer extends StatelessWidget {
                 ),
             ]),
           ),
-        Container(
-          decoration: BoxDecoration(color: cs.surfaceContainerHigh, borderRadius: BorderRadius.circular(30)),
-          padding: const EdgeInsets.all(5),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            // Every control is 56 tall, so icons, text and the send button share one centre line.
-            HighlightTarget(id: 'mode', child: _Slot(IconButton(tooltip: 'Mode', onPressed: c == null ? null : () => showModeSheet(context, c), icon: Icon(modeIcons[c?.mode ?? 'normal'], color: cs.primary)))),
-            HighlightTarget(id: 'attach', child: _Slot(Builder(builder: (bc) => IconButton(tooltip: running ? 'Attach to the steering message' : 'Attach a photo, video or file', onPressed: () => onAttach(bc), icon: const Icon(Icons.add_circle_outline_rounded))))),
-            Expanded(
-              child: TextField(
-                controller: input,
-                minLines: 1,
-                maxLines: 6,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: InputDecoration(
-                  hintText: listening ? 'Listening…' : running ? (redirect ? 'Redirect now…' : 'Steer it…') : 'Message ChatGPT',
-                  hintMaxLines: 1,
-                  border: InputBorder.none,
-                  isCollapsed: true,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 16),
-                ),
+        // Chat On Steroids' composer: one rounded card, the text on top and the controls in a
+        // row below (attach, mode, model … mic, send).
+        AnimatedContainer(
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+          decoration: BoxDecoration(
+            color: cs.surfaceContainer,
+            borderRadius: BorderRadius.circular(26),
+            border: Border.all(color: listening ? cs.primary : cs.outlineVariant, width: listening ? 1.5 : 1),
+          ),
+          padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            TextField(
+              controller: input,
+              minLines: 1,
+              maxLines: 7,
+              textCapitalization: TextCapitalization.sentences,
+              style: Theme.of(context).textTheme.bodyLarge?.copyWith(fontSize: 15.5, height: 1.5),
+              decoration: InputDecoration(
+                hintText: listening ? 'Listening…' : running ? (redirect ? 'Redirect now…' : 'Steer it…') : 'Ask anything…',
+                hintMaxLines: 1,
+                border: InputBorder.none,
+                isCollapsed: true,
+                contentPadding: const EdgeInsets.fromLTRB(2, 2, 6, 12),
               ),
             ),
-            HighlightTarget(id: 'mic', child: _Slot(IconButton(
-              tooltip: 'Voice',
-              onPressed: onMic,
-              style: listening ? IconButton.styleFrom(backgroundColor: cs.secondaryContainer, foregroundColor: cs.onSecondaryContainer) : null,
-              icon: Icon(listening ? Icons.graphic_eq_rounded : Icons.mic_none_rounded),
-            ))),
-            HighlightTarget(id: 'send', child: MorphSendButton(
-              running: running && input.text.trim().isEmpty,
-              enabled: input.text.trim().isNotEmpty || files.isNotEmpty || running,
-              onSend: onSend,
-              onStop: () { if (c != null) engine.stop(c); },
-            )),
+            Row(children: [
+              HighlightTarget(id: 'attach', child: Builder(builder: (bc) => _RoundIcon(
+                tooltip: running ? 'Attach to the steering message' : 'Add photos & files',
+                icon: Icons.add_rounded, outlined: true, onTap: () => onAttach(bc)))),
+              const SizedBox(width: 6),
+              if (c != null) HighlightTarget(id: 'mode', child: _ComposerChip(
+                icon: modeIcons[c.mode] ?? Icons.chat_bubble_outline_rounded,
+                label: '', // the mode is named in the header
+                onTap: () => showModeSheet(context, c),
+              )),
+              const SizedBox(width: 4),
+              Expanded(child: Align(alignment: Alignment.centerLeft, child: c == null ? null : HighlightTarget(id: 'model', child: _ComposerChip(
+                icon: modelIcon(c.model),
+                label: '${modelById(c.model).short}${c.effort.isEmpty ? '' : ' · ${c.effort}'}',
+                onTap: () => showModelSheet(context, c),
+              )))),
+              HighlightTarget(id: 'mic', child: _RoundIcon(
+                tooltip: listening ? 'Stop dictation' : 'Start dictation',
+                icon: listening ? Icons.graphic_eq_rounded : Icons.mic_none_rounded,
+                selected: listening,
+                onTap: onMic,
+              )),
+              const SizedBox(width: 6),
+              HighlightTarget(id: 'send', child: MorphSendButton(
+                size: 42,
+                running: running && input.text.trim().isEmpty,
+                enabled: input.text.trim().isNotEmpty || files.isNotEmpty || running,
+                onSend: onSend,
+                onStop: () { if (c != null) engine.stop(c); },
+              )),
+            ]),
           ]),
         ),
       ]),
@@ -896,15 +963,57 @@ class _Composer extends StatelessWidget {
   }
 }
 
-/// A 56-tall box that centres a composer control on the send button's line.
-class _Slot extends StatelessWidget {
-  const _Slot(this.child);
-  final Widget child;
+/// A round composer control (attach, mic).
+class _RoundIcon extends StatelessWidget {
+  const _RoundIcon({required this.icon, required this.tooltip, required this.onTap, this.outlined = false, this.selected = false});
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  final bool outlined, selected;
   @override
-  Widget build(BuildContext context) => SizedBox(
-        height: 56,
-        child: Center(child: IconButtonTheme(data: IconButtonThemeData(style: IconButton.styleFrom(visualDensity: VisualDensity.compact)), child: child)),
-      );
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: selected ? cs.primaryContainer : Colors.transparent,
+        shape: CircleBorder(side: outlined ? BorderSide(color: cs.outlineVariant) : BorderSide.none),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: () { HapticFeedback.selectionClick(); onTap(); },
+          child: SizedBox(width: 38, height: 38, child: Icon(icon, size: 21, color: selected ? cs.onPrimaryContainer : cs.onSurfaceVariant)),
+        ),
+      ),
+    );
+  }
+}
+
+/// A small pill in the composer row that opens a picker (mode, model).
+class _ComposerChip extends StatelessWidget {
+  const _ComposerChip({required this.icon, required this.label, required this.onTap});
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme, t = Theme.of(context).textTheme;
+    return Material(
+      color: Colors.transparent,
+      shape: const StadiumBorder(),
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: () { HapticFeedback.selectionClick(); onTap(); },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 17, color: cs.onSurfaceVariant),
+            if (label.isNotEmpty) const SizedBox(width: 6),
+            if (label.isNotEmpty) Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.labelLarge?.copyWith(color: cs.onSurfaceVariant, fontWeight: FontWeight.w500))),
+          ]),
+        ),
+      ),
+    );
+  }
 }
 
 /// While a task runs: a round pause / resume button, redirect and stop, and how far along it is

@@ -493,10 +493,9 @@ packages:
   webview_flutter_android:
     dependency: "direct main"
     description:
-      name: webview_flutter_android
-      sha256: "4de8b3d1ff4ebe1bdb42e68a5e4f809194a3cb0117a8f495f590004f00da3964"
-      url: "https://pub.dev"
-    source: hosted
+      path: "third_party/webview_flutter_android"
+      relative: true
+    source: path
     version: "4.14.1"
   webview_flutter_platform_interface:
     dependency: transitive

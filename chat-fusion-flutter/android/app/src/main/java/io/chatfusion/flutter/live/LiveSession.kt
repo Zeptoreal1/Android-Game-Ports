@@ -111,6 +111,8 @@ object LiveSession {
             capture = LiveCapture(service, { hidden -> main.post { overlays?.setHidden(hidden) } }) { frame ->
                 emit("liveFrame", frame)
             }.also { it.start() }
+            ScreenShare.onChange = { capture?.markDirty() }
+            ScreenShare.onStopped = { main.post { emit("liveShare", JSONObject().put("on", false)) } }
             voice = LiveVoice(service, object : LiveVoice.Events {
                 override fun heard(text: String, final: Boolean) = this@LiveSession.heard(text, final)
                 override fun speaking(on: Boolean) = emit("liveSpeaking", JSONObject().put("on", on))
@@ -148,6 +150,9 @@ object LiveSession {
         val wasActive = active
         active = false
         capture?.stop(); capture = null
+        ScreenShare.onChange = null; ScreenShare.onStopped = null
+        // A restart keeps the share the person just allowed for the new session.
+        if (reason != "restart") ScreenShare.stop(false)
         main.removeCallbacks(timeLimit)
         pendingConfirm?.done(fail("Live Assist ended").put("allowed", false).toString()); pendingConfirm = null
         runCatching { voice?.close() }; voice = null
@@ -155,7 +160,7 @@ object LiveSession {
         runCatching { controls?.close() }; controls = null
         runCatching { overlays?.close() }; overlays = null
         screenOff?.let { r -> runCatching { ax?.unregisterReceiver(r) } }; screenOff = null
-        ax?.let { LiveService.start(it, false) }
+        if (reason != "restart") ax?.let { LiveService.start(it, false) }
         ax = null
         if (wasActive) emit("liveEnded", JSONObject().put("reason", reason)
             .put("seconds", (SystemClock.uptimeMillis() - startedAt) / 1000))
@@ -175,7 +180,7 @@ object LiveSession {
     }
 
     private fun state() = JSONObject().put("active", active).put("observing", observing)
-        .put("interactive", interactive).put("muted", muted)
+        .put("interactive", interactive).put("muted", muted).put("shared", ScreenShare.active)
 
     // ---- accessibility events --------------------------------------------------------------
 
@@ -251,6 +256,7 @@ object LiveSession {
         val width = LiveCapture.VIEW_WIDTH
         val t0 = SystemClock.uptimeMillis()
         lastActAt = t0
+        capture?.actStarted(t0)
         ourActionUntil = t0 + 5_000
         val finish: (Boolean) -> Unit = { done ->
             ourActionUntil = SystemClock.uptimeMillis() + 700
@@ -279,6 +285,7 @@ object LiveSession {
         refuse()?.let { return@post reply.done(fail(it).toString()) }
         val a = ax ?: return@post reply.done(fail("Live Assist is not running.").toString())
         lastActAt = SystemClock.uptimeMillis()
+        capture?.actStarted(lastActAt)
         ourActionUntil = lastActAt + 1_500
         val r = LiveEditor.type(a, text, replaceAll)
         capture?.markDirty()
@@ -289,6 +296,7 @@ object LiveSession {
         refuse()?.let { return@post reply.done(fail(it).toString()) }
         val a = ax ?: return@post reply.done(fail("Live Assist is not running.").toString())
         lastActAt = SystemClock.uptimeMillis()
+        capture?.actStarted(lastActAt)
         ourActionUntil = lastActAt + 1_500
         val r = when (k.lowercase()) {
             "back" -> JSONObject().put("ok", a.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
@@ -346,9 +354,15 @@ object LiveSession {
 
     // ---- voice ------------------------------------------------------------------------------
 
-    @JvmStatic fun say(text: String) = main.post { if (active) { voice?.speak(text); controls?.caption(text) } }
+    @JvmStatic fun say(text: String) = main.post { if (active) { voice?.speak(text); controls?.caption(text); bubble(text) } }
     /** Shows text on the pill as a caption without speaking it (when muted, or for long replies). */
-    @JvmStatic fun caption(text: String) = main.post { if (active) controls?.caption(text) }
+    @JvmStatic fun caption(text: String) = main.post { if (active) { controls?.caption(text); bubble(text) } }
+
+    /** A short reply also appears as a dark caption bubble on screen, by the pointer. */
+    private fun bubble(text: String) {
+        val t = text.trim()
+        if (t.isNotEmpty() && t.length <= 160 && observing) overlays?.announce(t)
+    }
     @JvmStatic fun stopSpeaking() = main.post { voice?.stopSpeaking() }
 
     private fun heard(text: String, final: Boolean) {

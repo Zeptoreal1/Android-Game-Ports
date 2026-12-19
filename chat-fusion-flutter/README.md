@@ -1,8 +1,19 @@
-# Chat Fusion 4.11.0 (Flutter, Material 3 Expressive)
+# Chat Fusion 5.0.0 (Flutter, Material 3 Expressive)
 
 A native Flutter rewrite of Chat Fusion. It sits next to the web-view app in `chat-fusion-android/`, which keeps working. It uses its own package name, `io.chatfusion.flutter`, so both can be installed side by side.
 
 ![Chat Fusion 4.2](../docs/flutter/promo-4.2.png)
+
+## 5.0.0 — revamp, screen sharing, crash fix
+
+- New look from Chat On Steroids (its own colours, dark and light, as the default; "Chat On Steroids colours" in Settings turns it off): a sidebar (swipe from the left or the sidebar button) with New chat, All chats, Space, Phone, Tools, the chat list with live status dots, Settings and a connection capsule. The chat header has a status dot, the chat name and a mono subtitle (project · mode · model). Replies are flat text, your messages a grey bubble, and the composer is one rounded card with attach, mode, model, mic and send. Screens slide in with springs.
+- Crash fix: when a ChatGPT page's web renderer died (crash, or Android freeing memory), Chromium ended the whole app. The WebView plugin is patched (`third_party/webview_flutter_android`, `RenderGone.java`): the app keeps running, the dead page is dropped and a waiting chat reopens it. On an emulator, killing the renderer used to end the app; after the fix the app kept running and a new renderer started. Page script calls now time out (8 s) instead of hanging on a dead page.
+- Live shares the whole screen (Android's "share your screen" prompt, MediaProjection): frames are ready at once, and games and videos (which send no accessibility events) are seen changing. If sharing is refused or stopped, Live keeps working with accessibility screenshots. On a screen that keeps moving, an action waits about 0.4 s instead of the 1.5 s maximum.
+- Live keeps going by itself: `live_watch {seconds, for}` wakes the AI whenever the screen changes (at most every 4 s), for following a game, a video or a download; "(quiet)" replies are neither spoken nor shown. Short replies also appear as a dark caption by the pointer.
+- Mic: listening restarts about 40 ms after each sentence (was 150 ms) and 30 ms after the AI stops talking (was 250 ms); a wedged recogniser is replaced.
+- Thinking: each reply keeps what ChatGPT showed while it thought ("Thought for 12 s", tap for all of it), up to 8000 characters (was 700, and lost after the reply).
+- Faster: the model is no longer chosen again through ChatGPT's menu on the second message of every new chat.
+- Not tested on a phone: screen sharing and its consent flow, the mic timings, live_watch, and the new UI on a real device. On the emulator the app installed over 4.11 as an update and opened with the new UI.
 
 ## 4.11.0 — faster Live
 

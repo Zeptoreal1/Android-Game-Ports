@@ -45,6 +45,13 @@ public class MainActivity extends FlutterActivity {
         CrashLog.install(this);
         super.onCreate(b);
         current = this;
+        // A WebView renderer that crashed or was killed no longer ends the app: the page is
+        // reopened by the engine (see the patched webview_flutter_android, RenderGone).
+        io.flutter.plugins.webviewflutter.RenderGone.listener = (url, crashed) -> {
+            try {
+                emit("pageGone", new org.json.JSONObject().put("url", url).put("crashed", crashed).toString());
+            } catch (org.json.JSONException ignored) {}
+        };
     }
 
     @Override
@@ -152,8 +159,30 @@ public class MainActivity extends FlutterActivity {
         CookieManager.getInstance().flush();
     }
 
+    private String pendingShare;
+
+    /** Android's "share your screen" prompt for Live Assist; replies {ok, shared}. */
+    void shareScreen(String cb) {
+        runOnUiThread(() -> {
+            if (io.chatfusion.flutter.live.ScreenShare.getActive()) { reply(cb, "{\"ok\":true,\"shared\":true}"); return; }
+            if (pendingShare != null) reply(pendingShare, "{\"ok\":false,\"error\":\"Replaced by a new request\"}");
+            pendingShare = cb;
+            try { startActivityForResult(io.chatfusion.flutter.live.ScreenShare.consentIntent(this), io.chatfusion.flutter.live.ScreenShare.REQUEST); }
+            catch (Exception e) { pendingShare = null; reply(cb, "{\"ok\":false,\"error\":\"Screen sharing is not available on this phone\"}"); }
+        });
+    }
+
     @Override
     public void onActivityResult(int req, int res, Intent data) {
+        if (req == io.chatfusion.flutter.live.ScreenShare.REQUEST) {
+            String cb = pendingShare; pendingShare = null;
+            if (cb == null) return;
+            io.chatfusion.flutter.live.ScreenShare.consented(this, res, data, (ok, why) -> {
+                reply(cb, ok ? "{\"ok\":true,\"shared\":true}" : "{\"ok\":false,\"shared\":false,\"error\":" + org.json.JSONObject.quote(why) + "}");
+                return kotlin.Unit.INSTANCE;
+            });
+            return;
+        }
         if (req == TAKE_PHOTO) {
             String cb = pendingPhoto; pendingPhoto = null;
             java.io.File f = photoFile; photoFile = null;

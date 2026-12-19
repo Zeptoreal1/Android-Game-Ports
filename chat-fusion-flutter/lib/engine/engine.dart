@@ -793,7 +793,7 @@ class Engine extends ChangeNotifier {
             // The opening sentence was already said while the actions started.
             if (rt.spokenEarly.isNotEmpty && say.startsWith(rt.spokenEarly)) say = say.substring(rt.spokenEarly.length).trim();
             rt.spokenEarly = '';
-            if (say.isNotEmpty) Native.raw(live.muted ? 'liveCaption' : 'liveSay', [say]);
+            if (say.isNotEmpty && !isQuiet(say)) Native.raw(live.muted ? 'liveCaption' : 'liveSay', [say]);
             Native.raw('liveStatusText', [parseTools('${reply['text'] ?? ''}', (reply['code'] as List?) ?? []).isEmpty ? 'Listening' : 'Working']);
           }
           retries = 0;
@@ -992,6 +992,33 @@ class Engine extends ChangeNotifier {
     return p;
   }
 
+  /// A WebView's renderer died (crashed, or Android closed it for memory). The app keeps
+  /// running; the dead page is dropped and a chat that was waiting on it reopens a new one.
+  Future<void> onPageGone(String url, bool crashed) async {
+    final dead = <String>[
+      for (final e in pages.entries)
+        if (url.isNotEmpty && (e.value.url == url || byId(e.key)?.url == url)) e.key,
+    ];
+    if (dead.isEmpty) {
+      for (final e in pages.entries.toList()) {
+        if (!await e.value.alive()) dead.add(e.key);
+      }
+    }
+    final why = crashed ? 'its page crashed' : 'Android closed its page to free memory';
+    for (final id in dead) {
+      _closePage(id);
+      final c = byId(id);
+      if (c != null) push(c, Item(kind: 'note', text: 'ChatGPT stopped for a moment ($why). ${c.running ? 'Reopening it and reading the reply again.' : 'It opens again with the next message.'}'));
+    }
+    final s = signInPage;
+    if (s != null && (url.isNotEmpty && s.url == url || !await s.alive())) {
+      signInPage = null;
+      if (shownPage == 'signin') shownPage = null;
+      Future.delayed(const Duration(milliseconds: 300), s.dispose);
+    }
+    notifyListeners();
+  }
+
   void _closePage(String id) {
     final p = pages.remove(id);
     _applied.remove(id);
@@ -1143,7 +1170,7 @@ class Engine extends ChangeNotifier {
   /// changing for 5 minutes while still "busy" is returned as stalled. Status reads that fail
   /// many times in a row reload the page and then raise a recoverable error.
   Future<Map<String, dynamic>> _sendAndWait(Chat c, String text, {void Function()? onSent, Duration? maxWait}) async {
-    final p = pages[c.id]!;
+    var p = pages[c.id]!;
     final rt = _rt(c);
     var sent = await p.send(text);
     for (var i = 0; sent['ok'] != true && i < 40; i++) {
@@ -1175,6 +1202,14 @@ class Engine extends ChangeNotifier {
         if (item != null) { item.streaming = false; touch(c); }
         return {'text': lastText, 'timedOut': true};
       }
+      // The page's renderer died (crash or Android reclaiming memory): open the conversation
+      // on a new page and keep reading the reply there.
+      if (p.disposed || !identical(pages[c.id], p)) {
+        p = await pageFor(c);
+        failures = 0;
+        await Future.delayed(const Duration(seconds: 2));
+        continue;
+      }
       final st = await p.status();
       if (st['ok'] != true) {
         failures++;
@@ -1184,7 +1219,14 @@ class Engine extends ChangeNotifier {
       }
       failures = 0;
       final url = '${st['url'] ?? ''}';
-      if (url.contains('/c/') && url != c.url) { c.url = url; touch(c); }
+      if (url.contains('/c/') && url != c.url) {
+        // The same page got its conversation address: the model picked on it still applies, so
+        // the next message must not open ChatGPT's model menu again.
+        final was = '${c.model}|${c.effort}|${c.url ?? ''}';
+        c.url = url;
+        if (_applied[c.id] == was) _applied[c.id] = '${c.model}|${c.effort}|$url';
+        touch(c);
+      }
       final limit = '${st['limit'] ?? ''}';
       if (limit.isNotEmpty && !limitSwitched && settings.autoInstant && (item == null || item.text.length < 200)) {
         limitSwitched = true;
@@ -1255,7 +1297,11 @@ class Engine extends ChangeNotifier {
         }
       }
       if (isNew && last != null) {
-        item ??= push(c, Item(kind: 'assistant')..streaming = true);
+        if (item == null) {
+          item = push(c, Item(kind: 'assistant')..streaming = true);
+          item.thoughtSecs = DateTime.now().difference(sentAt).inSeconds;
+        }
+        _keepThought(c, item, rt.thinking);
         final t = '${last['text'] ?? ''}';
         if (t != lastText) {
           lastText = t; item.text = t; stable = 0; lastProgress = DateTime.now(); touch(c);
@@ -1282,6 +1328,7 @@ class Engine extends ChangeNotifier {
         if (done) {
           item.streaming = false;
           item.text = t;
+          _keepThought(c, item, rt.thinking);
           touch(c);
           await _keepImages(c, item, last['images']);
           return last;
@@ -1357,6 +1404,16 @@ class Engine extends ChangeNotifier {
 
   /// Called as the reply streams: starts each newly complete tool call right away, one after
   /// another, while the AI keeps writing. _runCalls then uses these results.
+  /// Keeps what ChatGPT showed while reasoning on the reply it belongs to.
+  void _keepThought(Chat c, Item item, String thinking) {
+    final t = Engine.reasoningOf(thinking);
+    if (t.length > item.thought.length) item.thought = t;
+  }
+
+  /// The reasoning lines of ChatGPT's activity text, without its bare status labels.
+  static String reasoningOf(String thinking) => thinking.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty &&
+      !RegExp(r'^(thinking|reasoning)…?$|^thought for\b|^\d+\s*s$|^(stop|skip|answer now|done)$', caseSensitive: false).hasMatch(l)).join('\n');
+
   void _earlyScan(Chat c, String text) {
     final rt = _rt(c);
     if (rt.abort || rt.interrupt || rt.early.length >= 8) return;
@@ -1365,7 +1422,7 @@ class Engine extends ChangeNotifier {
     final fence = text.indexOf('```fusion-tool');
     if (fence > 0 && rt.spokenEarly.isEmpty && c.mode == 'live' && live.on && live.chatId == c.id) {
       final say = speakable(text.substring(0, fence));
-      if (say.isNotEmpty) {
+      if (say.isNotEmpty && !isQuiet(say)) {
         rt.spokenEarly = say;
         Native.raw(live.muted ? 'liveCaption' : 'liveSay', [say]);
       }

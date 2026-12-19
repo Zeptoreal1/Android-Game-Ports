@@ -55,7 +55,7 @@ class _ChatFusionAppState extends State<ChatFusionApp> {
   ThemeData? _light, _dark;
   late int? wallpaper = widget.wallpaper;
 
-  String get _lookKey => '${engine.settings.dark}/${engine.settings.dynamicColor}/${engine.settings.seed}/$wallpaper/${Look.current.key}/${engine.settings.mods.length}';
+  String get _lookKey => '${engine.settings.dark}/${engine.settings.dynamicColor}/${engine.settings.steroids}/${engine.settings.seed}/$wallpaper/${Look.current.key}/${engine.settings.mods.length}';
 
   late final AppLifecycleListener _life;
 
@@ -100,7 +100,9 @@ class _ChatFusionAppState extends State<ChatFusionApp> {
     final s = engine.settings;
     final seed = Color(s.dynamicColor && wallpaper != null ? wallpaper! : s.seed);
     final look = Look.current;
-    final scheme = applyLookColors(ColorScheme.fromSeed(seedColor: seed, brightness: b, dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot), look.colors);
+    final scheme = applyLookColors(s.steroids
+        ? steroidsScheme(b)
+        : ColorScheme.fromSeed(seedColor: seed, brightness: b, dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot), look.colors);
     final base = ThemeData(colorScheme: scheme, useMaterial3: true, fontFamily: look.fontFamily ?? 'Inter');
     // Inter, tuned for reading on a phone: semibold, slightly tighter headings; calm body text
     // with a little more line height.

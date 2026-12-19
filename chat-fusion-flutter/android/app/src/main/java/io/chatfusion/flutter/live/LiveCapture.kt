@@ -86,7 +86,13 @@ internal class LiveCapture(
         latest = null
     }
 
-    /** Something on screen changed (an accessibility event). */
+    /** The screen was already changing when the newest action started (a game or video). */
+    @Volatile private var animating = false
+
+    /** A Live action starts now ([at], uptime ms). */
+    fun actStarted(at: Long) { animating = at - lastChange < 300 }
+
+    /** Something on screen changed (an accessibility event or a shared-screen frame). */
     fun markDirty() {
         dirty = true
         lastChange = SystemClock.uptimeMillis()
@@ -104,7 +110,13 @@ internal class LiveCapture(
             override fun run() {
                 val now = SystemClock.uptimeMillis()
                 val changed = lastChange > since
-                val settled = if (changed) now - lastChange >= quietMs else now - t0 >= idleMs
+                // A screen that never stops moving (games, video) cannot "settle": give the app
+                // a short moment to react instead of waiting for the maximum.
+                val settled = when {
+                    animating -> now - t0 >= maxOf(idleMs, 400L)
+                    changed -> now - lastChange >= quietMs
+                    else -> now - t0 >= idleMs
+                }
                 if (settled || now - t0 >= maxMs || !running) {
                     done(JSONObject().put("ok", true).put("changed", changed).put("waited", now - t0))
                 } else main.postDelayed(this, 16)
@@ -124,6 +136,7 @@ internal class LiveCapture(
     }
 
     private fun capture(forced: Boolean) {
+        if (running && observing && ScreenShare.active) return captureShared(forced)
         if (!running || !observing || Build.VERSION.SDK_INT < 30) {
             if (Build.VERSION.SDK_INT < 30) finishWaiting(JSONObject().put("ok", false).put("error", "Live Assist needs Android 11 or newer to see the screen"))
             return
@@ -156,16 +169,39 @@ internal class LiveCapture(
         }, 40)
     }
 
+    /** Screen sharing: the frame is already there; only wait for the one without our overlays. */
+    private fun captureShared(forced: Boolean) {
+        capturing = true
+        dirty = false
+        val t0 = SystemClock.uptimeMillis()
+        hideOverlays(true)
+        ScreenShare.grab(t0 + 24, 140) { bmp ->
+            main.post { hideOverlays(false) }
+            val t1 = SystemClock.uptimeMillis()
+            try {
+                if (bmp == null) { capturing = false; dirty = true; main.post { capture(forced) }; return@grab }
+                pool.execute {
+                    try { processBitmap(bmp, t0, t1, forced) } catch (e: Exception) {
+                        finishWaiting(JSONObject().put("ok", false).put("error", "Screen frame failed: ${e.message}"))
+                    } finally { capturing = false; lastShot = SystemClock.uptimeMillis() }
+                }
+            } catch (e: Exception) { capturing = false; finishWaiting(JSONObject().put("ok", false).put("error", "Live Assist ended")) }
+        }
+    }
+
     private fun process(r: AccessibilityService.ScreenshotResult, t0: Long, t1: Long, forced: Boolean) {
         val hw = Bitmap.wrapHardwareBuffer(r.hardwareBuffer, r.colorSpace) ?: error("no bitmap")
         val sw = hw.copy(Bitmap.Config.ARGB_8888, false)
         hw.recycle()
         r.hardwareBuffer.close()
+        processBitmap(sw, t0, t1, forced)
+    }
+
+    private fun processBitmap(sw: Bitmap, t0: Long, t1: Long, forced: Boolean) {
         shots++
         val w = VIEW_WIDTH
         val h = Math.round(sw.height * (VIEW_WIDTH / sw.width.toFloat()))
-        val scaled = Bitmap.createScaledBitmap(sw, w, h, true)
-        sw.recycle()
+        val scaled = if (sw.width == w && sw.height == h) sw else Bitmap.createScaledBitmap(sw, w, h, true).also { sw.recycle() }
         val print = Fingerprint.of(scaled)
         val same = Fingerprint.same(lastPrint, print)
         val prev = latest
@@ -191,7 +227,7 @@ internal class LiveCapture(
         bytesTotal += file.length()
         val frame = JSONObject().put("ok", true).put("image", id).put("width", w).put("height", h)
             .put("version", version).put("bytes", file.length()).put("captureMs", t1 - t0).put("encodeMs", t2 - t1)
-            .put("at", System.currentTimeMillis()).put("fresh", true)
+            .put("at", System.currentTimeMillis()).put("fresh", true).put("shared", ScreenShare.active)
         latest = frame
         finishWaiting(frame)
         if (!forced) onFrame(frame)

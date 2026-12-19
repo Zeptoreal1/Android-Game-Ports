@@ -1,7 +1,7 @@
 name: chat_fusion
 description: "Chat Fusion — ChatGPT with tools on your phone (Flutter, Material 3 Expressive)."
 publish_to: 'none'
-version: 4.11.0+115
+version: 5.0.0+116
 
 environment:
   sdk: ^3.14.3
@@ -43,3 +43,9 @@ flutter:
           weight: 700
   assets:
     - assets/bridge/
+
+# Patched copy: handles a crashed or killed WebView renderer instead of ending the app
+# (third_party/webview_flutter_android/.../RenderGone.java).
+dependency_overrides:
+  webview_flutter_android:
+    path: third_party/webview_flutter_android

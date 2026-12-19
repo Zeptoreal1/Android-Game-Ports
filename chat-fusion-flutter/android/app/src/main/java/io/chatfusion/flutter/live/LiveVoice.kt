@@ -54,7 +54,7 @@ internal class LiveVoice(private val context: Context, private val events: Event
         private set
     @Volatile private var speakingNow = false
     @Volatile private var bargeThread: Thread? = null
-    private var restartDelay = 150L
+    private var restartDelay = 40L
 
     val available get() = SpeechRecognizer.isRecognitionAvailable(context) &&
         context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -116,7 +116,9 @@ internal class LiveVoice(private val context: Context, private val events: Event
         speakingNow = false
         stopBargeIn()
         events.speaking(false)
-        if (!muted && !closed) main.postDelayed({ if (!speakingNow) listen() }, 250)
+        // Listen again at once: the person usually starts talking the moment the reply ends
+        // (or is already talking, when they interrupted it).
+        if (!muted && !closed) main.postDelayed({ if (!speakingNow) listen() }, 30)
     }
 
     // ---- recognition ---------------------------------------------------------------------
@@ -147,7 +149,7 @@ internal class LiveVoice(private val context: Context, private val events: Event
     }
 
     private val listener = object : RecognitionListener {
-        override fun onReadyForSpeech(p: Bundle?) { restartDelay = 150L }
+        override fun onReadyForSpeech(p: Bundle?) { restartDelay = 40L; events.state("Listening") }
         override fun onBeginningOfSpeech() { events.state("Hearing you") }
         override fun onRmsChanged(db: Float) {
             // The recogniser reports one level (about -2 to 10 dB); spread it over the bars.
@@ -155,14 +157,18 @@ internal class LiveVoice(private val context: Context, private val events: Event
             events.level(doubleArrayOf(v * .55, v * .85, v, v * .8, v * .5))
         }
         override fun onBufferReceived(b: ByteArray?) {}
-        override fun onEndOfSpeech() { events.state("Thinking") }
+        override fun onEndOfSpeech() { events.state("Got it") }
         override fun onError(error: Int) {
             listening = false
             events.level(DoubleArray(VoiceSpectrum.BANDS))
             if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) { events.state("Microphone not allowed"); return }
             if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) runCatching { recognizer?.destroy() }.also { recognizer = null }
             // No match / silence are normal in a continuous session: listen again.
-            if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) restartDelay = 150L
+            if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) restartDelay = 40L
+            // The recogniser can wedge (client/server errors): make a fresh one.
+            if (error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_SERVER || error == 11 /* SERVER_DISCONNECTED */) {
+                runCatching { recognizer?.destroy() }; recognizer = null
+            }
             retry()
         }
         override fun onPartialResults(b: Bundle?) {
@@ -174,7 +180,7 @@ internal class LiveVoice(private val context: Context, private val events: Event
             events.level(DoubleArray(VoiceSpectrum.BANDS))
             val t = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
             if (t.isNotBlank()) events.heard(t, true)
-            restartDelay = 150L
+            restartDelay = 40L
             retry()
         }
         override fun onEvent(type: Int, p: Bundle?) {}

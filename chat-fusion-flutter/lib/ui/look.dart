@@ -111,6 +111,50 @@ Color inkOn(Color c) => c.computeLuminance() > .45 ? const Color(0xFF15171A) : C
 
 /// The scheme with the look's colour overrides: each set role replaces the generated one, and
 /// the text role on it follows (readable) unless that is set too.
+/// Chat On Steroids' palette (its styles.css variables): page, sunk sidebar, card, popover and
+/// hover greys; soft blue accent; green/red/amber states.
+ColorScheme steroidsScheme(Brightness b) => b == Brightness.dark
+    ? const ColorScheme(
+        brightness: Brightness.dark,
+        primary: Color(0xFFB0CBED), onPrimary: Color(0xFF0F1B29),
+        primaryContainer: Color(0xFF25313F), onPrimaryContainer: Color(0xFFD6E4F6),
+        secondary: Color(0xFFB5B7B3), onSecondary: Color(0xFF181818),
+        secondaryContainer: Color(0xFF30322F), onSecondaryContainer: Color(0xFFECEEEB),
+        tertiary: Color(0xFF63C795), onTertiary: Color(0xFF0B1F15),
+        tertiaryContainer: Color(0xFF10201A), onTertiaryContainer: Color(0xFFA6E6C4),
+        error: Color(0xFFEF8A8A), onError: Color(0xFF2A0D0F),
+        errorContainer: Color(0xFF241416), onErrorContainer: Color(0xFFF6C4C4),
+        surface: Color(0xFF181818), onSurface: Color(0xFFECEEEB), onSurfaceVariant: Color(0xFFB5B7B3),
+        surfaceDim: Color(0xFF141414), surfaceBright: Color(0xFF2C2D2C),
+        surfaceContainerLowest: Color(0xFF141414), surfaceContainerLow: Color(0xFF20221F),
+        surfaceContainer: Color(0xFF262725), surfaceContainerHigh: Color(0xFF2C2D2C),
+        surfaceContainerHighest: Color(0xFF30322F),
+        outline: Color(0xFF8F9488), outlineVariant: Color(0xFF323430),
+        shadow: Color(0xFF000000), scrim: Color(0xFF000000),
+        inverseSurface: Color(0xFFECEEEB), onInverseSurface: Color(0xFF181818), inversePrimary: Color(0xFF486F9D),
+        surfaceTint: Color(0x00000000),
+      )
+    : const ColorScheme(
+        brightness: Brightness.light,
+        primary: Color(0xFF486F9D), onPrimary: Color(0xFFFFFFFF),
+        primaryContainer: Color(0xFFEAF1F9), onPrimaryContainer: Color(0xFF1D3550),
+        secondary: Color(0xFF56565E), onSecondary: Color(0xFFFFFFFF),
+        secondaryContainer: Color(0xFFF0F0F2), onSecondaryContainer: Color(0xFF0C0C0E),
+        tertiary: Color(0xFF1F7A4D), onTertiary: Color(0xFFFFFFFF),
+        tertiaryContainer: Color(0xFFEEF6F1), onTertiaryContainer: Color(0xFF0E3B25),
+        error: Color(0xFFB4262C), onError: Color(0xFFFFFFFF),
+        errorContainer: Color(0xFFFBF0F0), onErrorContainer: Color(0xFF5E1216),
+        surface: Color(0xFFF4F4F5), onSurface: Color(0xFF0C0C0E), onSurfaceVariant: Color(0xFF56565E),
+        surfaceDim: Color(0xFFE9E9EC), surfaceBright: Color(0xFFFFFFFF),
+        surfaceContainerLowest: Color(0xFFFFFFFF), surfaceContainerLow: Color(0xFFF7F7F8),
+        surfaceContainer: Color(0xFFFFFFFF), surfaceContainerHigh: Color(0xFFFFFFFF),
+        surfaceContainerHighest: Color(0xFFF0F0F2),
+        outline: Color(0xFF6F6F78), outlineVariant: Color(0xFFE7E7EA),
+        shadow: Color(0xFF0C0C0E), scrim: Color(0xFF000000),
+        inverseSurface: Color(0xFF0C0C0E), onInverseSurface: Color(0xFFF4F4F5), inversePrimary: Color(0xFFB0CBED),
+        surfaceTint: Color(0x00000000),
+      );
+
 ColorScheme applyLookColors(ColorScheme s, Map<String, int> cols) {
   if (cols.isEmpty) return s;
   Color? g(String k) => cols[k] == null ? null : Color(cols[k]!);

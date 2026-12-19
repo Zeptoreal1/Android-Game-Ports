@@ -23,8 +23,15 @@ import io.chatfusion.flutter.MainActivity
 class LiveService : Service() {
     companion object {
         private const val END = "io.chatfusion.flutter.END_LIVE"
+        private const val SHARE = "io.chatfusion.flutter.SHARE_SCREEN"
         @Volatile var running = false
             private set
+
+        /** Starts (or re-types) the service for screen sharing; it then begins the projection. */
+        fun startSharing(c: Context) {
+            try { c.startForegroundService(Intent(c, LiveService::class.java).setAction(SHARE)) }
+            catch (e: Exception) { Log.w("ChatFusion", "share service", e); ScreenShare.begin(c) }
+        }
 
         fun start(c: Context, on: Boolean) {
             val i = Intent(c, LiveService::class.java)
@@ -54,27 +61,28 @@ class LiveService : Service() {
         val n = Notification.Builder(this, "live")
             .setSmallIcon(android.R.drawable.ic_menu_view)
             .setContentTitle("Live Assist is on")
-            .setContentText(if (mic) "Chat Fusion can see your screen and hear you" else "Chat Fusion can see your screen")
+            .setContentText(if (mic) "Chat Fusion is sharing your screen and can hear you" else "Chat Fusion is sharing your screen")
             .setContentIntent(open).setOngoing(true)
             .addAction(Notification.Action.Builder(null, "End", end).build())
             .build()
+        val share = intent?.action == SHARE || ScreenShare.active
         try {
-            when {
-                Build.VERSION.SDK_INT >= 34 && mic -> startForeground(8, n,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-                Build.VERSION.SDK_INT >= 34 -> startForeground(8, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-                Build.VERSION.SDK_INT >= 30 && mic -> startForeground(8, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-                else -> startForeground(8, n)
-            }
+            if (Build.VERSION.SDK_INT >= 30) {
+                var types = if (mic) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
+                if (share) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                if (Build.VERSION.SDK_INT >= 34) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                if (types == 0) startForeground(8, n) else startForeground(8, n, types)
+            } else startForeground(8, n)
         } catch (e: Exception) {
             Log.w("ChatFusion", "live foreground", e)
             if (Build.VERSION.SDK_INT >= 34) runCatching { startForeground(8, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) }
         }
+        if (intent?.action == SHARE) { running = true; ScreenShare.begin(this); return START_NOT_STICKY }
         running = true
-        if (!LiveSession.active) { stopSelf(); running = false }
+        if (!LiveSession.active && !ScreenShare.active) { stopSelf(); running = false }
         return START_NOT_STICKY
     }
 
-    override fun onDestroy() { running = false; super.onDestroy() }
+    override fun onDestroy() { running = false; ScreenShare.stop(false); super.onDestroy() }
     override fun onBind(i: Intent?): IBinder? = null
 }

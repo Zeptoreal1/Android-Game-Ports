@@ -65,12 +65,13 @@ class ChatGptPage {
   }
 
   /// Runs `__fusion.<expr>` and returns its JSON result as a map.
-  Future<Map<String, dynamic>> call(String expr) async {
+  Future<Map<String, dynamic>> call(String expr, {Duration timeout = const Duration(seconds: 8)}) async {
     if (_disposed) return {'ok': false, 'error': 'page closed'};
     final js = "(function(){try{if(!window.__fusion)return JSON.stringify({ok:false,loading:true,error:'page loading'});"
         'return JSON.stringify($expr);}catch(e){return JSON.stringify({ok:false,error:String(e)});}})()';
     try {
-      Object? v = await controller.runJavaScriptReturningResult(js);
+      // A page whose renderer died never answers: give up instead of waiting forever.
+      Object? v = await controller.runJavaScriptReturningResult(js).timeout(timeout);
       // Android returns the JSON string itself, sometimes quoted once more.
       for (var i = 0; i < 2 && v is String; i++) {
         try {
@@ -87,6 +88,17 @@ class ChatGptPage {
   }
 
   Future<Map<String, dynamic>> status() => call('__fusion.status()');
+
+  /// Whether the page still runs scripts (false after its renderer died).
+  Future<bool> alive() async {
+    if (_disposed) return false;
+    try {
+      await controller.runJavaScriptReturningResult('1').timeout(const Duration(seconds: 2));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
   Future<Map<String, dynamic>> send(String text) => call('__fusion.send(${jsonEncode(text)})');
   /// Downloads an image the page shows, with the page's own sign-in (base64 + type).
   Future<Map<String, dynamic>> fetchImage(String url) async {

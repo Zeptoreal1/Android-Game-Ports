@@ -329,7 +329,7 @@
       if (out.length && out[out.length - 1] === t) continue;
       out.push(t);
     }
-    return out.join('\n').slice(-700);
+    return out.join('\n').slice(-8000);
   }
   function busy() {
     var s = $(STOP);

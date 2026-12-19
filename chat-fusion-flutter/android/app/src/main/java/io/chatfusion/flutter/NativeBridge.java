@@ -199,6 +199,8 @@ public class NativeBridge {
         io.chatfusion.flutter.live.LiveSession.setEmitter((t, j) -> act.emit(t, j));
         io.chatfusion.flutter.live.LiveSession.start(p, optsJson, liveReply(cb));
     }
+    @JavascriptInterface public void liveShare(String cb) { act.shareScreen(cb); }
+    @JavascriptInterface public void liveShareStop() { io.chatfusion.flutter.live.ScreenShare.stop(false); }
     @JavascriptInterface public void liveEnd() { io.chatfusion.flutter.live.LiveSession.end("app"); }
     @JavascriptInterface public void liveSet(String key, boolean on) { io.chatfusion.flutter.live.LiveSession.set(key, on); }
     @JavascriptInterface public void liveFrame(boolean force, String cb) { io.chatfusion.flutter.live.LiveSession.frame(force, liveReply(cb)); }

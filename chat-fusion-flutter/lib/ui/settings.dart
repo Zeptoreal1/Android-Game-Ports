@@ -8,6 +8,7 @@ import 'chat.dart' show modeIcons, modeBlurbs;
 import 'expressive.dart';
 import 'look.dart';
 import 'gallery.dart';
+import 'sidebar.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -30,7 +31,7 @@ class SettingsScreen extends StatelessWidget {
         return Scaffold(
           backgroundColor: surfaceOf(context),
           body: CustomScrollView(slivers: [
-            SliverAppBar.large(title: const Text('Settings'), backgroundColor: surfaceOf(context)),
+            SliverAppBar.large(leading: const SidebarButton(), title: const Text('Settings'), backgroundColor: surfaceOf(context)),
             // Built in full (not lazily), so app_highlight can scroll to any section.
             SliverToBoxAdapter(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               HighlightTarget(id: 'settings.account', child: Group(title: 'ChatGPT account', icon: Icons.account_circle_outlined, children: [
@@ -142,12 +143,15 @@ class SettingsScreen extends StatelessWidget {
               ])),
               HighlightTarget(id: 'settings.appearance', child: Group(title: 'Appearance', icon: Icons.palette_outlined, children: [
                 HighlightTarget(id: 'settings.dark', child: SwitchListTile(title: const Text('Dark theme'), value: s.dark, onChanged: (v) => engine.update((x) => x.dark = v))),
-                HighlightTarget(id: 'settings.wallpaper', child: SwitchListTile(title: const Text('Wallpaper colours'), subtitle: const Text("Material You: match your phone's colours"),
+                HighlightTarget(id: 'settings.steroids', child: SwitchListTile(title: const Text('Chat On Steroids colours'),
+                    subtitle: const Text('The original greys and soft blue accent (off: your own colours)'),
+                    value: s.steroids, onChanged: (v) => engine.update((x) => x.steroids = v))),
+                if (!s.steroids) HighlightTarget(id: 'settings.wallpaper', child: SwitchListTile(title: const Text('Wallpaper colours'), subtitle: const Text("Material You: match your phone's colours"),
                     value: s.dynamicColor, onChanged: (v) => engine.update((x) => x.dynamicColor = v))),
                 AnimatedSize(
                   duration: const Duration(milliseconds: 380),
                   curve: springDefault,
-                  child: s.dynamicColor
+                  child: s.dynamicColor || s.steroids
                       ? const SizedBox(width: double.infinity)
                       : HighlightTarget(id: 'settings.accent', child: Padding(
                           padding: const EdgeInsets.all(16),

@@ -13,6 +13,7 @@ import 'space.dart';
 import 'settings.dart';
 import 'tools.dart';
 import 'look.dart';
+import 'sidebar.dart';
 
 /// Which tab the floating pill shows; other screens switch tabs through this.
 final tab = ValueNotifier<int>(0);
@@ -40,14 +41,6 @@ class _AppShellState extends State<AppShell> {
   StreamSubscription<String>? _toasts;
   Timer? _signInWatch;
 
-  static const _dests = [
-    (Icons.chat_bubble_outline_rounded, Icons.chat_bubble_rounded, 'Chat'),
-    (Icons.forum_outlined, Icons.forum_rounded, 'Chats'),
-    (Icons.folder_outlined, Icons.folder_rounded, 'Space'),
-    (Icons.phone_android_outlined, Icons.phone_android_rounded, 'Phone'),
-    (Icons.handyman_outlined, Icons.handyman_rounded, 'Tools'),
-    (Icons.tune_outlined, Icons.tune_rounded, 'Settings'),
-  ];
 
   @override
   void initState() {
@@ -139,22 +132,16 @@ class _AppShellState extends State<AppShell> {
               child: IgnorePointer(
                 ignoring: shown,
                 child: AppBackdrop(child: Scaffold(
+                  key: shellKey,
                   backgroundColor: Colors.transparent,
-                  extendBody: true,
+                  drawer: const Sidebar(),
+                  drawerEdgeDragWidth: 36,
+                  drawerScrimColor: Colors.black.withValues(alpha: .45),
                   body: KeyboardState(
                     open: keyboard,
-                    child: IndexedStack(index: tab.value, children: const [
+                    child: _Switcher(index: tab.value, children: const [
                       ChatScreen(), ChatsScreen(), SpaceScreen(), PhoneScreen(), ToolsScreen(), SettingsScreen(),
                     ]),
-                  ),
-                  bottomNavigationBar: AnimatedSlide(
-                    offset: keyboard ? const Offset(0, 1.6) : Offset.zero,
-                    duration: const Duration(milliseconds: 280),
-                    curve: Curves.easeOutCubic,
-                    child: _PillBar(index: tab.value, dests: _dests, onTap: (i) {
-                      HapticFeedback.selectionClick();
-                      tab.value = i;
-                    }),
                   ),
                 )),
               ),
@@ -167,93 +154,36 @@ class _AppShellState extends State<AppShell> {
   }
 }
 
-/// M3 Expressive floating toolbar used as navigation: a pill that floats above content, the
-/// selected item grows into a labelled pill with a spring.
-class _PillBar extends StatelessWidget {
-  const _PillBar({required this.index, required this.dests, required this.onTap});
+/// The top-level screens, kept alive (an IndexedStack), with the screen that comes in fading
+/// and sliding up a little on a spring.
+class _Switcher extends StatefulWidget {
+  const _Switcher({required this.index, required this.children});
   final int index;
-  final List<(IconData, IconData, String)> dests;
-  final ValueChanged<int> onTap;
-
+  final List<Widget> children;
   @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final running = engine.chats.where((c) => c.running).length;
-    final waiting = engine.approvals.length;
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-        child: Center(
-          heightFactor: 1,
-          child: FittedBox(fit: BoxFit.scaleDown, child: Material(
-            color: cs.surfaceContainerHighest,
-            elevation: 3,
-            shadowColor: cs.shadow.withValues(alpha: .35),
-            shape: const StadiumBorder(),
-            child: Padding(
-              padding: const EdgeInsets.all(6),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                for (var i = 0; i < dests.length; i++)
-                  HighlightTarget(
-                    id: 'tab.${dests[i].$3.toLowerCase()}',
-                    child: _PillItem(
-                      icon: dests[i].$1, selectedIcon: dests[i].$2, label: dests[i].$3, selected: i == index, onTap: () => onTap(i),
-                      badge: i == 0 && waiting > 0 ? '$waiting' : i == 1 && running > 0 ? '$running' : null,
-                    ),
-                  ),
-              ]),
-            ),
-          )),
-        ),
-      ),
-    );
-  }
+  State<_Switcher> createState() => _SwitcherState();
 }
 
-class _PillItem extends StatelessWidget {
-  const _PillItem({required this.icon, required this.selectedIcon, required this.label, required this.selected, required this.onTap, this.badge});
-  final IconData icon, selectedIcon;
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-  final String? badge;
+class _SwitcherState extends State<_Switcher> with SingleTickerProviderStateMixin {
+  late final _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 420), value: 1);
+  @override
+  void didUpdateWidget(_Switcher old) {
+    super.didUpdateWidget(old);
+    if (old.index != widget.index) _c.forward(from: 0);
+  }
 
   @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final t = Theme.of(context).textTheme;
-    return Semantics(
-      selected: selected,
-      button: true,
-      label: label,
-      child: InkWell(
-        onTap: onTap,
-        customBorder: const StadiumBorder(),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 420),
-          curve: const SpringCurve(damping: .72),
-          height: 48,
-          padding: EdgeInsets.symmetric(horizontal: selected ? 16 : 11),
-          decoration: ShapeDecoration(shape: const StadiumBorder(), color: selected ? cs.primary : Colors.transparent),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Badge(
-              isLabelVisible: badge != null,
-              label: Text(badge ?? ''),
-              child: Icon(selected ? selectedIcon : icon, size: 22, color: selected ? cs.onPrimary : cs.onSurfaceVariant),
-            ),
-            AnimatedSize(
-              duration: const Duration(milliseconds: 420),
-              curve: const SpringCurve(damping: .72),
-              child: selected
-                  ? Padding(padding: const EdgeInsets.only(left: 8), child: Text(label, style: t.labelLarge?.copyWith(color: cs.onPrimary, fontWeight: FontWeight.w600)))
-                  : const SizedBox.shrink(),
-            ),
-          ]),
-        ),
-      ),
-    );
-  }
+  void dispose() { _c.dispose(); super.dispose(); }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+        animation: _c,
+        builder: (_, child) {
+          final v = const SpringCurve(damping: .8).transform(_c.value);
+          return Opacity(opacity: (.2 + .8 * _c.value).clamp(0, 1), child: Transform.translate(offset: Offset(0, (1 - v) * 18), child: child));
+        },
+        child: IndexedStack(index: widget.index, children: widget.children),
+      );
 }
 
 class _PageBar extends StatelessWidget {

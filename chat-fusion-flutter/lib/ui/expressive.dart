@@ -93,8 +93,9 @@ class _SegmentState extends State<_Segment> {
 /// Send ↔ stop button that morphs its shape: a circle to send, a rounded square while
 /// ChatGPT works (stop), and it squishes under the finger.
 class MorphSendButton extends StatefulWidget {
-  const MorphSendButton({super.key, required this.running, required this.enabled, required this.onSend, required this.onStop});
+  const MorphSendButton({super.key, required this.running, required this.enabled, required this.onSend, required this.onStop, this.size = 56});
   final bool running, enabled;
+  final double size;
   final VoidCallback onSend, onStop;
   @override
   State<MorphSendButton> createState() => _MorphSendButtonState();
@@ -106,7 +107,8 @@ class _MorphSendButtonState extends State<MorphSendButton> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final on = widget.running || widget.enabled;
-    final radius = _down ? 12.0 : widget.running ? 16.0 : 28.0;
+    final z = widget.size;
+    final radius = _down ? z * .22 : widget.running ? z * .3 : z / 2;
     return Semantics(
       button: true,
       label: widget.running ? 'Stop' : 'Send',
@@ -122,8 +124,8 @@ class _MorphSendButtonState extends State<MorphSendButton> {
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 420),
             curve: springBouncy,
-            width: 56,
-            height: 56,
+            width: z,
+            height: z,
             decoration: BoxDecoration(
               color: on ? (widget.running ? cs.secondaryContainer : cs.primary) : cs.onSurface.withValues(alpha: .12),
               borderRadius: BorderRadius.circular(radius),
@@ -132,7 +134,7 @@ class _MorphSendButtonState extends State<MorphSendButton> {
               duration: const Duration(milliseconds: 260),
               transitionBuilder: (c, a) => RotationTransition(turns: Tween(begin: .75, end: 1.0).animate(a), child: ScaleTransition(scale: a, child: c)),
               child: Icon(widget.running ? Icons.stop_rounded : Icons.arrow_upward_rounded,
-                  key: ValueKey(widget.running), size: 26,
+                  key: ValueKey(widget.running), size: z * .48,
                   color: on ? (widget.running ? cs.onSecondaryContainer : cs.onPrimary) : cs.onSurface.withValues(alpha: .38)),
             ),
           ),

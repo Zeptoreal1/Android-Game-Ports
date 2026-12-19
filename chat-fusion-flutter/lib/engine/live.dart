@@ -13,6 +13,9 @@ class LiveState {
   bool on = false;
   String? chatId;
   bool observing = true, interactive = true, muted = false, speaking = false;
+  /// Real screen sharing (Android's "share your screen") is on: frames are instant and
+  /// games/video changes are seen. Off = accessibility screenshots.
+  bool shared = false;
   String heard = ''; // the words being recognised right now
   String status = '';
   DateTime? started;
@@ -21,6 +24,10 @@ class LiveState {
   String app = '';
   List<Map<String, dynamic>> nodes = []; // the elements the AI saw last (for confirmations)
   Map<String, dynamic> stats = {};
+  /// live_watch: the AI is told about screen changes on its own until this time.
+  DateTime? watchUntil;
+  String watchFor = '';
+  DateTime lastAuto = DateTime.fromMillisecondsSinceEpoch(0);
   /// The app the AI last saw a picture of (a new app always gets one).
   String imageApp = '';
   /// The chat's model and effort before Live switched them to the fast setting.
@@ -107,6 +114,9 @@ String speakable(String reply) {
   return s.length > 600 ? '${s.substring(0, 600)}…' : s;
 }
 
+/// A Live reply that means "nothing to say" (live_watch turns), never spoken.
+bool isQuiet(String say) => RegExp(r'^\W*\(?quiet\)?\W*$', caseSensitive: false).hasMatch(say.trim());
+
 extension LiveAssist on Engine {
   Chat? get liveChat => live.on ? byId(live.chatId) : null;
 
@@ -122,6 +132,7 @@ extension LiveAssist on Engine {
         'live_arrow {from: [x, y], to: [x, y], label?} — draw a temporary arrow',
         'live_label {x, y, text} — a short temporary caption on screen',
         'live_clear {} — remove drawings',
+        'live_watch {seconds?: 120, for} — keep watching on your own (a game, a video, a download, the other player\'s move): whenever the screen changes you get a new turn with the screen, at most every 4 s, until the time is up or the person speaks. seconds: 0 stops watching. Reply exactly (quiet) when a change needs no comment.',
         'live_confirm {question, seconds?: 0} — ask the person before something consequential; seconds > 0 goes ahead unless they stop it',
       ];
 
@@ -129,6 +140,8 @@ extension LiveAssist on Engine {
         '- Mode: LIVE ASSIST. You see the phone screen continuously and talk with the person by voice and text. Their spoken words arrive as messages; your reply text is read aloud, so keep it short and conversational (one to three sentences), no Markdown.',
         '- BE FAST, like a person using the phone: write one short sentence, then the tool blocks. Each block runs the moment you finish writing it, while you keep writing. Chain every step you can predict in ONE reply (e.g. tap the search box, type, press enter, tap the first result) instead of one step per message; only stop to look when you cannot predict the next screen. Prefer exact coordinates from the element list.',
         '- Each message ends with a [Live screen] note with the on-screen elements and their bounds. A screenshot comes with it only when it adds something (a new app, few readable elements); ask with live_look {force: true} when you must see the picture. Call live_look when you need a fresh look after acting.',
+        '- KEEP GOING ON YOUR OWN: finish the whole task without waiting for the person between steps. Do not end a reply with a question unless you truly need an answer. When the task is to follow something that changes by itself (a game, a match, a video, a page loading), call live_watch so you are woken on changes and can comment or act straight away.',
+        '- Opening an app: use phone_open_app; your cursor leaves this app, goes Home and taps the icon, visibly.',
         '- Show before you do: your cursor glides to every tap (live_tap, live_swipe, phone_tap all move it visibly). Use live_point / live_highlight / live_arrow at the exact element when explaining. Type with live_type, keys with live_key. phone_open_app opens an app by going Home and tapping its icon with your cursor.',
         '- The person can use the phone at the same time and always has priority: if an action is refused because they touched the screen, look again and adapt. If they paused watching or turned actions off, respect it.',
         '- Before sending, posting, buying, paying, deleting or anything hard to undo, the app pauses for the person to review; say what you are about to do. Never type passwords, payment details or one-time codes.',
@@ -153,6 +166,9 @@ extension LiveAssist on Engine {
       }
     }
     if (c.mode != 'live') setMode(c, 'live');
+    // Share the whole screen (Android asks once per session). If the person says no, Live still
+    // works with accessibility screenshots, only slower and blind to games and video.
+    final share = await Native.async('liveShare', const [], const Duration(minutes: 2));
     final r = await Native.async('liveStart', [jsonEncode({'voice': settings.liveVoice, 'interactive': settings.phoneAct != 'off', 'maxMinutes': settings.liveMinutes})], const Duration(seconds: 15));
     if (r['ok'] != true) return r;
     live
@@ -164,6 +180,7 @@ extension LiveAssist on Engine {
       ..started = DateTime.now()
       ..sentVersion = -1
       ..imageApp = ''
+      ..shared = share['ok'] == true
       ..heard = ''
       ..status = r['voiceAvailable'] == true || !settings.liveVoice ? 'Listening' : 'Voice unavailable — type instead';
     // Live answers in about a second only without long thinking: use the fast setting while
@@ -174,7 +191,7 @@ extension LiveAssist on Engine {
       c.model = fast.$1;
       c.effort = fast.$2;
     }
-    push(c, Item(kind: 'note', text: 'Live Assist started${fast != null ? ' · fast replies (${modelById(fast.$1).label}${fast.$2.isEmpty ? '' : ' ${fast.$2}'}) until it ends' : ''} · sharing the screen${settings.liveVoice && r['voiceAvailable'] == true ? ' and microphone' : ''}. End it from the pill or the notification.', status: 'live'));
+    push(c, Item(kind: 'note', text: 'Live Assist started${fast != null ? ' · fast replies (${modelById(fast.$1).label}${fast.$2.isEmpty ? '' : ' ${fast.$2}'}) until it ends' : ''} · ${live.shared ? 'sharing the screen' : 'watching with screenshots (screen sharing ${share['cancelled'] == true || share['shared'] == false ? 'not allowed' : 'unavailable'})'}${settings.liveVoice && r['voiceAvailable'] == true ? ' and microphone' : ''}. End it from the pill or the notification.', status: 'live'));
     touch(c);
     return r;
   }
@@ -188,6 +205,8 @@ extension LiveAssist on Engine {
     if (!live.on) return;
     final c = liveChat;
     live.on = false;
+    live.shared = false;
+    live.watchUntil = null;
     live.heard = '';
     final secs = seconds ?? DateTime.now().difference(live.started ?? DateTime.now()).inSeconds;
     if (c != null) {
@@ -233,10 +252,16 @@ extension LiveAssist on Engine {
         live.interactive = d['interactive'] != false;
         live.muted = d['muted'] == true;
         touch();
+      case 'liveShare':
+        live.shared = d['on'] == true;
+        final c = liveChat;
+        if (c != null && !live.shared) push(c, Item(kind: 'note', text: 'Screen sharing stopped · Live keeps watching with screenshots.', status: 'live'));
+        touch();
       case 'liveEnded':
         _liveEnded('${d['reason'] ?? ''}', (d['seconds'] as num?)?.toInt());
       case 'liveFrame':
         live.frameVersion = (d['version'] as num?)?.toInt() ?? live.frameVersion;
+        _liveWatchTick();
       case 'liveSpeaking':
         live.speaking = d['on'] == true;
         touch();
@@ -249,6 +274,18 @@ extension LiveAssist on Engine {
         return false;
     }
     return true;
+  }
+
+  /// live_watch: a screen change wakes the AI (not while it works, speaks, or the person talks).
+  void _liveWatchTick() {
+    final c = liveChat, until = live.watchUntil;
+    if (c == null || until == null) return;
+    final now = DateTime.now();
+    if (now.isAfter(until)) { live.watchUntil = null; return; }
+    if (c.running || live.speaking || live.heard.isNotEmpty || !live.observing) return;
+    if (now.difference(live.lastAuto).inMilliseconds < 4000) return;
+    live.lastAuto = now;
+    _start(c, '[Live watch: the screen changed. You are watching for: ${live.watchFor.isEmpty ? 'anything relevant' : live.watchFor} (${until.difference(now).inSeconds} s left). Comment in one short sentence or act; reply exactly (quiet) if nothing matters.]');
   }
 
   // ---- per-turn screen context ----------------------------------------------------------
@@ -309,6 +346,7 @@ extension LiveAssist on Engine {
         'live_arrow' => 'Arrow${a['label'] != null ? ': ${a['label']}' : ''}',
         'live_label' => 'Label “${a['text']}”',
         'live_clear' => 'Clear drawings',
+        'live_watch' => _i(a['seconds'], 120) == 0 ? 'Stop watching' : 'Watch${a['for'] != null ? ' for ${a['for']}' : ''}',
         'live_confirm' => 'Ask: ${a['question']}',
         _ => '${a['tool']}',
       };
@@ -346,6 +384,13 @@ extension LiveAssist on Engine {
       case 'live_clear':
         Native.raw('liveClear');
         return {'ok': true};
+      case 'live_watch':
+        final secs = _i(a['seconds'], 120).clamp(0, 900);
+        live.watchUntil = secs == 0 ? null : DateTime.now().add(Duration(seconds: secs));
+        live.watchFor = '${a['for'] ?? ''}';
+        live.lastAuto = DateTime.now();
+        card.meta = secs == 0 ? 'stopped' : 'for $secs s';
+        return {'ok': true, 'watching': secs > 0, 'seconds': secs};
       case 'live_confirm':
         final r = await Native.async('liveConfirm', ['${a['question'] ?? 'Go ahead?'}', _i(a['seconds'], 0).clamp(0, 30)], const Duration(minutes: 5));
         return {'ok': true, 'allowed': r['allowed'] == true};

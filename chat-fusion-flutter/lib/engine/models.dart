@@ -31,6 +31,10 @@ class Item {
   /// Images ChatGPT made in this reply, saved as project files (paths).
   List<String>? images;
   bool streaming = false;
+  /// What ChatGPT showed while it reasoned before this reply (kept, shown folded above it).
+  String thought = '';
+  /// How long it thought, in seconds (0 = unknown).
+  int thoughtSecs = 0;
   final DateTime at;
   /// When a tool step finished (its start is [at]).
   DateTime? endedAt;
@@ -42,6 +46,8 @@ class Item {
         if (diffs != null) 'diffs': diffs!.map((d) => d.toJson()).toList(),
         if (files != null) 'files': files,
         if (images != null) 'images': images,
+        if (thought.isNotEmpty) 'thought': thought,
+        if (thoughtSecs > 0) 'thoughtSecs': thoughtSecs,
         if (endedAt != null) 'endedAt': endedAt!.millisecondsSinceEpoch,
         'at': at.millisecondsSinceEpoch,
       };
@@ -54,7 +60,9 @@ class Item {
         ..diffs = j['diffs'] is List ? [for (final d in j['diffs'] as List) if (d is Map) FileDiff.fromJson(d)] : null
         ..endedAt = j['endedAt'] is num ? DateTime.fromMillisecondsSinceEpoch((j['endedAt'] as num).toInt()) : null
         ..files = j['files'] is List ? [for (final f in j['files'] as List) if (f is Map) Map<String, dynamic>.from(f)] : null
-        ..images = j['images'] is List ? [for (final x in j['images'] as List) '$x'] : null;
+        ..images = j['images'] is List ? [for (final x in j['images'] as List) '$x'] : null
+        ..thought = '${j['thought'] ?? ''}'
+        ..thoughtSecs = (j['thoughtSecs'] as num?)?.toInt() ?? 0;
 
   /// After a restart nothing is still running: a step saved without a result was cut off.
   void reconcile() {
@@ -267,6 +275,8 @@ class Settings {
   bool autoInstant = true;
   bool dark = true;
   bool dynamicColor = true;
+  /// Chat On Steroids' own colours (its dark and light palettes) instead of wallpaper/seed colours.
+  bool steroids = true;
   int seed = 0xFF486F9D;
   int maxRounds = 0; // 0 = no limit
   bool signedIn = false;
@@ -312,7 +322,7 @@ class Settings {
   Map<String, dynamic> toJson() => {
         'write': write, 'exec': exec, 'phoneSee': phoneSee, 'phoneAct': phoneAct, 'files': files, 'shizuku': shizuku, 'read': read,
         'finish': finish, 'workers': workers, 'makeTools': makeTools, 'themeTool': themeTool, 'autoInstant': autoInstant, 'dark': dark,
-        'dynamicColor': dynamicColor, 'seed': seed, 'maxRounds': maxRounds, 'signedIn': signedIn, 'transport': transport,
+        'dynamicColor': dynamicColor, 'steroids': steroids, 'seed': seed, 'maxRounds': maxRounds, 'signedIn': signedIn, 'transport': transport,
         'mcpOn': mcpOn, 'mcpPort': mcpPort, 'mcpAskAll': mcpAskAll, 'tunnelUrl': tunnelUrl, 'persistent': persistent, 'returnToApp': returnToApp,
         'checkinMin': checkinMin, 'speakReplies': speakReplies, 'bubble': bubble, 'defaultMode': defaultMode,
         'alwaysBudget': alwaysBudget, 'retryLimit': retryLimit, 'taskMinutes': taskMinutes, 'githubUser': githubUser, 'customTools': customTools,
@@ -324,7 +334,7 @@ class Settings {
     write = v('write', write); exec = v('exec', exec); phoneSee = v('phoneSee', phoneSee); phoneAct = v('phoneAct', phoneAct);
     files = v('files', files); shizuku = v('shizuku', shizuku); read = v('read', read); finish = v('finish', finish);
     workers = v('workers', workers); makeTools = v('makeTools', makeTools); themeTool = v('themeTool', themeTool);
-    autoInstant = v('autoInstant', autoInstant); dark = v('dark', dark); dynamicColor = v('dynamicColor', dynamicColor);
+    autoInstant = v('autoInstant', autoInstant); dark = v('dark', dark); dynamicColor = v('dynamicColor', dynamicColor); steroids = v('steroids', steroids);
     seed = v('seed', seed); maxRounds = v('maxRounds', maxRounds); signedIn = v('signedIn', signedIn);
     transport = v('transport', transport); mcpOn = v('mcpOn', mcpOn); mcpPort = v('mcpPort', mcpPort); mcpAskAll = v('mcpAskAll', mcpAskAll);
     tunnelUrl = v('tunnelUrl', tunnelUrl); persistent = v('persistent', persistent); returnToApp = v('returnToApp', returnToApp); checkinMin = v('checkinMin', checkinMin);

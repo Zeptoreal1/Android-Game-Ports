@@ -8,6 +8,7 @@ import 'chat.dart';
 import 'expressive.dart';
 import 'shell.dart';
 import 'look.dart';
+import 'sidebar.dart';
 
 /// All chats: search, project filter, pinned and date groups, helpers nested under their lead.
 class ChatsScreen extends StatefulWidget {
@@ -68,7 +69,7 @@ class _ChatsScreenState extends State<ChatsScreen> {
             )),
           ),
           body: CustomScrollView(slivers: [
-            SliverAppBar.large(title: const Text('Chats'), backgroundColor: surfaceOf(context)),
+            SliverAppBar.large(leading: const SidebarButton(), title: const Text('Chats'), backgroundColor: surfaceOf(context)),
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),

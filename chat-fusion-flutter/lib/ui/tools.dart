@@ -11,6 +11,7 @@ import 'expressive.dart';
 import 'github_ui.dart';
 import 'markdown.dart';
 import 'look.dart';
+import 'sidebar.dart';
 
 /// Connect ChatGPT (MCP connector through a tunnel, as in Chat On Steroids) and the custom tool manager.
 class ToolsScreen extends StatefulWidget {
@@ -63,7 +64,7 @@ class _ToolsScreenState extends State<ToolsScreen> {
         return Scaffold(
           backgroundColor: surfaceOf(context),
           body: CustomScrollView(slivers: [
-            SliverAppBar.large(title: const Text('Tools'), backgroundColor: surfaceOf(context)),
+            SliverAppBar.large(leading: const SidebarButton(), title: const Text('Tools'), backgroundColor: surfaceOf(context)),
             SliverList.list(children: [
               const GitHubGroup(),
               Group(title: 'Connect ChatGPT', icon: Icons.hub_outlined, children: [

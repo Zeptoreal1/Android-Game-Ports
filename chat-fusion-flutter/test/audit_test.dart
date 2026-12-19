@@ -341,5 +341,19 @@ void main() {
     expect(liveNeedsPicture(rich, force: true, newApp: false), isTrue);
     expect(liveNeedsPicture(bare, force: false, newApp: false), isTrue);
   });
+  test('Live quiet replies are never spoken or shown', () {
+    expect(isQuiet('(quiet)'), isTrue);
+    expect(isQuiet('Quiet.'), isTrue);
+    expect(isQuiet('Queen trade: still up a bishop.'), isFalse);
+  });
+  test('reasoning keeps every line except bare status labels', () {
+    expect(Engine.reasoningOf('Thinking\nThought for 12s\nCompare the two moves\nStop\nKnight takes'), 'Compare the two moves\nKnight takes');
+  });
+  test('a reply keeps its thought across save and load', () {
+    final it = Item(kind: 'assistant', text: 'Hi')..thought = 'Plan the reply'..thoughtSecs = 7;
+    final back = Item.fromJson(Map<String, dynamic>.from(it.toJson()));
+    expect(back.thought, 'Plan the reply');
+    expect(back.thoughtSecs, 7);
+  });
 });
 }
