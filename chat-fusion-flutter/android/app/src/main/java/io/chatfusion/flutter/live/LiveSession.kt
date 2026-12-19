@@ -44,6 +44,8 @@ object LiveSession {
     private var controls: LiveControls? = null
     private var gesture: LiveGesture? = null
     private var capture: LiveCapture? = null
+    /** When the newest Live action started (uptime ms); changes after it are its effect. */
+    @Volatile private var lastActAt = 0L
     private var voice: LiveVoice? = null
     private var screenOff: BroadcastReceiver? = null
     private var pendingConfirm: Reply? = null
@@ -211,6 +213,12 @@ object LiveSession {
         c.frame(force) { reply.done(it.toString()) }
     }
 
+    /** Waits until the screen settles after the last Live action (see LiveCapture.settle). */
+    @JvmStatic fun settle(quietMs: Long, idleMs: Long, maxMs: Long, reply: Reply) {
+        val c = capture ?: return reply.done(fail("Live Assist is not running").toString())
+        c.settle(lastActAt, quietMs, idleMs, maxMs) { reply.done(it.toString()) }
+    }
+
     @JvmStatic fun stats(): String {
         val s = capture?.stats() ?: JSONObject()
         return state().put("seconds", if (active) (SystemClock.uptimeMillis() - startedAt) / 1000 else 0)
@@ -242,6 +250,7 @@ object LiveSession {
         val (_, height) = picture(a)
         val width = LiveCapture.VIEW_WIDTH
         val t0 = SystemClock.uptimeMillis()
+        lastActAt = t0
         ourActionUntil = t0 + 5_000
         val finish: (Boolean) -> Unit = { done ->
             ourActionUntil = SystemClock.uptimeMillis() + 700
@@ -269,7 +278,8 @@ object LiveSession {
     @JvmStatic fun type(text: String, replaceAll: Boolean, reply: Reply) = main.post {
         refuse()?.let { return@post reply.done(fail(it).toString()) }
         val a = ax ?: return@post reply.done(fail("Live Assist is not running.").toString())
-        ourActionUntil = SystemClock.uptimeMillis() + 1_500
+        lastActAt = SystemClock.uptimeMillis()
+        ourActionUntil = lastActAt + 1_500
         val r = LiveEditor.type(a, text, replaceAll)
         capture?.markDirty()
         reply.done(r.toString())
@@ -278,7 +288,8 @@ object LiveSession {
     @JvmStatic fun key(k: String, reply: Reply) = main.post {
         refuse()?.let { return@post reply.done(fail(it).toString()) }
         val a = ax ?: return@post reply.done(fail("Live Assist is not running.").toString())
-        ourActionUntil = SystemClock.uptimeMillis() + 1_500
+        lastActAt = SystemClock.uptimeMillis()
+        ourActionUntil = lastActAt + 1_500
         val r = when (k.lowercase()) {
             "back" -> JSONObject().put("ok", a.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
             "home" -> JSONObject().put("ok", a.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME))

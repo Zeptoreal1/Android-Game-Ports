@@ -303,5 +303,43 @@ void main() {
       expect(d.$2.length, greaterThan(2));
       expect(toolDraft('done\n```fusion-tool\n{"tool":"read"}\n```'), isNull);
     });
+  
+    test('tool calls are picked up the moment each block is complete while streaming', () {
+      const a = 'Opening the camera.\n```fusion-tool\n{"tool":"live_key","key":"home"}\n```\n';
+      expect(Engine.completeCalls(a).map((x) => x['tool']), ['live_key']);
+      // The second block is still being written: only the first is ready.
+      const b = '$a```fusion-tool\n{"tool":"live_tap","x":120,"y":8';
+      expect(Engine.completeCalls(b).length, 1);
+      const c = '$a```fusion-tool\n{"tool":"live_tap","x":120,"y":800,"what":"Camera"}\n```';
+      expect(Engine.completeCalls(c).map((x) => x['tool']), ['live_key', 'live_tap']);
+      // A block whose JSON is broken stops the scan (later blocks wait for the full reply).
+      expect(Engine.completeCalls('```fusion-tool\n{oops}\n```\n```fusion-tool\n{"tool":"read"}\n```'), isEmpty);
+    });
+
+    test('only phone, Live and read-only tools start early', () {
+      expect(Engine.earlyOk({'tool': 'live_tap'}), isTrue);
+      expect(Engine.earlyOk({'tool': 'phone_open_app'}), isTrue);
+      expect(Engine.earlyOk({'tool': 'read'}), isTrue);
+      expect(Engine.earlyOk({'tool': 'write'}), isFalse);
+      expect(Engine.earlyOk({'tool': 'session_finish'}), isFalse);
+      expect(Engine.earlyOk({'tool': 'phone_files', 'action': 'delete'}), isFalse);
+      expect(Engine.earlyOk({'tool': 'shizuku_exec'}), isFalse);
+    });
+
+    test('Live switches a thinking model to its fast setting', () {
+      expect(liveFastSetting('sol62', 'High'), ('sol62', 'Instant'));
+      expect(liveFastSetting('sol62', 'Instant'), isNull);
+      expect(liveFastSetting('instant', ''), isNull);
+      expect(liveFastSetting('pro6', ''), ('instant', ''));
+      expect(liveFastSetting('luna', 'Think'), ('luna', 'Default'));
+    });
+    test('Live sends a picture only when it adds something', () {
+    final rich = [for (var i = 0; i < 12; i++) <String, dynamic>{'i': i, 'text': 'Item $i'}];
+    final bare = [for (var i = 0; i < 12; i++) <String, dynamic>{'i': i, 'cls': 'View'}];
+    expect(liveNeedsPicture(rich, force: false, newApp: false), isFalse);
+    expect(liveNeedsPicture(rich, force: false, newApp: true), isTrue);
+    expect(liveNeedsPicture(rich, force: true, newApp: false), isTrue);
+    expect(liveNeedsPicture(bare, force: false, newApp: false), isTrue);
   });
+});
 }

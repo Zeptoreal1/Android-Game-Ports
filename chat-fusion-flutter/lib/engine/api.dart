@@ -138,7 +138,9 @@ extension ApiProvider on Engine {
       var lastPaint = DateTime.now();
       await for (final chunk in res.transform(utf8.decoder)) {
         if (rt.abort || rt.interrupt) break;
+        final before = out.length;
         for (final d in sse.add(chunk)) { out.write(d); }
+        if (out.length != before) _earlyScan(c, out.toString());
         if (out.isNotEmpty) {
           item ??= push(c, Item(kind: 'assistant')..streaming = true);
           if (DateTime.now().difference(lastPaint).inMilliseconds > 80) {

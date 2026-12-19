@@ -21,9 +21,33 @@ class LiveState {
   String app = '';
   List<Map<String, dynamic>> nodes = []; // the elements the AI saw last (for confirmations)
   Map<String, dynamic> stats = {};
+  /// The app the AI last saw a picture of (a new app always gets one).
+  String imageApp = '';
+  /// The chat's model and effort before Live switched them to the fast setting.
+  (String, String)? restore;
+}
+
+/// The fast model setting for Live on ChatGPT: the model's Instant effort if it has one,
+/// otherwise the Instant model. Null when the chat is already fast.
+(String, String)? liveFastSetting(String model, String effort) {
+  final m = models.where((x) => x.id == model).firstOrNull;
+  if (m == null || model == 'instant') return null;
+  if (m.efforts.contains('Instant')) return effort == 'Instant' ? null : (model, 'Instant');
+  if (model == 'luna') return effort == 'Default' || effort.isEmpty ? null : (model, 'Default');
+  return ('instant', '');
 }
 
 final live = LiveState();
+
+/// Whether a Live screen needs a picture, or its element list is enough. A picture costs an
+/// upload before ChatGPT can answer (seconds); text costs nothing. Pictures go with: a forced
+/// look, the first look at an app, and screens with little readable text (camera, games,
+/// photos, video, maps).
+bool liveNeedsPicture(List<Map<String, dynamic>> nodes, {required bool force, required bool newApp}) {
+  if (force || newApp) return true;
+  final labelled = nodes.where((n) => '${n['text'] ?? ''}'.trim().isNotEmpty || '${n['desc'] ?? ''}'.trim().isNotEmpty).length;
+  return labelled < 8;
+}
 
 /// Words that mark an action as consequential: these pause for review (Skydive does the same
 /// before sending messages or deleting). Payments, purchases and permanent deletions wait for an
@@ -87,7 +111,7 @@ extension LiveAssist on Engine {
   Chat? get liveChat => live.on ? byId(live.chatId) : null;
 
   List<String> liveToolLines(Chat c) => c.mode != 'live' ? const [] : [
-        'live_look {force?: false} — the current screen: a screenshot (only when it changed) and its elements. Picture coordinates are 720 px wide. Your own cursor (a small rounded arrow) can appear in it where you last pointed; it is not part of the app.',
+        'live_look {force?: false} — the current screen: its elements, plus a screenshot when the screen has little text or is a new app (force: true always adds one). Picture coordinates are 720 px wide. Your own cursor (a small rounded arrow) can appear in it where you last pointed; it is not part of the app.',
         'live_tap {x, y, what} — tap with the on-screen pointer; "what" names the target, e.g. "Send button"',
         'live_long_press {x, y, what}', 'live_double_tap {x, y, what}',
         'live_swipe {x1, y1, x2, y2, ms?: 300} — swipe or scroll',
@@ -103,7 +127,8 @@ extension LiveAssist on Engine {
 
   String liveText(Chat c) => [
         '- Mode: LIVE ASSIST. You see the phone screen continuously and talk with the person by voice and text. Their spoken words arrive as messages; your reply text is read aloud, so keep it short and conversational (one to three sentences), no Markdown.',
-        '- Each message ends with a [Live screen] note. A new screenshot is attached only when the screen changed. Call live_look when you need a fresh look after acting.',
+        '- BE FAST, like a person using the phone: write one short sentence, then the tool blocks. Each block runs the moment you finish writing it, while you keep writing. Chain every step you can predict in ONE reply (e.g. tap the search box, type, press enter, tap the first result) instead of one step per message; only stop to look when you cannot predict the next screen. Prefer exact coordinates from the element list.',
+        '- Each message ends with a [Live screen] note with the on-screen elements and their bounds. A screenshot comes with it only when it adds something (a new app, few readable elements); ask with live_look {force: true} when you must see the picture. Call live_look when you need a fresh look after acting.',
         '- Show before you do: your cursor glides to every tap (live_tap, live_swipe, phone_tap all move it visibly). Use live_point / live_highlight / live_arrow at the exact element when explaining. Type with live_type, keys with live_key. phone_open_app opens an app by going Home and tapping its icon with your cursor.',
         '- The person can use the phone at the same time and always has priority: if an action is refused because they touched the screen, look again and adapt. If they paused watching or turned actions off, respect it.',
         '- Before sending, posting, buying, paying, deleting or anything hard to undo, the app pauses for the person to review; say what you are about to do. Never type passwords, payment details or one-time codes.',
@@ -138,9 +163,18 @@ extension LiveAssist on Engine {
       ..muted = r['muted'] == true
       ..started = DateTime.now()
       ..sentVersion = -1
+      ..imageApp = ''
       ..heard = ''
       ..status = r['voiceAvailable'] == true || !settings.liveVoice ? 'Listening' : 'Voice unavailable — type instead';
-    push(c, Item(kind: 'note', text: 'Live Assist started · sharing the screen${settings.liveVoice && r['voiceAvailable'] == true ? ' and microphone' : ''}. End it from the pill or the notification.', status: 'live'));
+    // Live answers in about a second only without long thinking: use the fast setting while
+    // Live runs (ChatGPT provider), and put the chat's own setting back when it ends.
+    final fast = useApi ? null : liveFastSetting(c.model, c.effort);
+    if (fast != null) {
+      live.restore = (c.model, c.effort);
+      c.model = fast.$1;
+      c.effort = fast.$2;
+    }
+    push(c, Item(kind: 'note', text: 'Live Assist started${fast != null ? ' · fast replies (${modelById(fast.$1).label}${fast.$2.isEmpty ? '' : ' ${fast.$2}'}) until it ends' : ''} · sharing the screen${settings.liveVoice && r['voiceAvailable'] == true ? ' and microphone' : ''}. End it from the pill or the notification.', status: 'live'));
     touch(c);
     return r;
   }
@@ -165,6 +199,8 @@ extension LiveAssist on Engine {
         'accessibility off' => ' (phone control was turned off)',
         _ => ' ($reason)',
       };
+      final back = live.restore;
+      if (back != null) { c.model = back.$1; c.effort = back.$2; live.restore = null; }
       push(c, Item(kind: 'note', text: 'Live Assist ended$why after ${fmtMinutes((secs / 60).ceil())}. Screen sharing and the microphone are off.', status: 'live-end'));
     }
     touch(c);
@@ -238,13 +274,22 @@ extension LiveAssist on Engine {
       live.nodes = [for (final n in (tree['nodes'] as List? ?? [])) Map<String, dynamic>.from(n as Map)];
       live.app = '${tree['app'] ?? ''}';
     }
+    var pictured = false;
     if (changed) {
-      _rt(c).images.add('${frame['image']}');
+      final rt = _rt(c);
+      // Only the newest screen goes up with the next message: an older queued one is dropped.
+      if (rt.liveImage != null) { rt.images.remove(rt.liveImage); rt.liveImage = null; }
+      if (liveNeedsPicture(live.nodes, force: force, newApp: live.app != live.imageApp)) {
+        rt.liveImage = '${frame['image']}';
+        rt.images.add(rt.liveImage!);
+        live.imageApp = live.app;
+        pictured = true;
+      }
       live.sentVersion = version;
     }
     final view = tree['view'] is Map ? tree['view'] : {'width': frame['width'], 'height': frame['height']};
     final note = changed
-        ? '[Live screen v$version · ${live.app} · ${view['width']}×${view['height']} · screenshot attached · ${sw.elapsedMilliseconds} ms]\n${compactTree(live.nodes.take(160).toList())}'
+        ? '[Live screen v$version · ${live.app} · ${view['width']}×${view['height']} · ${pictured ? 'screenshot attached' : 'elements only (no picture, to stay fast: live_look {force: true} for one)'} · ${sw.elapsedMilliseconds} ms]\n${compactTree(live.nodes.take(160).toList())}'
         : '[Live screen v$version: unchanged since you last saw it${live.app.isEmpty ? '' : ' · ${live.app}'}]';
     return {'ok': true, 'changed': changed, 'version': version, 'note': note, 'image': changed ? frame['image'] : null};
   }
@@ -338,11 +383,18 @@ extension LiveAssist on Engine {
       _ => await Native.async('liveKey', ['${a['key'] ?? ''}'], const Duration(seconds: 15)),
     };
     if (r['ok'] != true) return r;
-    // Let the app react, then report whether the screen changed so the AI can adapt.
-    await Future.delayed(const Duration(milliseconds: 550));
+    // Wait only as long as the app takes to react (not a fixed time): about 180 ms after the
+    // screen stops changing, 350 ms if nothing changed, never more than 1.5 s.
+    final st = await Native.async('liveSettle', [180, 350, 1500], const Duration(seconds: 5));
+    final moved = st['changed'] == true;
+    // In a chain of actions only the last one looks at the new screen.
+    if (_rt(c).moreCalls) {
+      card.meta = '${r['ms'] ?? '?'} ms + ${st['waited'] ?? '?'} ms${moved ? ' · screen changed' : ''}';
+      return {'ok': true, 'ms': r['ms'], 'screen_changed': moved};
+    }
     final look = await _liveLook(c, force: false);
-    card.meta = '${r['ms'] ?? '?'} ms${look['changed'] == true ? ' · screen changed' : ' · no visible change'}';
-    return {'ok': true, 'ms': r['ms'], 'screen_changed': look['changed'] == true || live.frameVersion != before, 'screen': look['note']};
+    card.meta = '${r['ms'] ?? '?'} ms + ${st['waited'] ?? '?'} ms${look['changed'] == true ? ' · screen changed' : ' · no visible change'}';
+    return {'ok': true, 'ms': r['ms'], 'screen_changed': look['changed'] == true || moved || live.frameVersion != before, 'screen': look['note']};
   }
 
   Future<Map<String, dynamic>> liveStats() async => Native.json('liveStats');

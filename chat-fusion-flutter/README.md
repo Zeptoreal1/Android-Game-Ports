@@ -1,8 +1,17 @@
-# Chat Fusion 4.10.2 (Flutter, Material 3 Expressive)
+# Chat Fusion 4.11.0 (Flutter, Material 3 Expressive)
 
 A native Flutter rewrite of Chat Fusion. It sits next to the web-view app in `chat-fusion-android/`, which keeps working. It uses its own package name, `io.chatfusion.flutter`, so both can be installed side by side.
 
 ![Chat Fusion 4.2](../docs/flutter/promo-4.2.png)
+
+## 4.11.0 — faster Live
+
+- Tool blocks run the moment the AI finishes writing each one, while the rest of the reply is still coming (ChatGPT page and API). A test with a local streaming server measured the first tool finishing about 1.5 s before the reply ended.
+- Live switches the chat to a fast (no-thinking) setting while it runs and switches back when it ends. It speaks the first sentence before the actions start.
+- Fixed waits are gone: after each tap the app waits only until the screen stops changing (180 ms quiet, at most 1.5 s), and opening an app waits for the home screen and the app to appear rather than fixed 0.7 s + 1.2 s delays.
+- Chained actions don't look at the screen between steps. Only the last one does.
+- Screenshots go up only when they add something: a new app, a screen with little readable text, or when the AI asks (`live_look {force: true}`). Otherwise the AI reads the element list, which skips the image upload.
+- Not tested on a phone: real timings, launcher detection, and the model switch on the ChatGPT page.
 
 ## 4.10.2
 

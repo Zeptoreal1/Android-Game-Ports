@@ -60,6 +60,16 @@ class Approval {
 /// Live, unsaved state of a running chat.
 class _Run {
   bool abort = false;
+  /// More calls follow the one running now in the same reply (a chain of actions): in-between
+  /// actions skip the full screen look, only the last one reports the new screen.
+  bool moreCalls = false;
+  /// The Live screenshot queued for the next send (only the newest one is uploaded).
+  String? liveImage;
+  /// Tool calls started while the reply was still streaming (signature, result), in order.
+  final early = <(String, Future<String>)>[];
+  /// What Live already said aloud from this reply (the words before its first tool block).
+  String spokenEarly = '';
+  Future<void> earlyChain = Future.value();
   /// The task's deadline passed (a timed session or the per-task minutes): it was stopped.
   bool expired = false;
   Timer? deadline;
@@ -722,6 +732,12 @@ class Engine extends ChangeNotifier {
 
   /// One turn on the active provider. [onSent] runs once the message really went out.
   Future<Map<String, dynamic>> _send(Chat c, String payload, {void Function()? onSent, Duration? maxWait}) async {
+    final rt0 = _rt(c);
+    if (rt0.early.isNotEmpty) {
+      // Calls started early whose reply was never acted on: let them finish, then forget them.
+      await rt0.earlyChain;
+      rt0.early.clear();
+    }
     if (useApi) {
       final rt = _rt(c);
       final f = apiSendAndWait(c, payload, onSent: onSent);
@@ -773,7 +789,10 @@ class Engine extends ChangeNotifier {
             push(c, Item(kind: 'note', text: "ChatGPT's reply stopped changing for 5 minutes while the page still showed it as busy. Using what it wrote so far."));
           }
           if (c.mode == 'live' && live.on && live.chatId == c.id && !rt.abort) {
-            final say = speakable('${reply['text'] ?? ''}');
+            var say = speakable('${reply['text'] ?? ''}');
+            // The opening sentence was already said while the actions started.
+            if (rt.spokenEarly.isNotEmpty && say.startsWith(rt.spokenEarly)) say = say.substring(rt.spokenEarly.length).trim();
+            rt.spokenEarly = '';
             if (say.isNotEmpty) Native.raw(live.muted ? 'liveCaption' : 'liveSay', [say]);
             Native.raw('liveStatusText', [parseTools('${reply['text'] ?? ''}', (reply['code'] as List?) ?? []).isEmpty ? 'Listening' : 'Working']);
           }
@@ -1240,6 +1259,7 @@ class Engine extends ChangeNotifier {
         final t = '${last['text'] ?? ''}';
         if (t != lastText) {
           lastText = t; item.text = t; stable = 0; lastProgress = DateTime.now(); touch(c);
+          _earlyScan(c, t);
           if (rt.usedPhone && !foreground) {
             final shown = Engine.stripTools(t).trim();
             if (shown.isNotEmpty) phoneBarLive(shown.length > 1200 ? '…${shown.substring(shown.length - 1200)}' : shown);
@@ -1310,10 +1330,76 @@ class Engine extends ChangeNotifier {
 
   // ------------------------------------------------------------------ tools
   /// Runs one round of calls: consecutive read-only calls run concurrently, the rest in order.
+  /// Tools that may start while the reply is still being written: acting on and reading the
+  /// phone, Live Assist, and read-only calls. They would run the moment the reply ends anyway;
+  /// starting them as soon as their block is complete saves the rest of the reply's time.
+  static bool earlyOk(Map<String, dynamic> call) {
+    final t = '${call['tool']}';
+    if (t == 'phone_sequence' || t == 'phone_files' || t == 'shizuku_exec' || t == 'phone_media') return readOnlyCall(call);
+    return t.startsWith('live_') || t.startsWith('phone_') || readOnlyCall(call);
+  }
+
+  /// The complete fusion-tool calls at the start of a streaming reply, in order; stops at the
+  /// first block that is still being written.
+  static List<Map<String, dynamic>> completeCalls(String text) {
+    final out = <Map<String, dynamic>>[];
+    for (final m in RegExp(r'```fusion-tool[ \t]*\n([\s\S]*?)\n?```').allMatches(text)) {
+      try {
+        final o = jsonDecode(m.group(1)!.trim());
+        if (o is! Map || o['tool'] is! String) break;
+        out.add(Map<String, dynamic>.from(o));
+      } catch (_) {
+        break;
+      }
+    }
+    return out;
+  }
+
+  /// Called as the reply streams: starts each newly complete tool call right away, one after
+  /// another, while the AI keeps writing. _runCalls then uses these results.
+  void _earlyScan(Chat c, String text) {
+    final rt = _rt(c);
+    if (rt.abort || rt.interrupt || rt.early.length >= 8) return;
+    // Live: say the sentence before the first tool block as soon as the block starts, so the
+    // person hears what is happening while it happens.
+    final fence = text.indexOf('```fusion-tool');
+    if (fence > 0 && rt.spokenEarly.isEmpty && c.mode == 'live' && live.on && live.chatId == c.id) {
+      final say = speakable(text.substring(0, fence));
+      if (say.isNotEmpty) {
+        rt.spokenEarly = say;
+        Native.raw(live.muted ? 'liveCaption' : 'liveSay', [say]);
+      }
+    }
+    final found = completeCalls(text);
+    while (rt.early.length < found.length && rt.early.length < 8) {
+      final call = found[rt.early.length];
+      if (!earlyOk(call)) return;
+      final f = rt.earlyChain.then((_) async {
+        rt.moreCalls = true; // the next message brings the fresh screen anyway
+        try {
+          final r = await runTool(c, call);
+          return '```fusion-result\n${jsonEncode({'tool': call['tool'], 'result': _forModel(r)})}\n```';
+        } finally {
+          rt.moreCalls = false;
+        }
+      });
+      rt.earlyChain = f;
+      rt.early.add((jsonEncode(call), f));
+    }
+  }
+
   Future<List<String>> _runCalls(Chat c, List<Map<String, dynamic>> calls) async {
     final out = <String>[];
     final list = calls.take(8).toList();
     var i = 0;
+    // Calls already started while the reply streamed: use their results, never run them twice.
+    final rt0 = _rt(c);
+    final started = List.of(rt0.early);
+    rt0.early.clear();
+    for (; i < started.length; i++) {
+      final r = await started[i].$2;
+      if (i < list.length) out.add(r);
+    }
     while (i < list.length && !_rt(c).abort) {
       if (readOnlyCall(list[i])) {
         var j = i;
@@ -1324,7 +1410,9 @@ class Engine extends ChangeNotifier {
         }
         i = j;
       } else {
+        _rt(c).moreCalls = i < list.length - 1;
         final r = await runTool(c, list[i]);
+        _rt(c).moreCalls = false;
         out.add('```fusion-result\n${jsonEncode({'tool': list[i]['tool'], 'result': _forModel(r)})}\n```');
         i++;
       }

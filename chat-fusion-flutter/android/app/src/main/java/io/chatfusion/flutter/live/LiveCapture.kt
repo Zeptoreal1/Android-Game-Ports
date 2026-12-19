@@ -92,6 +92,26 @@ internal class LiveCapture(
         lastChange = SystemClock.uptimeMillis()
     }
 
+    /**
+     * Waits for the screen to settle after an action that started at [since] (uptime ms):
+     * returns [quietMs] after the last change once something changed, or after [idleMs] when
+     * nothing changed at all, and never later than [maxMs]. Replaces a fixed wait, so a quick
+     * app answers in a fraction of the time and a slow one still gets to finish.
+     */
+    fun settle(since: Long, quietMs: Long, idleMs: Long, maxMs: Long, done: (JSONObject) -> Unit) {
+        val t0 = SystemClock.uptimeMillis()
+        main.post(object : Runnable {
+            override fun run() {
+                val now = SystemClock.uptimeMillis()
+                val changed = lastChange > since
+                val settled = if (changed) now - lastChange >= quietMs else now - t0 >= idleMs
+                if (settled || now - t0 >= maxMs || !running) {
+                    done(JSONObject().put("ok", true).put("changed", changed).put("waited", now - t0))
+                } else main.postDelayed(this, 16)
+            }
+        })
+    }
+
     /** The newest frame; captures first when the screen changed since, or when [force]. */
     fun frame(force: Boolean, done: (JSONObject) -> Unit) {
         if (!running) return done(JSONObject().put("ok", false).put("error", "Live Assist is not running"))

@@ -202,6 +202,7 @@ public class NativeBridge {
     @JavascriptInterface public void liveEnd() { io.chatfusion.flutter.live.LiveSession.end("app"); }
     @JavascriptInterface public void liveSet(String key, boolean on) { io.chatfusion.flutter.live.LiveSession.set(key, on); }
     @JavascriptInterface public void liveFrame(boolean force, String cb) { io.chatfusion.flutter.live.LiveSession.frame(force, liveReply(cb)); }
+    @JavascriptInterface public void liveSettle(int quietMs, int idleMs, int maxMs, String cb) { io.chatfusion.flutter.live.LiveSession.settle(quietMs, idleMs, maxMs, liveReply(cb)); }
     @JavascriptInterface public void liveAct(String method, String paramsJson, String cb) { io.chatfusion.flutter.live.LiveSession.act(method, paramsJson, liveReply(cb)); }
     @JavascriptInterface public void liveType(String text, boolean replaceAll, String cb) { io.chatfusion.flutter.live.LiveSession.type(text, replaceAll, liveReply(cb)); }
     @JavascriptInterface public void liveKey(String key, String cb) { io.chatfusion.flutter.live.LiveSession.key(key, liveReply(cb)); }

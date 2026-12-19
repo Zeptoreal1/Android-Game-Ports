@@ -622,16 +622,41 @@ public class PhoneControlService extends AccessibilityService {
         String label = app.loadLabel(getPackageManager()).toString().trim().toLowerCase(Locale.ROOT);
         if (pkg.equals(foregroundPackage)) { cb.done(result(true, pkg, "already open")); return; }
         performGlobalAction(GLOBAL_ACTION_HOME);
-        main.postDelayed(() -> tryIcon(pkg, label, cb, false), 700);
+        // Go on the moment the home screen shows the icon (checked every 40 ms), not after a
+        // fixed wait; at most 700 ms.
+        final String home = launcherPackage();
+        waitUntil(() -> home != null && home.equals(foregroundPackage) && findIcon(label) != null, 700, () -> tryIcon(pkg, label, cb, false));
+    }
+
+    /** The home screen app's package, or null. */
+    private String launcherPackage() {
+        try {
+            ResolveInfo ri = getPackageManager().resolveActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
+            return ri == null || ri.activityInfo == null ? null : ri.activityInfo.packageName;
+        } catch (Exception e) { return null; }
+    }
+
+    /** Runs [then] as soon as [ok] holds (checked every 40 ms on the main thread), or after [maxMs]. */
+    void waitUntil(java.util.function.BooleanSupplier ok, long maxMs, Runnable then) {
+        final long end = android.os.SystemClock.uptimeMillis() + maxMs;
+        main.post(new Runnable() {
+            @Override public void run() {
+                boolean done;
+                try { done = ok.getAsBoolean(); } catch (Exception e) { done = false; }
+                if (done || android.os.SystemClock.uptimeMillis() >= end) then.run();
+                else main.postDelayed(this, 40);
+            }
+        });
     }
 
     private void tryIcon(String pkg, String label, Callback cb, boolean inDrawer) {
         Rect icon = findIcon(label);
         if (icon != null) {
-            tapPx(icon.centerX(), icon.centerY(), r -> main.postDelayed(() -> {
+            // Done the moment the app is in front (checked every 40 ms), at most 1.5 s.
+            tapPx(icon.centerX(), icon.centerY(), r -> waitUntil(() -> pkg.equals(foregroundPackage), 1500, () -> {
                 if (pkg.equals(foregroundPackage)) cb.done(result(true, pkg, inDrawer ? "tapped its icon in the app drawer" : "tapped its icon on the home screen"));
                 else launchDirect(pkg, cb, "tapped its icon, then launched it because it did not open");
-            }, 1200));
+            }));
             return;
         }
         if (inDrawer) { launchDirect(pkg, cb, "icon not found on the home screen or the first page of the app drawer, so launched directly"); return; }
@@ -644,7 +669,7 @@ public class PhoneControlService extends AccessibilityService {
             p.moveTo(x, y1);
             p.lineTo(x, y2);
             cursorDrag(x, y2, 260);
-            gesture(new GestureDescription.StrokeDescription(p, 0, 260), r -> main.postDelayed(() -> tryIcon(pkg, label, cb, true), 900));
+            gesture(new GestureDescription.StrokeDescription(p, 0, 260), r -> waitUntil(() -> findIcon(label) != null, 900, () -> tryIcon(pkg, label, cb, true)));
         });
     }
 
