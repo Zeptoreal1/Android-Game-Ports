@@ -20,7 +20,7 @@ if (ANDROID)
     # No -march above armv8-a: the mod must also load on older ARM64 phones.
     # NEON is baseline on arm64, so no extra flag is needed for it.
     target_compile_options(${PROJECT_NAME} PRIVATE -O2 -fno-strict-aliasing)
-    target_link_libraries(${PROJECT_NAME} android dl)
+    target_link_libraries(${PROJECT_NAME} dl)
 endif()
 
 setup_geode_mod(${PROJECT_NAME})

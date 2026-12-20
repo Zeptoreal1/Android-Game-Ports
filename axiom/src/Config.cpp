@@ -2,6 +2,9 @@
 #include "FramePacing.hpp"
 #include "Overlay.hpp"
 #include "WorkerPool.hpp"
+#include "FastFormat.hpp"
+#include "Profiler.hpp"
+#include "SafeStart.hpp"
 
 #include <Geode/loader/Mod.hpp>
 #include <Geode/loader/SettingV3.hpp>
@@ -14,23 +17,39 @@ namespace axiom {
         return c;
     }
 
-    static int parseTarget(std::string const& s) {
-        if (s == "60") return 60;
-        if (s == "90") return 90;
-        if (s == "120") return 120;
-        return 0;
-    }
-
     void Config::reload() {
         auto mod = Mod::get();
+        // Only three user settings. Every optimization is on and self-tuning: Auto modes
+        // switch culling and the parallel scan off by themselves when they don't pay off.
         enabled = mod->getSettingValue<bool>("enabled");
-        compatibility = mod->getSettingValue<bool>("compatibility-mode");
-        framePacing = mod->getSettingValue<bool>("frame-pacing");
-        frameRateTarget = parseTarget(mod->getSettingValue<std::string>("frame-rate-target"));
-        autoWorkers = mod->getSettingValue<bool>("auto-worker-count");
-        manualWorkers = int(mod->getSettingValue<int64_t>("worker-count"));
         overlay = mod->getSettingValue<bool>("performance-overlay");
         logging = mod->getSettingValue<bool>("diagnostic-logging");
+        compatibility = false;
+        framePacing = true;
+        frameRateTarget = 0; // highest rate the display reports
+        autoWorkers = true;
+        manualWorkers = 1;
+        renderMode = 1;
+        spatialCulling = true;
+        parallelMode = 1;
+        memoryOpt = true;
+        profiler = true;
+
+        // Features that froze or crashed a level stay off (SafeStart.hpp).
+        auto& safe = SafeStart::get();
+        if (safe.off(SafeRender)) { renderMode = 0; parallelMode = 0; }
+        if (safe.off(SafeFastFormat)) memoryOpt = false;
+        if (safe.off(SafeProfiler)) profiler = false;
+        if (safe.off(SafePacing)) framePacing = false;
+        gpuTimer = !safe.off(SafeGpuTimer);
+        triggerOpt = !compatibility && !safe.off(SafeTriggers);
+    }
+
+    void applyRuntimeToggles() {
+        auto& c = Config::get();
+        bool on = c.enabled && !c.compatibility;
+        FastFormat::get().setEnabled(on && c.memoryOpt);
+        Profiler::get().setOn(c.enabled && c.profiler);
     }
 
     static void onChanged() {
@@ -38,14 +57,12 @@ namespace axiom {
         FramePacing::get().apply("setting changed");
         WorkerPool::get().configure();
         Overlay::get().refreshVisibility();
+        applyRuntimeToggles();
     }
 
     void Config::listen() {
-        for (auto key : {"enabled", "compatibility-mode", "frame-pacing", "auto-worker-count",
-                         "performance-overlay", "diagnostic-logging"}) {
+        for (auto key : {"enabled", "performance-overlay", "diagnostic-logging"}) {
             listenForSettingChanges<bool>(key, [](bool) { onChanged(); });
         }
-        listenForSettingChanges<std::string>("frame-rate-target", [](std::string) { onChanged(); });
-        listenForSettingChanges<int64_t>("worker-count", [](int64_t) { onChanged(); });
     }
 }

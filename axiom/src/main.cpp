@@ -1,15 +1,28 @@
 // Axiom: measurement-first performance mod for Geometry Dash 2.2091 on Android.
 //
-// Every hook below calls the original function exactly once, with the original arguments,
-// on the original thread. Axiom only times the calls, counts things the game already
-// counts, and (when frame pacing is on) changes the renderer's frame cap. No gameplay,
-// trigger, physics, visibility or rendering logic is replaced.
+// Every hook in this file calls the original function exactly once, with the original
+// arguments, on the original thread. Gameplay, trigger, physics and visibility logic is
+// never replaced. The only replaced code paths are, each behind its own setting:
+//   - CCTextureAtlas::drawNumberOfQuads (BatchRender.cpp): same draw, minus quads that
+//     cannot produce pixels;
+//   - CCString::initWithFormatAndValist (FastFormat.cpp): same string, no 100 KB malloc.
 
 #include "Clock.hpp"
 #include "Config.hpp"
 #include "Device.hpp"
 #include "Diagnostics.hpp"
+#include "BatchRender.hpp"
+#include "VisSkip.hpp"
+#include "FastFormat.hpp"
 #include "FramePacing.hpp"
+#include "GpuTimer.hpp"
+#include "Profiler.hpp"
+#include "SafeStart.hpp"
+#include "GroupShadow.hpp"
+#include "AreaFast.hpp"
+#include "MoveDefer.hpp"
+#include <string_view>
+#include <Geode/ui/Notification.hpp>
 #include "FrameStats.hpp"
 #include "Overlay.hpp"
 #include "TriggerRegistry.hpp"
@@ -26,6 +39,7 @@
 using namespace geode::prelude;
 using namespace axiom;
 
+static bool g_timeLevelGpu = false;
 namespace {
     // Per-frame accumulators. Main thread only.
     struct FrameAccum {
@@ -36,6 +50,7 @@ namespace {
     int64_t g_lastSecondTick = 0;
     int64_t g_lastFlush = 0;
     bool g_started = false;
+    bool g_noticeShown = false;
 
     // Level session tracking. The pointer is only compared, never dereferenced.
     void* g_sessionLayer = nullptr;
@@ -69,16 +84,28 @@ namespace {
         g_sessionTriggers = census.triggers;
         std::string label = fmt::format("{} {} ({})", kind, level ? level->m_levelName : std::string("?"),
             level ? level->m_levelID.value() : 0);
-        FramePacing::get().apply("level start");
         FrameStats::get().beginSession(label, g_sessionObjects, census.text);
+        // The parity harness is a diagnostic: it only runs with Diagnostic logging on, and only
+        // in real levels (the editor rebuilds groups constantly).
+        if (Config::get().logging && std::string_view(kind) == "level") GroupShadow::get().beginLevel(layer);
+        Profiler::get().resetTotals();
+        BatchRender::get().resetTotals();
+        if (std::string_view(kind) == "level") {
+            AreaFast::get().beginLevel(layer, Config::get().enabled && Config::get().triggerOpt, Config::get().logging);
+            MoveDefer::get().beginLevel(layer, Config::get().enabled && Config::get().triggerOpt);
+            VisSkip::get().beginLevel(typeinfo_cast<PlayLayer*>(layer), Config::get().enabled && !Config::get().compatibility);
+        }
     }
 }
 
 $on_mod(Loaded) {
+    SafeStart::get().load(Mod::get()->getSaveDir().string());
     Config::get().reload();
     Config::get().listen();
     Diagnostics::get().init(Mod::get()->getSaveDir().string());
     WorkerPool::get().configure();
+    FastFormat::get().install();
+    applyRuntimeToggles();
     log::info("Axiom loaded (enabled: {}, compatibility: {}, frame pacing: {})",
         Config::get().enabled.load(), Config::get().compatibility.load(), Config::get().framePacing.load());
 }
@@ -99,17 +126,39 @@ class $modify(AxiomDirector, CCDirector) {
         auto counter = drawCounter();
         unsigned int drawsBefore = counter ? *counter : 0;
         g_accum = {};
+        Profiler::get().beginFrame();
+        BatchRender::get().beginFrame();
+        auto& gpu = GpuTimer::get();
+        // GPU timing only while someone is looking at the numbers.
+        bool timeGpu = Device::get().hasTimerQuery() && Config::get().gpuTimer &&
+            (Config::get().overlay || Config::get().logging);
+        // Queries can't nest: even frames time the whole frame, odd frames only the level layer.
+        static uint64_t s_gpuFrame = 0;
+        bool levelFrame = (s_gpuFrame++ & 1) != 0;
+        g_timeLevelGpu = timeGpu && levelFrame;
+        if (timeGpu && !levelFrame) gpu.begin();
 
         CCDirector::drawScene();
 
+        if (timeGpu && !levelFrame) gpu.end();
+        g_timeLevelGpu = false;
         auto end = nowNs();
+        auto const& zones = Profiler::get().current();
+        auto const& batches = BatchRender::get().current();
+        BatchRender::get().tickController(end);
         unsigned int drawsAfter = counter ? *counter : 0;
 
         auto layer = GJBaseGameLayer::get();
         if (g_sessionLayer && layer != g_sessionLayer) {
             FrameStats::get().endSession("left level");
             g_sessionLayer = nullptr;
-            FramePacing::get().apply("level end");
+            GroupShadow::get().endLevel();
+            { auto z = Profiler::get().totalsSummary(); Diagnostics::get().line(z); log::info("Axiom: {}", z); }
+            { auto a = AreaFast::get().summary(Profiler::get().totalFrames()); Diagnostics::get().line(a); log::info("Axiom: {}", a); AreaFast::get().endLevel(); }
+            { auto m = MoveDefer::get().summary(Profiler::get().totalFrames()); Diagnostics::get().line(m); log::info("Axiom: {}", m); MoveDefer::get().endLevel(); }
+            { auto r = BatchRender::get().summary(); Diagnostics::get().line(r); log::info("Axiom: {}", r); }
+            { auto v = VisSkip::get().summary(Profiler::get().totalFrames()); Diagnostics::get().line(v); log::info("Axiom: {}", v); VisSkip::get().endLevel(); }
+            SafeStart::get().disarm();
         }
 
         FrameSample s{};
@@ -123,10 +172,25 @@ class $modify(AxiomDirector, CCDirector) {
         s.draws = counter ? int32_t(drawsAfter >= drawsBefore ? drawsAfter - drawsBefore : drawsAfter) : -1;
         s.activeObjects = layer ? layer->m_activeObjectsCount : 0;
         s.inLevel = layer && layer == g_sessionLayer ? 1 : 0;
+        s.triggerUs = int32_t(zones.triggerTopNs / 1000);
+        s.collisionUs = int32_t(zones.ns[int(Zone::Collisions)] / 1000);
+        float gpuMs = timeGpu ? gpu.lastMs() : -1.f; // result of an earlier frame (non-blocking)
+        float levelGpuMs = timeGpu ? GpuTimer::level().lastMs() : -1.f;
+        s.levelGpuUs = levelGpuMs >= 0 ? int32_t(levelGpuMs * 1000.f) : -1;
+        s.gpuUs = gpuMs >= 0 ? int32_t(gpuMs * 1000.f) : -1;
+        s.quads = int32_t(batches.quads);
+        s.culledQuads = int32_t(batches.quads - batches.keptQuads);
         g_lastFrameStart = start;
         // Ignore the first frame and frames after a long pause (backgrounding).
         if (s.intervalUs > 0 && s.intervalUs < 5'000'000) FrameStats::get().push(s);
 
+        SafeStart::get().tick(end, s.inLevel != 0);
+        if (s.inLevel) GroupShadow::get().tick(end);
+        if (!g_noticeShown) {
+            g_noticeShown = true;
+            auto notice = SafeStart::get().takeNotice();
+            if (!notice.empty()) Notification::create(notice, NotificationIcon::Warning, 6.f)->show();
+        }
         FrameStats::get().maybeDispatch(end);
         Device::get().maybeSample(end);
         if (end - g_lastSecondTick > 1'000'000'000LL) {
@@ -148,11 +212,19 @@ class $modify(AxiomBaseLayer, GJBaseGameLayer) {
     }
     void visit() {
         ScopedTimer t(g_accum.visitNs);
+        bool lg = g_timeLevelGpu;
+        g_timeLevelGpu = false;  // only the outermost level visit
+        if (lg) GpuTimer::level().begin();
         GJBaseGameLayer::visit();
+        if (lg) GpuTimer::level().end();
     }
 };
 
 class $modify(AxiomPlayLayer, PlayLayer) {
+    bool init(GJGameLevel* level, bool dontCreateObjects) {
+        if (Config::get().enabled) SafeStart::get().arm();
+        return PlayLayer::init(level, dontCreateObjects);
+    }
     // GD 2.2 creates level objects over several frames; setupHasCompleted runs once they
     // all exist, so the census and session start see the complete level.
     void setupHasCompleted() {
@@ -167,6 +239,7 @@ class $modify(AxiomPlayLayer, PlayLayer) {
 
 class $modify(AxiomEditorLayer, LevelEditorLayer) {
     bool init(GJGameLevel* level, bool noUI) {
+        if (Config::get().enabled) SafeStart::get().arm();
         if (!LevelEditorLayer::init(level, noUI)) return false;
         beginLevelSession(this, level, "editor");
         return true;
@@ -178,12 +251,20 @@ class $modify(AxiomEditorLayer, LevelEditorLayer) {
 };
 
 class $modify(AxiomAppDelegate, AppDelegate) {
+    void applicationDidEnterBackground() {
+        // Leaving the app (including closing it from recents) is not a freeze.
+        SafeStart::get().disarm();
+        AppDelegate::applicationDidEnterBackground();
+    }
     void applicationWillEnterForeground() {
         AppDelegate::applicationWillEnterForeground();
         if (!Config::get().enabled) return;
         // The GL context may have been recreated and Android may have reset the display mode.
         g_lastFrameStart = 0;
         Device::get().queryGL(true);
+        GpuTimer::get().reset();
+        GpuTimer::level().reset();
+        BatchRender::get().onContextLost();
         FramePacing::get().apply("resume");
     }
 };

@@ -18,6 +18,17 @@ namespace axiom {
         int32_t draws;         // draw calls counted by cocos2d (g_uNumberOfDraws delta)
         int32_t activeObjects; // objects in active sections this frame (GD's own count)
         int32_t inLevel;       // 1 while a PlayLayer or LevelEditorLayer is running
+        int32_t triggerUs;     // trigger processing, nested calls counted once (Profiler)
+        int32_t collisionUs;   // GJBaseGameLayer::checkCollisions
+        int32_t gpuUs;         // GPU time of the frame from a timer query, -1 if unavailable
+        int32_t levelGpuUs = -1;  // GPU time of the level layer's draw only (alternate frames), -1 if unavailable
+        int32_t quads;         // quads submitted to CCTextureAtlas::drawNumberOfQuads
+        int32_t culledQuads;   // quads Axiom left out because they produce no pixels
+    };
+
+    struct BottleneckInput {
+        double frameMs = 0, cpuMs = 0, updateMs = 0, visitMs = 0, triggerMs = 0, collisionMs = 0;
+        double gpuMs = -1, targetMs = 16.67;
     };
 
     struct StatsSnapshot {
@@ -25,6 +36,8 @@ namespace axiom {
         double fps = 0, avgFps = 0, low1 = 0, low01 = 0;
         double frameMs = 0, avgFrameMs = 0, medianMs = 0, p95Ms = 0, p99Ms = 0;
         double cpuMs = 0, updateMs = 0, visibilityMs = 0, visitMs = 0;
+        double triggerMs = 0, collisionMs = 0, gpuMs = -1; // gpuMs -1 = not measured
+        double culledPct = 0;
         int draws = 0, activeObjects = 0;
         size_t windowFrames = 0;
         std::string bottleneck; // classification of the rolling window
@@ -94,9 +107,9 @@ namespace axiom {
         FrameHistogram m_sessionCold, m_sessionSustained;
         int64_t m_sessionStartNs = 0;
         bool m_sessionActive = false;
-        double m_sessionUpdateMsSum = 0, m_sessionVisitMsSum = 0, m_sessionCpuMsSum = 0;
+        double m_sessionUpdateMsSum = 0, m_sessionVisitMsSum = 0, m_sessionGpuMsSum = 0, m_sessionLevelGpuMsSum = 0, m_sessionVisMsSum = 0, m_sessionCpuMsSum = 0;
         uint64_t m_sessionFrames = 0, m_sessionSpikes = 0;
-        uint64_t m_sessionDraws = 0;
+        uint64_t m_sessionDraws = 0, m_sessionGpuFrames = 0, m_sessionLevelGpuFrames = 0, m_sessionQuads = 0, m_sessionCulled = 0, m_sessionOnScreen = 0;
         std::string m_sessionLabel, m_sessionCensus;
         int m_sessionObjects = 0;
 
@@ -104,5 +117,6 @@ namespace axiom {
         StatsSnapshot m_published;
     };
 
-    std::string classifyBottleneck(double frameMs, double cpuMs, double updateMs, double visitMs, double targetMs);
+    std::string classifyBottleneck(BottleneckInput const& in);
+    BottleneckInput bottleneckInput(FrameSample const& s, double targetMs);
 }

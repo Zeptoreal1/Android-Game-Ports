@@ -7,7 +7,7 @@ Everything here has to be run on the phone. Results from the emulator or the clo
 ## 1. Load check
 
 1. Install `axiom.performance.geode` (see README) and start GD through the Geode launcher.
-2. Open Geode's mod list. Axiom should show **v0.1.0** with no error.
+2. Open Geode's mod list. Axiom should show **v0.2.0** with no error.
 3. Turn on **Diagnostic logging** and **Performance overlay**. Open any level. The overlay should appear top-left within a second.
 4. Leave the level. `geode/save/axiom.performance/sessions/` should have a new report, and `trigger-registry.json` should exist.
 
@@ -25,6 +25,12 @@ Use the same level, attempt start, brightness, battery above 50%, charger unplug
 Run each three times on each test level, playing in practice mode from the start for 60 s. Then compare `whole session`, `sustained`, p99 and spikes in the reports. A fully unmodified game can't produce reports, so for a true unmodified check, record the same runs with Android's GPU or frame-rate overlay with Axiom disabled.
 
 Suggested levels: a classic legacy level (Stereo Madness), a 2.1 trigger-heavy level, a 2.2 shader- and camera-heavy level, a platformer level, and the heaviest level you play (100k+ objects).
+
+## 2b. Rendering optimization A/B (v0.2.0)
+
+With the overlay on, play the same 60 s three times with **Rendering optimization Off**, then three times with **Auto**. Note FPS, 1% low, GPU ms (if shown) and "culled %". Then check visuals: no object may be missing, flicker or pop at the screen edges, including while the camera zooms, rotates or shakes and in the editor. If anything looks different, set Rendering optimization Off and send a screenshot or recording.
+
+Do the same for **Memory optimization** Off vs On if a level uses many text objects or counters.
 
 ## 3. Sustained run
 
